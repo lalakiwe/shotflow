@@ -8,15 +8,23 @@ import { captureSite } from "../engine/capture.mjs";
 import { recordSite } from "../engine/record.mjs";
 import { renderProject } from "../engine/renderer.mjs";
 import { checkVideo } from "../engine/check.mjs";
+import { MUSIC_STYLES, SFX_PACKS, writeMusicWav } from "../engine/music.mjs";
+import { detectBeats } from "../engine/beats.mjs";
+import { VARIATION_AXES, createVariationPlan } from "../engine/variation.mjs";
+import { compareStyleImages } from "../scripts/compare_style.mjs";
 
-const USAGE = `ShotFlow Native Engine (v1.1.0)
+const USAGE = `ShotFlow Native Engine (v1.2.0)
 
 Usage:
   shotflow init <dir> [--format product-launch|narrated-explainer|vertical-short] [--look midnight|studio|editorial|blueprint] [--size 16:9|9:16|4:5|1:1] [--lang en|zh-TW]
   shotflow capture <url> --out <dir>
   shotflow record <url> --out <dir> [--steps steps.json] [--duration 6]
   shotflow render <dir> [--size 16:9|9:16|4:5|1:1] [--format mp4|gif|mov] [--transparent] [--fps 30] [--voice <edge-tts-voice>] [--no-tts]
-  shotflow check <video.mp4> [--json] [--contact-sheet <out.jpg>]
+  shotflow music [--style lofi|house|synthwave|jazz|piano|orchestral|folk|cinematic|ambient|upbeat-pop] [--sfx digital|organico|cinematico|minimo|juguete] [--duration 20] [--seed 1024] [--out bgm.wav]
+  shotflow beats <audio-file> [--count 8] [--min-gap 1.2] [--out beats.json]
+  shotflow vary [--catalog items.json] [--variants 3] [--sensitive] [--seed 2026] [--out variations.json] [--options]
+  shotflow compare <ref-image> <render-image> [--out compare.png]
+  shotflow check <video.mp4> [--json] [--contact-sheet <out.jpg>] [--ai-people] [--ai-disclosed]
   shotflow doctor
   shotflow --help
 `;
@@ -171,6 +179,92 @@ async function main() {
     return;
   }
 
+  if (command === "music") {
+    const { values } = parseArgs({
+      args: rest,
+      options: {
+        style: { type: "string", default: "lofi" },
+        sfx: { type: "string", default: "organico" },
+        duration: { type: "string", default: "20" },
+        seed: { type: "string", default: "1024" },
+        out: { type: "string", default: "bgm.wav" },
+      },
+    });
+    if (!MUSIC_STYLES[values.style]) {
+      throw new Error(`Unknown music style '${values.style}'. Available: ${Object.keys(MUSIC_STYLES).join(", ")}`);
+    }
+    if (!SFX_PACKS[values.sfx]) {
+      throw new Error(`Unknown SFX pack '${values.sfx}'. Available: ${Object.keys(SFX_PACKS).join(", ")}`);
+    }
+    const res = writeMusicWav(path.resolve(values.out), {
+      style: values.style,
+      sfxPack: values.sfx,
+      durationSec: Number(values.duration),
+      seed: Number(values.seed),
+    });
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (command === "beats") {
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        count: { type: "string", default: "8" },
+        "min-gap": { type: "string", default: "1.2" },
+        out: { type: "string" },
+      },
+    });
+    const audioPath = positionals[0];
+    if (!audioPath) throw new Error("Missing audio file: shotflow beats <audio-file>");
+    const res = detectBeats(path.resolve(audioPath), {
+      count: Number(values.count),
+      minGapSec: Number(values["min-gap"]),
+    });
+    if (values.out) fs.writeFileSync(path.resolve(values.out), JSON.stringify(res, null, 2));
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (command === "vary") {
+    const { values } = parseArgs({
+      args: rest,
+      options: {
+        catalog: { type: "string" },
+        variants: { type: "string", default: "3" },
+        sensitive: { type: "boolean", default: false },
+        seed: { type: "string", default: "2026" },
+        out: { type: "string" },
+        options: { type: "boolean", default: false },
+      },
+    });
+    if (values.options) {
+      console.log(JSON.stringify(VARIATION_AXES, null, 2));
+      return;
+    }
+    const items = values.catalog
+      ? JSON.parse(fs.readFileSync(path.resolve(values.catalog), "utf8"))
+      : Array.from({ length: Number(values.variants) }, (_, i) => ({ id: `variant_${i + 1}`, title: `Variant ${i + 1}` }));
+    const plans = createVariationPlan(items, { seed: Number(values.seed), sensitiveCategory: values.sensitive });
+    if (values.out) fs.writeFileSync(path.resolve(values.out), JSON.stringify(plans, null, 2));
+    console.log(JSON.stringify(plans, null, 2));
+    return;
+  }
+
+  if (command === "compare") {
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: { out: { type: "string", default: "compare.png" } },
+    });
+    const [refImg, renImg] = positionals;
+    if (!refImg || !renImg) throw new Error("Usage: shotflow compare <ref-image> <render-image> [--out compare.png]");
+    const res = compareStyleImages(path.resolve(refImg), path.resolve(renImg), path.resolve(values.out));
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
   if (command === "check") {
     const { values, positionals } = parseArgs({
       args: rest,
@@ -178,12 +272,16 @@ async function main() {
       options: {
         json: { type: "boolean", default: false },
         "contact-sheet": { type: "string" },
+        "ai-people": { type: "boolean", default: false },
+        "ai-disclosed": { type: "boolean", default: false },
       },
     });
     const videoPath = positionals[0];
     if (!videoPath) throw new Error("Missing video path: shotflow check <video.mp4>");
     const report = checkVideo(path.resolve(videoPath), {
       contactSheetPath: values["contact-sheet"] ? path.resolve(values["contact-sheet"]) : null,
+      aiGeneratedPeople: values["ai-people"],
+      aiDisclosed: values["ai-disclosed"],
     });
     if (values.json) {
       console.log(JSON.stringify(report, null, 2));
@@ -193,6 +291,9 @@ async function main() {
       console.log(`  Audio:      ${report.audio.present ? `${report.audio.meanVolumeDb} dB mean / ${report.audio.maxVolumeDb} dB max` : "NO AUDIO STREAM"}`);
       console.log(`  Black:      ${report.issues.blackSegments.length} segments`);
       console.log(`  Freeze:     ${report.issues.freezeSegments.length} segments`);
+      if (report.compliance.issues.length > 0) {
+        console.log(`  Compliance: ${report.compliance.issues.join("; ")}`);
+      }
       console.log(`  Status:     ${report.passed ? "PASS" : "ISSUES FOUND"}`);
       if (report.contactSheetPath) console.log(`  Sheet:      ${report.contactSheetPath}`);
     }

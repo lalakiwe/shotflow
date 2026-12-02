@@ -9,6 +9,10 @@ import { buildSrt, estimateWordTimings, findTriggerTime, parseVttCues } from "..
 import { buildSceneHtml } from "../engine/renderer.mjs";
 import { loadCachedFontCss, loadLucideIcon, renderKatex } from "../engine/assets.mjs";
 import { STYLE_KITS, getStyleKit, createRNG } from "../engine/styles/index.mjs";
+import { MUSIC_STYLES, SFX_PACKS, writeMusicWav } from "../engine/music.mjs";
+import { detectBeats } from "../engine/beats.mjs";
+import { createVariationPlan, wcagContrastRatio } from "../engine/variation.mjs";
+import { organicBlob, constructionArc, watercolorMultiWash, variableInkPath, drawRiggedCharacter } from "../engine/styles/organic.mjs";
 
 test("createStarterProject scaffolds video.json and scenes.json", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-test-"));
@@ -103,4 +107,38 @@ test("Mode 1C procedural style kits implement all 35 styles with deterministic R
   }
   const rng = createRNG(42);
   assert.equal(rng(), createRNG(42)());
+});
+
+test("Procedural music synthesizer, beat detector, variation planner, and organic primitives work", () => {
+  assert.ok(Object.keys(MUSIC_STYLES).length >= 10);
+  assert.ok(Object.keys(SFX_PACKS).length >= 5);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-music-"));
+  try {
+    const wavPath = path.join(dir, "bgm.wav");
+    const res = writeMusicWav(wavPath, { style: "lofi", sfxPack: "organico", durationSec: 4, seed: 99, cutTimes: [1.0, 2.5] });
+    assert.ok(res.bytes > 44);
+    assert.equal(fs.readFileSync(wavPath).subarray(0, 4).toString("ascii"), "RIFF");
+
+    const beats = detectBeats(wavPath, { count: 3, minGapSec: 0.6 });
+    assert.ok(beats.durationSec >= 3.9);
+    assert.ok(beats.beats.length >= 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  const plans = createVariationPlan([{ title: "A" }, { title: "B" }], { seed: 2026 });
+  assert.equal(plans.length, 2);
+  assert.ok(plans[0].theme.wcagPass);
+  assert.ok(wcagContrastRatio("#FFFFFF", "#000000") >= 20);
+
+  const calmPlans = createVariationPlan([{ title: "Sensitive" }], { sensitiveCategory: true });
+  assert.equal(calmPlans[0].transition, "crossfade");
+  assert.equal(calmPlans[0].musicStyle, "piano");
+
+  assert.equal(typeof organicBlob, "function");
+  assert.equal(typeof constructionArc, "function");
+  assert.equal(typeof watercolorMultiWash, "function");
+  assert.equal(typeof variableInkPath, "function");
+  assert.equal(typeof drawRiggedCharacter, "function");
 });

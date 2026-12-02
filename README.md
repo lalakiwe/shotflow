@@ -25,6 +25,9 @@ chmod +x scripts/setup.sh scripts/render_ffmpeg.sh scripts/analyze_ref_video.py 
 
 # 2. Verify the native engine
 node bin/shotflow.mjs doctor
+node bin/shotflow.mjs music --style lofi --duration 20 --out bgm.wav
+node bin/shotflow.mjs beats bgm.wav --count 5 --out beats.json
+node bin/shotflow.mjs vary --variants 3 --out variations.json
 
 # 3. Scaffold, render, and QC a Mode 1B product launch video
 node bin/shotflow.mjs init ./my-launch --format product-launch --look midnight --size 16:9 --lang en

@@ -89,12 +89,20 @@ export function checkVideo(videoPath, opts = {}) {
   }
 
   const audioTooQuiet = aStream && meanVolumeDb !== null && meanVolumeDb < -45;
+  const aiPeople = Boolean(opts.aiGeneratedPeople);
+  const aiDisclosed = Boolean(opts.aiDisclosed);
+  const complianceIssues = [];
+  if (aiPeople && !aiDisclosed) {
+    complianceIssues.push("EU AI Act Art. 50: AI-generated people require visible disclosure label (--ai-disclosed)");
+  }
+
   const passed =
     Boolean(vStream) &&
     durationSec > 0 &&
     blackSegments.length === 0 &&
     freezeSegments.length === 0 &&
-    !audioTooQuiet;
+    !audioTooQuiet &&
+    complianceIssues.length === 0;
 
   return {
     video: {
@@ -109,6 +117,11 @@ export function checkVideo(videoPath, opts = {}) {
       meanVolumeDb,
       maxVolumeDb,
       tooQuiet: Boolean(audioTooQuiet),
+    },
+    compliance: {
+      aiGeneratedPeople: aiPeople,
+      aiDisclosed,
+      issues: complianceIssues,
     },
     issues: {
       blackSegments,
