@@ -112,17 +112,25 @@ Always prefix each prompt or file block with its exact designated filename.
   2. Populate `video.json` and `scenes.json` using native layouts (`hero`, `feature`, `code`, `bento`, `cta`), optional `icon` (Lucide), `formula` (KaTeX), `sketch: true` (Rough.js), `sfx` (`whoosh`/`pop`/`chime`), and `triggerWord` on each bullet/code line/card so elements animate on exact spoken words.
   3. Render: `node bin/shotflow.mjs render <dir>` (or `--format gif` / `--format mov --transparent`) → outputs `out/final.mp4`, `out/subtitles.srt`, `out/cover.png` (and flags any DOM layout overflow warnings).
   4. **Mandatory QC Loop**: Run `node bin/shotflow.mjs check <dir>/out/final.mp4 --json --contact-sheet <dir>/out/sheet.jpg`, inspect any flagged black/freeze/loudness/overflow issues, fix `scenes.json`, and re-render until `passed: true`.
-- **Mode 1C (Single-File Procedural Code Video — Canvas / SVG / Three.js)**:
-  1. **Select Code-Video Archetype**:
+- **Mode 1C (Single-File Procedural Code Video — Canvas / SVG / Three.js + React 18 Player)**:
+  1. **Select Code-Video Archetype & Style Kit**:
      - *Motion Graphics / Brand Intro*: HTML5 Canvas 2D + SVG vector paths + spring physics easing.
      - *Visual Explainer / Data Story*: Procedural charts, kinetic typography, progressive stroke/wash reveal, and diagram morphs.
      - *3D Scene / Product Showcase*: Self-contained **Three.js / WebGL** scene (procedural geometry, lighting, and smooth camera paths—zero external `.glb`/texture URLs).
      - *Interactive / Character Simulation*: Particle physics, audio-reactive waveforms, or optional **2D Character Lip-Sync & Expression State Machine** (visemes + head/eye/gesture states synced to word timestamps).
+     - *Built-In Procedural Style Recipes (inspired by Apache-2.0 `alexgreensh/anidoodle` & MIT `cth9191/animate`)*: Draw every mark in the authentic order an artist in that medium works (no lazy fades):
+       - **Ink, Pencil & Wash**: `crosshatch` (boils on 2s, diagonal ink hatch), `sketchbook` (spiral paper + highlighter sweeps), `pencil-watercolour` (pencil first, then washes that never quite fill the line), `ink-line-wash` (washes first, then flexible nib), `folk-tale-storybook`, `storybook`, `sumi-e`, `ballpoint`, `coloured-pencil`, `crayon`, `charcoal-erasure`, `chalkboard`, `stipple`, `single-line-engraving`, `scratchboard`.
+       - **Print, Paper & Craft**: `riso` (halftone drums + misregistration), `woodcut-ukiyo-e` (keyblock + color blocks on washi), `newsprint-halftone`, `cut-paper-collage`, `paper-craft`, `embroidery`, `vintage-scrapbook`, `cyanotype-blueprint`, `toy-brick`.
+       - **Paint, Vector, Retro & 3D**: `painted-oil`, `mid-century-gouache`, `broken-colour`, `dream-glaze`, `marker-comic`, `rubber-hose`, `flat-vector`, `math`, `pixel`, `isometric`, `low-poly-3d`.
   2. **Three Interactive Check-In Gates** *(pause briefly for user sign-off at each gate unless the user explicitly asks to skip straight to final render)*:
      - **Gate 1 — Story & Fact Check**: Present the numbered Beat Table (timestamps, visual action, narration, continuous visual thread, transitions, SFX cues) with verified facts/sources and any `[PENDING]` tags.
      - **Gate 2 — Look Check**: Render 2–4 static style-study frames (`look_01.png`–`look_04.png`, side-by-side with any user reference image) to lock palette, stroke texture, and typography before full coding.
      - **Gate 3 — Storyboard Keyframe Contact Sheet**: Render static keyframes for all beats (`storyboard_sheet.jpg`) to verify layout and pacing before motion coding.
-  3. **Single-Script Packaging (`render_mode1c.sh` Encapsulating `index.html`)**:
+  3. **React 18 Interactive Scrub-Bar Preview Player (`index.html`)**:
+     - Always generate `index.html` as a **standalone React 18 Interactive Animation Player** (using React 18 UMD `react.production.min.js` + `react-dom.production.min.js` with `React.createElement`, no JSX transpiler needed) that drives the `<canvas>` directly via `window.renderAtTime(t)`—**never** wrapping a `<video>` element.
+     - Required player controls: **Play / Pause** button (`Space`), **draggable timeline scrub bar** (`<input type="range" step="0.01">`), **live timecode** (`MM:SS.d / MM:SS.d`), **Beat `01`–`N` quick-jump pills** highlighting the active beat, and **`S` key Safe-Zone overlay toggle**.
+     - **Headless Export Mode (`?render=1`)**: When opened with `?render=1` (used by Playwright in `render_mode1c.sh`), hide the React player chrome, size the `<canvas>` cleanly to `WIDTHxHEIGHT`, and keep `window.renderAtTime(t)` defined **before** React mounts so frame capture works deterministically even offline.
+  4. **Single-Script Packaging (`render_mode1c.sh` Encapsulating `index.html`)**:
      - Always deliver Mode 1C as a **single self-contained executable script (`render_mode1c.sh`)** that **embeds the complete `index.html` inside a quoted heredoc (`cat << 'EOF' > index.html`)** and writes `index.html` into the script's own directory (`SCRIPT_DIR`) before running TTS and Playwright. This guarantees zero `ERR_FILE_NOT_FOUND` failures even if the user downloads only the `.sh` file or their browser renames the download.
   4. **Dynamic `ffprobe` Zero-Overlap Audio-First Sync (Mandatory in `render_mode1c.sh`)**:
      - **Never hardcode fixed `adelay` offsets** (e.g., `0s / 6s / 12s`) or static beat end times when stitching TTS clips—spoken TTS lengths vary and fixed offsets cause overlapping voices and cutoffs.

@@ -35,6 +35,17 @@ case "$ASPECT" in
     ;;
 esac
 
+if [[ "${SHOTFLOW_RES:-}" == "360p" ]]; then
+  case "$ASPECT" in
+    9:16) WIDTH=360; HEIGHT=640 ;;
+    16:9) WIDTH=640; HEIGHT=360 ;;
+    1:1)  WIDTH=360; HEIGHT=360 ;;
+    4:5)  WIDTH=360; HEIGHT=450 ;;
+  esac
+fi
+WIDTH="${SHOTFLOW_WIDTH:-$WIDTH}"
+HEIGHT="${SHOTFLOW_HEIGHT:-$HEIGHT}"
+
 shopt -s nullglob
 IMAGES=("$PROJECT_DIR"/p[0-9][0-9].png "$PROJECT_DIR"/p[0-9][0-9].jpg "$PROJECT_DIR"/p[0-9][0-9].jpeg "$PROJECT_DIR"/p[0-9][0-9].webp)
 shopt -u nullglob
@@ -61,6 +72,13 @@ get_duration() {
 
 echo "Rendering ${#IMAGES[@]} segments at ${WIDTH}x${HEIGHT} (${FPS}fps)..."
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+KB_BIN=""
+if command -v swiftc >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/render_kenburns.swift" ]]; then
+  KB_BIN="$WORK_DIR/render_kenburns"
+  swiftc -O "$SCRIPT_DIR/render_kenburns.swift" -o "$KB_BIN"
+fi
+
 idx=0
 for img in "${IMAGES[@]}"; do
   idx=$((idx + 1))
@@ -86,31 +104,55 @@ for img in "${IMAGES[@]}"; do
 
   frames="$(awk -v d="$dur" -v f="$FPS" 'BEGIN { printf "%d", d * f }')"
 
-  # Supersample 4x before zoompan, compute zoom deterministically from frame index `on`,
-  # then downsample back to target resolution to eliminate integer-pixel zoompan jitter.
-  UP_W=$((WIDTH * 4))
-  UP_H=$((HEIGHT * 4))
-  if (( idx % 2 == 1 )); then
-    zp="zoompan=z='1.0+0.12*(on/${frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
+  if [[ -n "$KB_BIN" ]]; then
+    if (( idx % 2 == 1 )); then
+      z0="1.0"; z1="1.12"
+    else
+      z0="1.12"; z1="1.0"
+    fi
+    if [[ -n "$audio" ]]; then
+      "$KB_BIN" "$img" "$WIDTH" "$HEIGHT" "$FPS" "$dur" "$z0" "$z1" | \
+        ffmpeg -y -v error -f rawvideo -pix_fmt bgra -s "${WIDTH}x${HEIGHT}" -r "$FPS" -i - -i "$audio" \
+          -vf "format=yuv420p" -t "$dur" \
+          -c:v libx264 -pix_fmt yuv420p -r "$FPS" -bf 0 \
+          -c:a aac -b:a 192k -ar 44100 -ac 2 \
+          -af "apad=pad_dur=0.5" -shortest \
+          "$clip"
+    else
+      "$KB_BIN" "$img" "$WIDTH" "$HEIGHT" "$FPS" "$dur" "$z0" "$z1" | \
+        ffmpeg -y -v error -f rawvideo -pix_fmt bgra -s "${WIDTH}x${HEIGHT}" -r "$FPS" -i - \
+          -f lavfi -i "anullsrc=channel_layout=stereo:sample_rate=44100" \
+          -vf "format=yuv420p" -t "$dur" \
+          -c:v libx264 -pix_fmt yuv420p -r "$FPS" -bf 0 \
+          -c:a aac -b:a 192k -shortest \
+          "$clip"
+    fi
   else
-    zp="zoompan=z='1.12-0.12*(on/${frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
-  fi
+    # Fallback: Supersample 4x before zoompan when Swift/CoreGraphics is unavailable
+    UP_W=$((WIDTH * 4))
+    UP_H=$((HEIGHT * 4))
+    if (( idx % 2 == 1 )); then
+      zp="zoompan=z='1.0+0.12*(on/${frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
+    else
+      zp="zoompan=z='1.12-0.12*(on/${frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
+    fi
 
-  vf="scale=${UP_W}:${UP_H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${UP_W}:${UP_H},${zp},scale=${WIDTH}:${HEIGHT}:flags=lanczos,format=yuv420p"
+    vf="scale=${UP_W}:${UP_H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${UP_W}:${UP_H},${zp},scale=${WIDTH}:${HEIGHT}:flags=lanczos,format=yuv420p"
 
-  if [[ -n "$audio" ]]; then
-    ffmpeg -y -v error -i "$img" -i "$audio" \
-      -vf "$vf" -t "$dur" \
-      -c:v libx264 -pix_fmt yuv420p -r "$FPS" \
-      -c:a aac -b:a 192k -ar 44100 -ac 2 \
-      -af "apad=pad_dur=0.5" -shortest \
-      "$clip"
-  else
-    ffmpeg -y -v error -i "$img" -f lavfi -i "anullsrc=channel_layout=stereo:sample_rate=44100" \
-      -vf "$vf" -t "$dur" \
-      -c:v libx264 -pix_fmt yuv420p -r "$FPS" \
-      -c:a aac -b:a 192k -shortest \
-      "$clip"
+    if [[ -n "$audio" ]]; then
+      ffmpeg -y -v error -i "$img" -i "$audio" \
+        -vf "$vf" -t "$dur" \
+        -c:v libx264 -pix_fmt yuv420p -r "$FPS" -bf 0 \
+        -c:a aac -b:a 192k -ar 44100 -ac 2 \
+        -af "apad=pad_dur=0.5" -shortest \
+        "$clip"
+    else
+      ffmpeg -y -v error -i "$img" -f lavfi -i "anullsrc=channel_layout=stereo:sample_rate=44100" \
+        -vf "$vf" -t "$dur" \
+        -c:v libx264 -pix_fmt yuv420p -r "$FPS" -bf 0 \
+        -c:a aac -b:a 192k -shortest \
+        "$clip"
+    fi
   fi
 
   echo "file '$(cd "$(dirname "$clip")" && pwd)/$(basename "$clip")'" >> "$CONCAT_LIST"
@@ -168,13 +210,25 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
     done < <(python3 -c 'import json,sys; data=json.load(sys.stdin); [print(d["file"] + "\t" + str(d["start"]) + "\t" + str(d["end"])) for d in data]' <<< "$MANIFEST_JSON")
 
     if [[ ${#OVERLAY_ARGS[@]} -gt 0 ]]; then
+      FILTER_COMPLEX+=";[${PREV_LABEL}]setpts=PTS-STARTPTS,scale=in_range=full:out_range=tv,format=yuv420p[vfinal]"
       ffmpeg -y -v error -i "$CURRENT_ABS" "${OVERLAY_ARGS[@]}" \
         -filter_complex "$FILTER_COMPLEX" \
-        -map "[$PREV_LABEL]" -map "0:a" \
-        -c:v libx264 -pix_fmt yuv420p -c:a copy \
+        -map "[vfinal]" -map "0:a" \
+        -af "asetpts=PTS-STARTPTS" \
+        -c:v libx264 -profile:v main -level 4.0 -pix_fmt yuv420p -bf 0 \
+        -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+        -c:a aac -b:a 192k -ar 44100 -ac 2 \
+        -movflags +faststart \
         "$FINAL_OUT"
     else
-      cp "$CURRENT_ABS" "$FINAL_OUT"
+      ffmpeg -y -v error -i "$CURRENT_ABS" \
+        -vf "setpts=PTS-STARTPTS,scale=in_range=full:out_range=tv,format=yuv420p" \
+        -af "asetpts=PTS-STARTPTS" \
+        -c:v libx264 -profile:v main -level 4.0 -pix_fmt yuv420p -bf 0 \
+        -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+        -c:a aac -b:a 192k -ar 44100 -ac 2 \
+        -movflags +faststart \
+        "$FINAL_OUT"
     fi
   else
     echo "FFmpeg 'subtitles' filter (libass) not built in; embedding subtitles.srt as soft mov_text track..."

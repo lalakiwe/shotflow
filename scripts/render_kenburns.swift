@@ -1,0 +1,73 @@
+import Foundation
+import AppKit
+import CoreGraphics
+
+guard CommandLine.arguments.count >= 8 else {
+    fputs("Usage: render_kenburns.swift <image_path> <width> <height> <fps> <duration_sec> <zoom_start> <zoom_end>\n", stderr)
+    exit(1)
+}
+
+let imagePath = CommandLine.arguments[1]
+let width = Int(CommandLine.arguments[2]) ?? 1080
+let height = Int(CommandLine.arguments[3]) ?? 1920
+let fps = Double(CommandLine.arguments[4]) ?? 30.0
+let duration = Double(CommandLine.arguments[5]) ?? 5.0
+let zoomStart = Double(CommandLine.arguments[6]) ?? 1.0
+let zoomEnd = Double(CommandLine.arguments[7]) ?? 1.12
+
+guard let nsImage = NSImage(contentsOfFile: imagePath),
+      let cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+    fputs("Failed to load image: \(imagePath)\n", stderr)
+    exit(2)
+}
+
+let totalFrames = max(1, Int(round(duration * fps)))
+let bytesPerRow = width * 4
+let colorSpace = CGColorSpaceCreateDeviceRGB()
+let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+
+guard let ctx = CGContext(
+    data: nil,
+    width: width,
+    height: height,
+    bitsPerComponent: 8,
+    bytesPerRow: bytesPerRow,
+    space: colorSpace,
+    bitmapInfo: bitmapInfo
+), let dataPtr = ctx.data else {
+    fputs("Failed to create CGContext\n", stderr)
+    exit(3)
+}
+
+ctx.interpolationQuality = .high
+
+let imgW = Double(cgImage.width)
+let imgH = Double(cgImage.height)
+let outW = Double(width)
+let outH = Double(height)
+
+// Aspect-fill base dimensions
+let baseScale = max(outW / imgW, outH / imgH)
+let baseW = imgW * baseScale
+let baseH = imgH * baseScale
+
+let byteCount = bytesPerRow * height
+let stdoutHandle = FileHandle.standardOutput
+
+for f in 0..<totalFrames {
+    let t = totalFrames > 1 ? Double(f) / Double(totalFrames - 1) : 0.0
+    // Smooth cosine ease-in-out
+    let eased = 0.5 - 0.5 * cos(.pi * t)
+    let zoom = zoomStart + (zoomEnd - zoomStart) * eased
+
+    let drawW = baseW * zoom
+    let drawH = baseH * zoom
+    let drawX = (outW - drawW) * 0.5
+    let drawY = (outH - drawH) * 0.5
+
+    ctx.clear(CGRect(x: 0, y: 0, width: outW, height: outH))
+    ctx.draw(cgImage, in: CGRect(x: drawX, y: drawY, width: drawW, height: drawH))
+
+    let frameData = Data(bytesNoCopy: dataPtr, count: byteCount, deallocator: .none)
+    stdoutHandle.write(frameData)
+}

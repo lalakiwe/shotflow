@@ -161,7 +161,7 @@ let srtPath = CommandLine.arguments[1]
 let outDir = CommandLine.arguments[2]
 let width = Int(CommandLine.arguments[3]) ?? 1080
 let height = Int(CommandLine.arguments[4]) ?? 1920
-let defaultFont = max(24.0, round(CGFloat(min(width, height)) * 0.031))
+let defaultFont = max(12.0, round(CGFloat(min(width, height)) * 0.036))
 let fontSize = CommandLine.arguments.count >= 6 ? (Double(CommandLine.arguments[5]).map { CGFloat($0) } ?? defaultFont) : defaultFont
 
 let cues = parseSRT(srtPath)
