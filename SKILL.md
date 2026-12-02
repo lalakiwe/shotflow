@@ -1,8 +1,8 @@
 ---
 name: shotflow
-description: Generate customizable AI short-video scripts, structured high-detail storyboard prompts, character turnaround sheets (or brand design anchors), asset naming specs, Google Flow Gemini Agent batch-generation command packs, and a standalone local MP4 rendering engine (pure FFmpeg or native ShotFlow Playwright+FFmpeg motion-graphics engine with word-synced TTS, website capture, and automated QC). Supports simple creative ideas, full repository / product spec / PRD ingestion (e.g., Apple WWDC-style product keynote videos), AND reference video style/pacing analysis (local MP4/MOV or YouTube/TikTok/Vimeo URLs). Use when planning or rendering AI short videos or product launch presentations (Reels, Shorts, TikTok, or 16:9 keynotes) with custom segment counts, auto-paced durations, aspect ratios, visual styles, generation modes (1–4 for Google Flow; 5A/5B for local MP4 output), and multi-language dialogue/voiceover integration (defaults to English).
+description: Generate customizable AI short-video scripts, structured high-detail storyboard prompts, character turnaround sheets (or brand design anchors), asset naming specs, standalone local MP4 rendering pipelines (pure FFmpeg, native ShotFlow HTML/CSS/SVG motion graphics, and single-file deterministic HTML5 Canvas/SVG/Three.js procedural animations with 3-stage check-in gates, Motion Craft rules, audio-first duration sync, fact verification, and multi-aspect safe-area QC), and Google Flow Gemini Agent batch-generation command packs. Supports creative briefs, full repo/PRD ingestion, and reference video style/pacing analysis. Use when planning or rendering AI short videos, explainers, 3D showcases, or product launch presentations (Reels, Shorts, TikTok, or 16:9 keynotes) with custom segment counts, auto-paced durations, aspect ratios, visual styles, generation modes (1A/1B/1C for local MP4 output; 2–5 for Google Flow), and multi-language dialogue/voiceover integration (defaults to English).
 ---
-# ShotFlow: AI Short-Video Script, Storyboard & Native Local Render Engine
+# ShotFlow: Local Procedural Render Engine, Storyboard & AI Video Workflow
 
 ## Summary
 
@@ -11,7 +11,7 @@ This skill generates a complete, production-ready video workflow from:
 - **Track B**: A real GitHub repository, codebase, product spec, or PRD (e.g., Apple WWDC-style keynote presentations).
 - **Track C**: An existing **reference video** (local `.mp4`/`.mov` or YouTube/TikTok/Vimeo/Loom URL) analyzed for editing style, pacing, framing, transitions, and narrative structure—usable standalone or combined with Track A or Track B.
 
-It supports **[Google Flow](https://flow.google.com/) / Gemini Agent** cloud generation (Modes 1–4) and **100% standalone local direct-to-MP4 rendering** (Mode 5A via pure FFmpeg + TTS + SRT, and Mode 5B via the built-in **ShotFlow Native Engine** in `bin/shotflow.mjs` + `engine/`—no external video studio dependency or watermark).
+It prioritizes **100% standalone local direct-to-MP4 rendering** (**Mode 1A** via pure FFmpeg + TTS + SRT, **Mode 1B** via the built-in **ShotFlow Native Slide Engine**, and **Mode 1C** via **Single-File Deterministic Canvas / SVG / Three.js Procedural Animation** packaged into a self-contained executable render script with Motion Craft rules, zero-overlap audio-first duration sync, 3 interactive check-in gates, and multi-aspect safe-area QC), alongside **[Google Flow](https://flow.google.com/) / Gemini Agent** cloud video generation (**Modes 2–5**).
 
 ## Built-In CLI & Scripts (`https://github.com/lalakiwe/shotflow`)
 
@@ -20,11 +20,11 @@ It supports **[Google Flow](https://flow.google.com/) / Gemini Agent** cloud gen
   - `shotflow capture <url> --out <dir>` (captures website hero screenshot, palette, fonts, and headings)
   - `shotflow record <url> --out <dir> [--steps steps.json] [--duration 6]` (records browser walkthrough with animated cursor to MP4)
   - `shotflow render <dir> [--format mp4|gif|mov] [--transparent]` (word-synced `edge-tts` / macOS `say` + Playwright headless Chromium frame-by-frame rendering + runtime Lucide/Rough.js/KaTeX/SFX assets + DOM overflow check + FFmpeg muxing + BGM ducking → `out/final.mp4`, `out/subtitles.srt`, `out/cover.png`)
-  - `shotflow check <video.mp4> [--json] [--contact-sheet <out.jpg>]` (automated QC for black frames, freeze frames, audio loudness, and 4x3 visual contact sheet—works on any MP4 from Modes 1–5B)
+  - `shotflow check <video.mp4> [--json] [--contact-sheet <out.jpg>]` (automated QC for black frames, freeze frames, `-14 LUFS` audio loudness, social safe-zone margins, and 4x3 visual contact sheet—works on any MP4 from Modes 1A–5)
   - `shotflow doctor` (verifies Node, FFmpeg, `edge-tts`, `yt-dlp`, and Chrome/Chromium)
-- `scripts/setup.sh`: Idempotent dependency checker and installer (`--check`, `--mode 5a`, `--mode 5b`, `--mode ref`, `--mode all`).
+- `scripts/setup.sh`: Idempotent dependency checker and installer (`--check`, `--mode 1a`, `--mode 1b`, `--mode 1c`, `--mode ref`, `--mode all`).
 - `scripts/analyze_ref_video.py`: Track C reference-video analyzer (auto-scaled frames capped at 100 frames / 2 fps, optional `--start`/`--end`, plus time-synced captions).
-- `scripts/render_ffmpeg.sh`: Mode 5A pure-FFmpeg 4x-supersampled Ken Burns + TTS + BGM + SRT renderer (burns compact proportional subtitles via `libass` or macOS CoreGraphics PNG overlay via `scripts/render_subtitles.swift`).
+- `scripts/render_ffmpeg.sh`: Mode 1A pure-FFmpeg 4x-supersampled Ken Burns + TTS + BGM + SRT renderer (burns compact proportional subtitles via `libass` or macOS CoreGraphics PNG overlay via `scripts/render_subtitles.swift`).
 
 ## Input Track Detection (Automatic)
 
@@ -37,40 +37,45 @@ Automatically detect all applicable input tracks—do **not** ask the user to pi
 
 Before generating the full output, verify whether the user has provided:
 
-1. **Segment Count**: Required. Ask if not specified *(for Track B keynotes, suggest `6`–`8` beats; for Mode 4 grids, `9` pairs with 3x3; if Track C reference video has a clear beat count, propose matching it)*.
-2. **Duration per Segment**: **Do NOT ask.** Automatically allocate durations per segment based on narrative pacing (or matched to Track C reference cadence). For **Google Flow** (Modes 1–4), always use **whole-second integer durations** (e.g., `5s`, `6s`, `8s`—never decimals like `5.5s`, as Flow/Omni models require integer seconds).
-3. **Aspect Ratio**: Required (`9:16`, `16:9`, `4:5`, `1:1`—suggest `16:9` for WWDC/keynote videos or match Track C if unspecified). Ask if not specified.
-4. **Visual Style**: Required—*unless a Track C reference video already defines the target visual style*.
-5. **Generation Mode (`1`, `2`, `3`, `4`, `5A`, or `5B`)**: Ask if not specified:
-   - `Mode 1`: Text-to-Video (Direct Google Flow prompts)
-   - `Mode 2`: First Frame Image + Video Prompt (Google Flow)
-   - `Mode 3`: First & Last Frame Images + Video Prompt *(Recommended for transition control in Google Flow)*
-   - `Mode 4`: Google Flow Gemini Agent Batch Workflow *(Recommended for fast multi-shot batching via storyboard grid)*
-   - `Mode 5A`: **Local Pure FFmpeg** *(No Google Flow — still keyframes + Ken Burns + local TTS + SRT → `final.mp4`)*
-   - `Mode 5B`: **ShotFlow Native Motion-Graphics Engine** *(No Google Flow — `shotflow init / capture / record / render / check` with word-synced TTS, HTML5/CSS/SVG layouts, runtime Lucide/Rough.js/KaTeX assets, DOM overflow check, and FFmpeg → `final.mp4` / `final.gif` / transparent `final.mov`; **Recommended default for Track B Repo/PRD & WWDC-style product videos**)*
+1. **Segment Count**: Required. Ask if not specified *(for Track B keynotes, suggest `6`–`8` beats; for Mode 5 grids, `9` pairs with 3x3; if Track C reference video has a clear beat count, propose matching it)*.
+2. **Duration per Segment**: **Do NOT ask.** Automatically allocate durations per segment based on narrative pacing (or matched to Track C reference cadence). In **Modes 1A–1C**, always enforce **Zero-Overlap Audio-First Duration Sync**: generate all TTS segments first, measure each clip's exact duration via `ffprobe`, add `0.25s` lead-in + `0.75s` inter-beat breathing pause (`cursor` advances sequentially so segment `i+1` never starts before segment `i` ends), and dynamically write those exact `[start, end]` timestamps into `index.html` and FFmpeg `adelay`—never hardcode fixed `adelay` intervals. In **Modes 2–5 (Google Flow)**, always use **whole-second integer durations** (e.g., `5s`, `6s`, `8s`—never decimals like `5.5s`, as Flow/Omni models require integer seconds).
+3. **Aspect Ratio**: Required (`9:16`, `16:9`, `4:5`, `1:1`—suggest `16:9` for WWDC/keynote videos or match Track C; Mode 1C supports multi-aspect export from a single codebase). Ask if not specified.
+4. **Visual Style**: Required—*unless a Track C reference video or local style reference image already defines the target visual style*.
+5. **Generation Mode (`1A`, `1B`, `1C`, `2`, `3`, `4`, or `5`)**: Ask if not specified:
+   - `Mode 1A`: **Local Pure FFmpeg** *(No Google Flow — still keyframes + Ken Burns + audio-first local TTS + SRT → `final.mp4`)*
+   - `Mode 1B`: **ShotFlow Native Motion-Graphics Engine** *(No Google Flow — `shotflow init / capture / record / render / check` with word-synced TTS, HTML5/CSS/SVG layouts, runtime Lucide/Rough.js/KaTeX assets, DOM overflow check, and FFmpeg → `final.mp4` / `final.gif` / transparent `final.mov`; **Recommended default for Track B Repo/PRD & WWDC-style product videos**)*
+   - `Mode 1C`: **Single-File Procedural Code Video (Canvas / SVG / Three.js)** *(No Google Flow — delivered as a **single self-contained executable `.sh` render script with the complete `index.html` encapsulated inside via heredoc**, driven by deterministic `renderAtTime(t)` + Seeded RNG, `ffprobe`-measured zero-overlap audio-first timeline patching, Motion Craft rules, progressive stroke/wash reveal, optional 2D lip-sync character rig, key-tuned Web Audio SFX with `OfflineAudioContext` WAV export, 3 interactive check-in gates, fact verification, and multi-aspect safe-area QC; **Recommended for animated explainers, 3D geometric showcases, physics/audio-reactive simulations, and zero-external-asset viral motion graphics**)*
+   - `Mode 2`: Text-to-Video (Direct Google Flow prompts)
+   - `Mode 3`: First Frame Image + Video Prompt (Google Flow)
+   - `Mode 4`: First & Last Frame Images + Video Prompt *(Recommended for transition control in Google Flow)*
+   - `Mode 5`: Google Flow Gemini Agent Batch Workflow *(Recommended for fast multi-shot batching via storyboard grid)*
 6. **Language**: **Always ask** which language to use for prompts, on-screen copy, and dialogue/voiceover. If omitted or default is chosen, **default to English**.
 7. **Target Model(s) (Ask & Recommend)**: **Always ask** the user to confirm which model(s) they want to use, and proactively recommend the best fit for their chosen mode:
-   - *Modes 1–4 (Google Flow)*: Recommend **Veo 3.1** (*Fast* for pilot testing / lower credit spend; *Quality* for final shots; supports native dialogue & Frames-to-Video) + **Imagen 4 / Nano Banana** for turnaround/keyframe/grid images (also adapt if the user picks another model like Kling, Seedance, Sora, or Runway).
-   - *Mode 5A (Local Pure FFmpeg)*: Recommend **Imagen 4 / Nano Banana** (or Flux/Midjourney) for still keyframes + **`edge-tts`** (style-matched voice + `--rate`/`--pitch`, free) for narration, with macOS `say` offline fallback.
-   - *Mode 5B (ShotFlow Native Engine)*: No video diffusion model needed (renders natively via Playwright + FFmpeg); confirm TTS model—recommend **`edge-tts`** (free, word-synced timing, style-matched voice) with macOS `say` fallback.
+   - *Mode 1A (Local Pure FFmpeg)*: Recommend **Imagen 4 / Nano Banana** (or Flux/Midjourney) for still keyframes + **`edge-tts`** (style-matched voice + `--rate`/`--pitch`, free) for narration, with macOS `say` offline fallback.
+   - *Mode 1B & Mode 1C (Local Code / Native Engine)*: No video diffusion model needed (renders natively via Playwright + FFmpeg); confirm TTS model—recommend **`edge-tts`** (free, word-synced timing, style-matched voice) with automatic retry + macOS `say` offline fallback (plus `OfflineAudioContext` Web Audio SFX + optional BGM track).
+   - *Modes 2–5 (Google Flow)*: Recommend **Veo 3.1** (*Fast* for pilot testing / lower credit spend; *Quality* for final shots; supports native dialogue & Frames-to-Video) + **Imagen 4 / Nano Banana** for turnaround/keyframe/grid images (also adapt if the user picks another model like Kling, Seedance, Sora, or Runway).
 
-> If any required parameter (Segment Count, Aspect Ratio, Style, Mode, Language, or Target Model) is missing, ask concisely in a single bulleted message—including your recommended model(s)—before generating. Once confirmed (or if the user asks to proceed with defaults), output **all sections below in a single, complete response** tailored to the selected model(s).
+> If any required parameter (Segment Count, Aspect Ratio, Style, Mode, Language, or Target Model) is missing, ask concisely in a single bulleted message—including your recommended model(s)—before generating. Once confirmed (or if the user asks to proceed with defaults), execute the workflow below. *(Note: Modes 1A, 1B, and 2–5 deliver in a single complete response; Mode 1C uses 3 concise interactive check-in gates before full render unless the user requests single-pass execution.)*
 
-## Pre-Flight Environment Setup & Staging (Modes 5A, 5B & Track C)
+## Pre-Flight Environment Setup & Staging (Modes 1A, 1B, 1C & Track C)
 
-Whenever **Mode 5A**, **Mode 5B**, or **Track C** requires local execution:
+Whenever **Mode 1A**, **Mode 1B**, **Mode 1C**, or **Track C** requires local execution:
 1. **Stage in a Connected User Folder**: Always create project folders and scripts inside a user-accessible connected folder (e.g., `~/Development/shotflow/<project>`), never only in an internal agent scratch directory, and always share clickable `file://` links to scripts and outputs (`final.mp4`, `sheet.jpg`).
-2. **Pre-Flight Check**: Run `./scripts/setup.sh --check --mode <5a|5b|ref>` (or `node bin/shotflow.mjs doctor`) first.
-3. **Sandbox Fallback for Homebrew**: If `./scripts/setup.sh` cannot write to `/opt/homebrew` from a sandboxed agent shell, immediately give the user the exact 1-line Terminal command (`cd <repo_path> && ./scripts/setup.sh --mode <5a|5b|ref>`) so they can run it in their own Terminal.
-4. **Venv Isolation**: Isolate `edge-tts` in `~/.shotflow-venv` (fall back to macOS `say` if needed).
-5. **Inline Image Staging (Mode 5A)**: When generating keyframe images inline in chat, explicitly tell the user they are displayed inline (not auto-saved to disk) and instruct them to download into `<project_dir>` (or `~/Desktop` / `~/Downloads`). On follow-up, automatically scan `~/Desktop` and `~/Downloads` for `p01.*`–`p[N].*` (`.png`, `.jpg`, `.jpeg`, `.webp`), copy them into `<project_dir>`, render `final.mp4`, and run `shotflow check`.
+2. **Pre-Flight Check & `edge-tts` Upgrade**: Run `./scripts/setup.sh --check --mode <1a|1b|1c|ref>` (or `node bin/shotflow.mjs doctor`) first, and ensure `~/.shotflow-venv/bin/pip install -q --upgrade edge-tts` is run so outdated WebSocket tokens do not trigger `NoAudioReceived`.
+3. **Sandbox Fallback for Homebrew**: If `./scripts/setup.sh` cannot write to `/opt/homebrew` from a sandboxed agent shell, immediately give the user the exact 1-line Terminal command (`cd <repo_path> && ./scripts/setup.sh --mode <1a|1b|1c|ref>`) so they can run it in their own Terminal.
+4. **Venv Isolation & Resilient TTS Wrapper (`tts_gen`)**: Isolate `edge-tts` in `~/.shotflow-venv`, and **always wrap TTS calls in a `tts_gen` bash helper** that retries twice, switches to a secondary voice on transient `NoAudioReceived` errors, and seamlessly falls back to macOS `say` + FFmpeg MP3 conversion so local rendering never aborts.
+5. **Dynamic CLI & `NODE_PATH` Resolution**: Never assume `shotflow` is on global `PATH` or `playwright` is installed in the current working directory. In every generated render script:
+   - Auto-locate `bin/shotflow.mjs` (`SHOTFLOW_CLI=$(find "$HOME" -maxdepth 4 -path "*/shotflow/bin/shotflow.mjs" 2>/dev/null | head -n1 || true)`) and its sibling `node_modules`.
+   - Export `NODE_PATH="$(pwd)/node_modules:${SHOTFLOW_REPO:+$SHOTFLOW_REPO/node_modules:}$(npm root -g):${NODE_PATH:-}"`.
+   - If `node -e 'require("playwright")'` still fails in a standalone folder, automatically run `npm install --no-save playwright && npx playwright install chromium`.
+6. **Inline Image Staging (Mode 1A)**: When generating keyframe images inline in chat, explicitly tell the user they are displayed inline (not auto-saved to disk) and instruct them to download into `<project_dir>` (or `~/Desktop` / `~/Downloads`). On follow-up, automatically scan `~/Desktop` and `~/Downloads` for `p01.*`–`p[N].*` (`.png`, `.jpg`, `.jpeg`, `.webp`), copy them into `<project_dir>`, render `final.mp4`, and run `shotflow check`.
 
 ## Steps
 
 ### Step 0A. Repo / Spec / PRD Ingestion *(Track B Only)*
 
 1. **Inspect Primary Sources**: Read the provided repo (`README.md`, main entrypoints, architecture/feature modules, CLI/UI code, docs, or screenshots) or PRD/spec document thoroughly. If a live product URL is provided, optionally run `node bin/shotflow.mjs capture <url> --out <dir>/assets` (or `record`) to grab real screenshots, recordings, palette, and typography.
-2. **Extract Grounded Product Brief** *(strictly zero hallucination—every feature name, CLI command, API, metric, and UI label must come verbatim from the source)*: Problem Hook, Hero Reveal Line, Top 3–5 Verified Features, Concrete Proof / Demo Beats, and Closing CTA.
+2. **Extract Grounded Product Brief** *(strictly zero hallucination—every feature name, CLI command, API, metric, and UI label must come verbatim from the source; mark any missing/unverified spec or pricing detail as `[PENDING]` for user confirmation)*: Problem Hook, Hero Reveal Line, Top 3–5 Verified Features, Concrete Proof / Demo Beats, and Closing CTA.
 3. **Keynote Narrative Arc (e.g., Apple WWDC Style)**: *Cold Open (Problem) → Hero Product Reveal → 3–4 Crisp Feature / Code / UI Beats → Summary Bento Grid → Clean Closing CTA*.
 
 ### Step 0B. Reference Video Analysis & Style DNA Extraction *(Track C Only)*
@@ -81,11 +86,13 @@ Whenever **Mode 5A**, **Mode 5B**, or **Track C** requires local execution:
 
 ### 1. Script, Unified Visual Bible & Anchor Foundation
 
-- **Storyboard Script & Pacing Check**: Exact timestamps, **one primary action/concept per shot**, and **speech pacing guardrail** (~2.5–3 words/sec English; ~3.5–4.5 chars/sec Mandarin; 0.5–1s buffer).
+- **Storyboard Script & Pacing Check**: Exact timestamps, **one primary action/concept per shot**, and **speech pacing guardrail** (~2.5–3 words/sec English; ~3.5–4.5 chars/sec Mandarin; 0.5–1s buffer). For viral/social shorts, enforce a **0–2s high-impact visual hook**, 3 clear mid-video visual pivots, and a crisp branded freeze-frame ending.
+- **Self-Referential Visual Thread ("One-Take" Continuity Motif)**: Design one unifying visual thread that persists or morphs across cuts (e.g., a live measuring ruler, progress HUD ticker, morphing geometric core, or continuous camera dolly) so segments feel cohesive rather than like isolated slides.
+- **Fact Verification & `[PENDING]` Guardrail**: Whenever on-screen copy, charts, or narration cite statistics, historical dates, scientific facts, or product benchmarks, verify them via web search (or primary source repo/PRD) first and log sources in the Beat Table. Tag any unverified product claim or price as `[PENDING]`—never guess numbers.
 - **Character Turnaround OR Brand & Design System Anchor**:
   - *Recurring characters (Track A)*: Front/back/side turnaround prompts (100–200+ words each) + **Fixed Appearance Anchor**.
   - *Product / repo / PRD presentations (Track B)*: **Brand & Design System Anchor** (palette, look preset `midnight`/`studio`/`editorial`/`blueprint`, typography, terminal/UI style).
-- **Unified Visual Spec**: Compact control block for Google Flow Agent Instructions (Modes 1–4) or `video.json` (Mode 5B).
+- **Unified Visual Spec**: Compact control block for `video.json` (Mode 1B), `STYLE` tokens (Mode 1C), or Google Flow Agent Instructions (Modes 2–5).
 - **Voice & Tone Synchronization (Required for All Modes)**: Always align voice selection, pacing (`--rate`), and pitch (`--pitch`) with the visual style and emotional mood—never leave a flat/brisk default on a soft or emotional visual style:
   - *Warm / Healing / Watercolor / Lifestyle*: Expressive, gentle voice (`en-US-AvaMultilingualNeural`, `ja-JP-NanamiNeural`, `zh-TW-HsiaoChenNeural`) with unhurried pacing (`--rate=-10%` to `-12%`) and soft pitch (`--pitch=-2Hz`).
   - *Keynote / Product / Technical*: Clear, warm-confident voice (`en-US-AndrewMultilingualNeural` / `en-US-BrianMultilingualNeural`) at steady pacing (`--rate=+0%` to `+4%`).
@@ -95,28 +102,71 @@ Whenever **Mode 5A**, **Mode 5B**, or **Track C** requires local execution:
 
 Always prefix each prompt or file block with its exact designated filename.
 
-- **Structured Long-Form Prompt Standard (100 to 200+ words)** *(Modes 1–4 and Mode 5A image prompts)*: `[Subject & Action]`, `[Shot & Camera Movement]`, `[Environment & Lighting]`, `[Style & Texture]` (**no on-screen text, titles, or subtitles**), and `[Dialogue / Voiceover & Delivery]` *(Modes 1–4 video prompts only)*.
-- **Mode 1**: `v01`–`v[N]` direct video prompts.
-- **Mode 2**: `p01`–`p[N]` + `v01`–`v[N]`.
-- **Mode 3**: `p01-1`/`p01-2`–`p[N]-1`/`p[N]-2` (cross-segment continuity) + `v01`–`v[N]`.
-- **Mode 4 (Google Flow Gemini Agent Batch)**: `storyboard_grid` + `Shot_01`–`Shot_[N]` + 5-step **Gemini Agent Command Pack** (Analyze & Lock [0 credits], Pilot `Shot_01`, Batch `Shot_02`–`Shot_[N]`, Targeted QC Fix `_V02`/`_V03`, 5-Collection Organization).
-- **Mode 5A (Local Pure FFmpeg)**: `p01.png`–`p[N].png` prompts + style-matched `edge-tts` commands (`--voice`, `--rate`, `--pitch` → `a01.mp3`–`a[N].mp3`) + timed `subtitles.srt` (set `SHOTFLOW_BRAND_TERMS="BrandName"` so brand names are bolded and highlighted in subtitles) + `./scripts/render_ffmpeg.sh <project_dir> <aspect_ratio>`.
-- **Mode 5B (ShotFlow Native Engine)**:
+- **Structured Long-Form Prompt Standard (100 to 200+ words)** *(Mode 1A and Modes 2–5 image/video prompts)*: `[Subject & Action]`, `[Shot & Camera Movement]`, `[Environment & Lighting]`, `[Style & Texture]` (**no on-screen text, titles, or subtitles**), and `[Dialogue / Voiceover & Delivery]` *(Modes 2–5 video prompts only)*.
+- **Mode 1A (Local Pure FFmpeg — Audio-First Sync)**:
+  1. Generate `p01.png`–`p[N].png` still keyframe prompts + style-matched `tts_gen` commands (`--voice`, `--rate`, `--pitch` → `a01.mp3`–`a[N].mp3`) with sentence-level audio caching and macOS `say` fallback.
+  2. Measure exact `a01.mp3`–`a[N].mp3` durations via `ffprobe` and set each segment's video duration to `audio_duration + 0.6s` buffer so visuals never cut off speech.
+  3. Generate timed `subtitles.srt` (set `SHOTFLOW_BRAND_TERMS="BrandName"` so brand names are bolded and highlighted) and render via `./scripts/render_ffmpeg.sh <project_dir> <aspect_ratio>`.
+- **Mode 1B (ShotFlow Native Slide Engine)**:
   1. Initialize project: `node bin/shotflow.mjs init <dir> --format <product-launch|narrated-explainer|vertical-short> --look <midnight|studio|editorial|blueprint> --size <16:9|9:16|4:5|1:1> --lang <en|zh-TW>`.
   2. Populate `video.json` and `scenes.json` using native layouts (`hero`, `feature`, `code`, `bento`, `cta`), optional `icon` (Lucide), `formula` (KaTeX), `sketch: true` (Rough.js), `sfx` (`whoosh`/`pop`/`chime`), and `triggerWord` on each bullet/code line/card so elements animate on exact spoken words.
   3. Render: `node bin/shotflow.mjs render <dir>` (or `--format gif` / `--format mov --transparent`) → outputs `out/final.mp4`, `out/subtitles.srt`, `out/cover.png` (and flags any DOM layout overflow warnings).
   4. **Mandatory QC Loop**: Run `node bin/shotflow.mjs check <dir>/out/final.mp4 --json --contact-sheet <dir>/out/sheet.jpg`, inspect any flagged black/freeze/loudness/overflow issues, fix `scenes.json`, and re-render until `passed: true`.
+- **Mode 1C (Single-File Procedural Code Video — Canvas / SVG / Three.js)**:
+  1. **Select Code-Video Archetype**:
+     - *Motion Graphics / Brand Intro*: HTML5 Canvas 2D + SVG vector paths + spring physics easing.
+     - *Visual Explainer / Data Story*: Procedural charts, kinetic typography, progressive stroke/wash reveal, and diagram morphs.
+     - *3D Scene / Product Showcase*: Self-contained **Three.js / WebGL** scene (procedural geometry, lighting, and smooth camera paths—zero external `.glb`/texture URLs).
+     - *Interactive / Character Simulation*: Particle physics, audio-reactive waveforms, or optional **2D Character Lip-Sync & Expression State Machine** (visemes + head/eye/gesture states synced to word timestamps).
+  2. **Three Interactive Check-In Gates** *(pause briefly for user sign-off at each gate unless the user explicitly asks to skip straight to final render)*:
+     - **Gate 1 — Story & Fact Check**: Present the numbered Beat Table (timestamps, visual action, narration, continuous visual thread, transitions, SFX cues) with verified facts/sources and any `[PENDING]` tags.
+     - **Gate 2 — Look Check**: Render 2–4 static style-study frames (`look_01.png`–`look_04.png`, side-by-side with any user reference image) to lock palette, stroke texture, and typography before full coding.
+     - **Gate 3 — Storyboard Keyframe Contact Sheet**: Render static keyframes for all beats (`storyboard_sheet.jpg`) to verify layout and pacing before motion coding.
+  3. **Single-Script Packaging (`render_mode1c.sh` Encapsulating `index.html`)**:
+     - Always deliver Mode 1C as a **single self-contained executable script (`render_mode1c.sh`)** that **embeds the complete `index.html` inside a quoted heredoc (`cat << 'EOF' > index.html`)** and writes `index.html` into the script's own directory (`SCRIPT_DIR`) before running TTS and Playwright. This guarantees zero `ERR_FILE_NOT_FOUND` failures even if the user downloads only the `.sh` file or their browser renames the download.
+  4. **Dynamic `ffprobe` Zero-Overlap Audio-First Sync (Mandatory in `render_mode1c.sh`)**:
+     - **Never hardcode fixed `adelay` offsets** (e.g., `0s / 6s / 12s`) or static beat end times when stitching TTS clips—spoken TTS lengths vary and fixed offsets cause overlapping voices and cutoffs.
+     - Instead, after generating `audio/a01.mp3`–`a[N].mp3`, run an embedded Python/Node `ffprobe` pass inside `render_mode1c.sh` to measure the exact duration `dur_i` of every `.mp3`, compute sequential non-overlapping intervals (`start_i = cursor`, `audio_delay_i = cursor + 0.25s`, `end_i = cursor + 0.25s + dur_i + 0.75s`, `cursor = end_i`), **dynamically patch `TOTAL_DURATION` and each beat's `start`/`end` inside `index.html`**, and pass the exact computed `adelay` values into FFmpeg `amix` + `apad=whole_dur=$TOTAL_DURATION` + `loudnorm=I=-14:TP=-1.5:LRA=11`.
+  5. **Motion Craft & Deterministic Engineering Rules (`index.html`)**:
+     - **Anti-Slop Motion Craft Standards**:
+       - **No Linear Interpolation**: Use spring physics or `easeOutExpo` / cubic-bezier curves for every motion—never raw linear ramps.
+       - **Three-Property Entrances**: Every element enters with a composite **Fade (opacity) + Rise (translateY/X) + Scale (`0.94 → 1.0`)**—never a lonely opacity fade.
+       - **Staggered Choreography**: Stagger sibling elements by **3–6 frames** (`0.05s–0.10s`) rather than popping simultaneously.
+       - **Cinematic Atmosphere Stack**: Layer an animated gradient mesh / subtle camera drift + color grade + film grain + soft vignette—never flat dead solid backgrounds.
+       - **Progressive Medium Reveal**: When using sketch, ink, chalkboard, or watercolor styles, animate progressive pencil-underdrawing → stroke/wash fill order rather than popping pre-drawn shapes.
+     - **Pure Time-Function Rendering**: Expose `window.renderAtTime(t)` so every visual element, camera coordinate, and particle is a deterministic function of elapsed seconds `t`—never rely on wall-clock `Date.now()` or unthrottled `requestAnimationFrame` deltas.
+     - **Deterministic Seeded RNG & Boil**: Never call `Math.random()`. Use a seeded `RNG(seed)` helper and subtle per-frame `boilIndex` wobble for organic hand-crafted motion that reproduces identically across runs and aspect ratios.
+     - **Zero External Assets & Offline Key-Tuned Audio Export**: All shapes, textures, gradients, and procedural SFX (Web Audio API chimes/whooshes tuned to the BGM's musical key) live inside `index.html` (only user-supplied screenshots or BGM audio tracks may be referenced locally). Expose `window.exportSfxWav()` using `OfflineAudioContext` so headless rendering exports `audio/sfx_master.wav` and mixes procedural SFX with the TTS voiceover into `out/final.mp4`. Use sentence-level TTS/frame caching so editing one beat only re-renders affected frames.
+  6. **Key-Timestamp Inspection & Multi-Aspect Safe-Area QC**:
+     - Capture frames at **`0s`, `25%`, `50%`, `75%`, and `end - 1s`** (plus `16:9`, `9:16`, and `1:1` variants when multi-aspect export is requested).
+     - Run programmatic text bounding-box & social UI safe-zone checks (preventing clipped headlines on `9:16` vertical Reels/TikTok overlays), normalize audio to **`-14 LUFS`**, and run `shotflow check <dir>/out/final.mp4 --json --contact-sheet <dir>/out/sheet.jpg` (with FFmpeg 4x3 contact-sheet fallback if CLI is unlinked) before final delivery.
+- **Hybrid Local Code + Google Flow Compositing (Optional)**: When combining procedural overlays (Mode 1B/1C) with Veo/Flow clips (Modes 2–5), render the overlay with `--transparent` (`.mov` / alpha PNG sequence) and composite via FFmpeg overlay filter.
+- **Mode 2 (Google Flow — Text-to-Video)**: `v01`–`v[N]` direct video prompts.
+- **Mode 3 (Google Flow — First Frame + Video)**: `p01`–`p[N]` + `v01`–`v[N]`.
+- **Mode 4 (Google Flow — First & Last Frame + Video)**: `p01-1`/`p01-2`–`p[N]-1`/`p[N]-2` (cross-segment continuity) + `v01`–`v[N]`.
+- **Mode 5 (Google Flow — Gemini Agent Batch)**: `storyboard_grid` + `Shot_01`–`Shot_[N]` + 5-step **Gemini Agent Command Pack** (Analyze & Lock [0 credits], Pilot `Shot_01`, Batch `Shot_02`–`Shot_[N]`, Targeted QC Fix `_V02`/`_V03`, 5-Collection Organization).
 
-### 3. Packaging, Assembly & BGM Setup
+### 3. Packaging, Cover, Outro & BGM Setup (Mandatory for All Modes)
 
-- **Catchy Title Ideas** (3–5), **Cover** (`cover`, zero AI text or native `out/cover.png` in Mode 5B), **Outro** (`outro`, zero AI text + 1–2 CTAs), **BGM Prompt** (matched duration, BPM, mood; place as `assets/bgm.mp3` in Mode 5B for automatic ducking), and **Assembly / QC Summary**.
+Always output **all four items below** even when generating a Mode 1A/1B/1C/3/4/5 prompt pack:
+- **Catchy Title Ideas**: 3–5 engaging title suggestions in the target language.
+- **Cover (`cover`)**: A 100+ word image prompt matching the visual bible with **clean negative space for post-production title overlay** and **strictly zero AI-generated text** *(or native `out/cover.png` in Mode 1B/1C)*.
+- **Outro (`outro`)**: A 100+ word thematic closing-frame prompt with **clean negative space and zero AI-generated text**, plus 1–2 closing taglines/CTAs for post-production overlay.
+- **BGM Prompt**: A complete music-generation prompt specifying exact total duration, genre, BPM, musical key, instrumentation, and emotional arc *(for Mode 1A/1B/1C, place the generated file at `bgm.mp3` / `assets/bgm.mp3` for automatic ducking)*, plus **Assembly / QC Summary**.
+- **Generated `cover` / `outro` Image Rule**: When generating `cover` and `outro` images directly for the user, inspect `p01`–`p[N]` first so linework, facial proportions, and palette match identically, then run a follow-up edit pass (`image_references`) to place crisp, legible title/brand typography in the reserved negative space.
 
 ## Gotchas
 
-- **Zero Hallucination on Repo / PRD Inputs (Track B)**: Never invent features, benchmarks, UI labels, or CLI flags not verified in the source.
+- **Zero Hallucination, Fact Verification & `[PENDING]` Tags**: Never invent features, benchmarks, CLI flags (Track B), or unverified statistics/dates in explainers (Mode 1C)—verify first or mark `[PENDING]`.
+- **Motion Craft & Deterministic Code Rules (Mode 1C)**: Never use linear interpolation, lonely opacity fades, `Math.random()`, wall-clock timers, or external asset URLs inside `index.html`. Always drive animation via `renderAtTime(t)` + seeded `RNG()` with 3-property entrances and staggered timing.
+- **Single-Script Encapsulation (Mode 1C)**: Always package Mode 1C into a single executable `.sh` script that writes `index.html` via a quoted heredoc (`cat << 'EOF' > index.html`) inside `SCRIPT_DIR` so users never hit missing-file errors when downloading or renaming scripts.
+- **No Hardcoded `adelay` Offsets (Zero-Overlap Audio-First Sync)**: Never hardcode fixed `adelay` timestamps or static beat durations when mixing TTS clips; always measure each `.mp3` via `ffprobe`, add `0.25s` lead-in + `0.75s` breathing buffer sequentially, and dynamically patch `TOTAL_DURATION` and `BEATS` timestamps in `index.html` before rendering.
+- **`edge-tts` Resilience (Modes 1A–1C)**: Always wrap `edge-tts` calls in a retry + voice-fallback + macOS `say` fallback helper (`tts_gen`), and upgrade `edge-tts` during pre-flight checks to prevent `NoAudioReceived` failures.
+- **Dynamic CLI & `NODE_PATH` Resolution**: Never assume `shotflow` is on global `PATH` or `playwright` is in `./node_modules`; auto-discover `bin/shotflow.mjs`, export `NODE_PATH`, and auto-install `playwright` + `chromium` if absent in standalone project folders.
+- **Audio-First Sync, Safe-Area & `-14 LUFS` Loudness (Modes 1A–1C)**: Let measured TTS duration set segment length so speech never clips; export `OfflineAudioContext` Web Audio SFX to WAV in Mode 1C so procedural chimes mix into `final.mp4`; verify text bounding boxes across `16:9`, `9:16`, and `1:1` social safe zones; normalize output loudness to `-14 LUFS`.
 - **Reference Video Cleanup & Cap (Track C)**: Cap at 100 frames / 2 fps; delete temp working directories after extracting Style DNA.
 - **Language Default**: Always confirm target language; default to **English**.
 - **Model Confirmation**: Always prompt the user to confirm their target model(s) and include a clear recommendation before generating.
-- **Zero-Text Rule (AI Diffusion Prompts)**: Forbid AI-rendered text in Modes 1–4 and 5A image prompts *(Mode 5B renders crisp typography natively via HTML/CSS)*.
-- **Credit & Confirmation Guardrail (Modes 1–4)**: Keep Google Flow Agent confirmation on **Always**; test `Shot_01` before batching.
-- **Local Setup & QC Loop (Modes 5A, 5B & Track C)**: Always run `./scripts/setup.sh --check` (or `shotflow doctor`) before local commands, and run `shotflow check` after rendering MP4s.
+- **Zero-Text Rule (AI Diffusion Prompts)**: Forbid AI-rendered text in Mode 1A and Modes 2–5 image prompts *(Mode 1B & 1C render crisp typography natively via HTML/CSS/Canvas)*.
+- **Credit & Confirmation Guardrail (Modes 2–5)**: Keep Google Flow Agent confirmation on **Always**; test `Shot_01` before batching.
+- **Local Setup & QC Loop (Modes 1A, 1B, 1C & Track C)**: Always run `./scripts/setup.sh --check` (or `shotflow doctor`) before local commands, and run `shotflow check` after rendering MP4s.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export PATH="/opt/homebrew/bin:/usr/local/bin:${SHOTFLOW_VENV_DIR:-$HOME/.shotflow-venv}/bin:$PATH"
+REAL_HOME="$(eval echo "~$(id -un)" 2>/dev/null || echo "$HOME")"
+export PATH="/opt/homebrew/bin:/usr/local/bin:${SHOTFLOW_VENV_DIR:-$HOME/.shotflow-venv}/bin:$REAL_HOME/.shotflow-venv/bin:$PATH"
 
 # ShotFlow Mode 5A Local Renderer (Pure FFmpeg)
 # Combines keyframe images (p01.png..pNN.png), optional per-segment audio (a01.mp3..aNN.mp3),
@@ -85,24 +86,27 @@ for img in "${IMAGES[@]}"; do
 
   frames="$(awk -v d="$dur" -v f="$FPS" 'BEGIN { printf "%d", d * f }')"
 
-  # Alternate gentle zoom-in and zoom-out for visual variety
+  # Supersample 4x before zoompan, compute zoom deterministically from frame index `on`,
+  # then downsample back to target resolution to eliminate integer-pixel zoompan jitter.
+  UP_W=$((WIDTH * 4))
+  UP_H=$((HEIGHT * 4))
   if (( idx % 2 == 1 )); then
-    zp="zoompan=z='min(zoom+0.0006,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${WIDTH}x${HEIGHT}:fps=${FPS}"
+    zp="zoompan=z='1.0+0.12*(on/${frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
   else
-    zp="zoompan=z='if(lte(on,1),1.12,max(1.0,zoom-0.0006))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${WIDTH}x${HEIGHT}:fps=${FPS}"
+    zp="zoompan=z='1.12-0.12*(on/${frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
   fi
 
-  vf="scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,crop=${WIDTH}:${HEIGHT},${zp},format=yuv420p"
+  vf="scale=${UP_W}:${UP_H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${UP_W}:${UP_H},${zp},scale=${WIDTH}:${HEIGHT}:flags=lanczos,format=yuv420p"
 
   if [[ -n "$audio" ]]; then
-    ffmpeg -y -v error -loop 1 -i "$img" -i "$audio" \
+    ffmpeg -y -v error -i "$img" -i "$audio" \
       -vf "$vf" -t "$dur" \
       -c:v libx264 -pix_fmt yuv420p -r "$FPS" \
       -c:a aac -b:a 192k -ar 44100 -ac 2 \
       -af "apad=pad_dur=0.5" -shortest \
       "$clip"
   else
-    ffmpeg -y -v error -loop 1 -i "$img" -f lavfi -i "anullsrc=channel_layout=stereo:sample_rate=44100" \
+    ffmpeg -y -v error -i "$img" -f lavfi -i "anullsrc=channel_layout=stereo:sample_rate=44100" \
       -vf "$vf" -t "$dur" \
       -c:v libx264 -pix_fmt yuv420p -r "$FPS" \
       -c:a aac -b:a 192k -shortest \
@@ -129,8 +133,9 @@ if [[ -f "$PROJECT_DIR/bgm.mp3" ]]; then
   CURRENT="$WITH_BGM"
 fi
 
-# Optional SRT subtitle burn-in (or soft mov_text track if FFmpeg lacks libass)
+# Optional SRT subtitle burn-in (libass -> macOS Swift PNG overlay -> soft mov_text fallback)
 FINAL_OUT="$PROJECT_DIR/final.mp4"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
   CURRENT_ABS="$(cd "$(dirname "$CURRENT")" && pwd)/$(basename "$CURRENT")"
   if ffmpeg -filters 2>/dev/null | grep -qE "\bsubtitles\b"; then
@@ -138,10 +143,39 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
     (
       cd "$PROJECT_DIR"
       ffmpeg -y -v error -i "$CURRENT_ABS" \
-        -vf "subtitles=subtitles.srt:force_style='FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,MarginV=60'" \
+        -vf "subtitles=subtitles.srt:force_style='FontSize=14,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1.5,MarginV=70'" \
         -c:v libx264 -pix_fmt yuv420p -c:a copy \
         "final.mp4"
     )
+  elif command -v swift >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/render_subtitles.swift" ]]; then
+    echo "Burning in proportional subtitles via CoreGraphics overlay..."
+    SUB_DIR="$WORK_DIR/subs"
+    MANIFEST_JSON="$(swift "$SCRIPT_DIR/render_subtitles.swift" "$PROJECT_DIR/subtitles.srt" "$SUB_DIR" "$WIDTH" "$HEIGHT")"
+    OVERLAY_ARGS=()
+    FILTER_COMPLEX=""
+    PREV_LABEL="0:v"
+    IDX=1
+    while IFS=$'\t' read -r sub_file sub_start sub_end; do
+      [[ -z "$sub_file" ]] && continue
+      OVERLAY_ARGS+=(-i "$sub_file")
+      OUT_LABEL="v${IDX}"
+      if [[ -n "$FILTER_COMPLEX" ]]; then
+        FILTER_COMPLEX+=";"
+      fi
+      FILTER_COMPLEX+="[${PREV_LABEL}][${IDX}:v]overlay=0:0:enable='between(t,${sub_start},${sub_end})'[${OUT_LABEL}]"
+      PREV_LABEL="$OUT_LABEL"
+      IDX=$((IDX + 1))
+    done < <(python3 -c 'import json,sys; data=json.load(sys.stdin); [print(d["file"] + "\t" + str(d["start"]) + "\t" + str(d["end"])) for d in data]' <<< "$MANIFEST_JSON")
+
+    if [[ ${#OVERLAY_ARGS[@]} -gt 0 ]]; then
+      ffmpeg -y -v error -i "$CURRENT_ABS" "${OVERLAY_ARGS[@]}" \
+        -filter_complex "$FILTER_COMPLEX" \
+        -map "[$PREV_LABEL]" -map "0:a" \
+        -c:v libx264 -pix_fmt yuv420p -c:a copy \
+        "$FINAL_OUT"
+    else
+      cp "$CURRENT_ABS" "$FINAL_OUT"
+    fi
   else
     echo "FFmpeg 'subtitles' filter (libass) not built in; embedding subtitles.srt as soft mov_text track..."
     ffmpeg -y -v error -i "$CURRENT_ABS" -i "$PROJECT_DIR/subtitles.srt" \

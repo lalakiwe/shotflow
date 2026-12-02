@@ -7,14 +7,15 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$VENV_DIR/bin:$REAL_HOME/.shotflow
 
 # ShotFlow Local Render & Reference-Video Setup Script
 # Installs and verifies local dependencies for:
-#   - Mode 5A (FFmpeg + Python edge-tts)
-#   - Mode 5B (FFmpeg + Node.js / optional Remotion)
+#   - Mode 1A / 5A (FFmpeg + Python edge-tts)
+#   - Mode 1B / 1C / 5B (FFmpeg + Node.js / Playwright / optional Remotion)
 #   - Track C / ref (FFmpeg + yt-dlp + Python 3 for reference video analysis)
 #
 # Usage:
 #   ./scripts/setup.sh --check
-#   ./scripts/setup.sh --mode 5a
-#   ./scripts/setup.sh --mode 5b [--with-remotion]
+#   ./scripts/setup.sh --mode 1a
+#   ./scripts/setup.sh --mode 1b [--with-remotion]
+#   ./scripts/setup.sh --mode 1c
 #   ./scripts/setup.sh --mode ref
 #   ./scripts/setup.sh --mode all
 
@@ -30,14 +31,15 @@ Usage:
   ./scripts/setup.sh [options]
 
 Options:
-  --mode <5a|5b|ref|all>   Target workflow mode (default: all)
-                             5a  = FFmpeg + Python edge-tts (Images + Ken Burns + TTS + SRT -> MP4)
-                             5b  = FFmpeg + Node.js + Playwright/Remotion (Code-rendered -> MP4)
-                             ref = FFmpeg + yt-dlp + Python 3 (Reference video analysis, Track C)
-                             all = Install dependencies for 5a, 5b, and ref
-  --with-remotion          Also scaffold/verify Remotion CLI support for Mode 5b
-  --check                  Check current environment without installing anything
-  -h, --help               Show this help message
+  --mode <1a|1b|1c|ref|all> Target workflow mode (default: all; 5a/5b aliases also supported)
+                              1a  = FFmpeg + Python edge-tts (Images + Ken Burns + TTS + SRT -> MP4)
+                              1b  = FFmpeg + Node.js + Playwright/Remotion (Native slide engine -> MP4)
+                              1c  = FFmpeg + Python edge-tts + Node.js + Playwright (Single-file Canvas/Three.js -> MP4)
+                              ref = FFmpeg + yt-dlp + Python 3 (Reference video analysis, Track C)
+                              all = Install dependencies for 1a, 1b, 1c, and ref
+  --with-remotion           Also scaffold/verify Remotion CLI support for Mode 1B
+  --check                   Check current environment without installing anything
+  -h, --help                Show this help message
 EOF
 }
 
@@ -67,8 +69,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$MODE" != "5a" && "$MODE" != "5b" && "$MODE" != "ref" && "$MODE" != "all" ]]; then
-  echo "Invalid --mode: '$MODE'. Expected: 5a, 5b, ref, or all." >&2
+case "$MODE" in
+  5a) MODE="1a" ;;
+  5b) MODE="1b" ;;
+esac
+
+if [[ "$MODE" != "1a" && "$MODE" != "1b" && "$MODE" != "1c" && "$MODE" != "ref" && "$MODE" != "all" ]]; then
+  echo "Invalid --mode: '$MODE'. Expected: 1a, 1b, 1c, ref, or all." >&2
   exit 1
 fi
 
@@ -93,20 +100,20 @@ check_env() {
   if has_cmd ffmpeg && has_cmd ffprobe; then
     print_status "ffmpeg" "true" "$(ffmpeg -version | head -n 1)"
   else
-    print_status "ffmpeg" "false" "Required for Mode 5A, 5B & Reference Video Analysis"
+    print_status "ffmpeg" "false" "Required for Mode 1A, 1B, 1C & Reference Video Analysis"
     missing=1
   fi
 
-  if [[ "$MODE" == "5a" || "$MODE" == "ref" || "$MODE" == "all" ]]; then
+  if [[ "$MODE" == "1a" || "$MODE" == "1c" || "$MODE" == "ref" || "$MODE" == "all" ]]; then
     if has_cmd python3; then
       print_status "python3" "true" "$(python3 --version)"
     else
-      print_status "python3" "false" "Required for Mode 5A (edge-tts) & Track C (analyze_ref_video.py)"
+      print_status "python3" "false" "Required for Modes 1A/1C (edge-tts) & Track C (analyze_ref_video.py)"
       missing=1
     fi
   fi
 
-  if [[ "$MODE" == "5a" || "$MODE" == "all" ]]; then
+  if [[ "$MODE" == "1a" || "$MODE" == "1c" || "$MODE" == "all" ]]; then
     if [[ -x "$VENV_DIR/bin/edge-tts" ]]; then
       print_status "edge-tts" "true" "$VENV_DIR/bin/edge-tts"
     elif has_cmd edge-tts; then
@@ -115,7 +122,7 @@ check_env() {
       if [[ "$OS" == "Darwin" ]] && has_cmd say; then
         print_status "edge-tts" "false" "Not installed (macOS 'say' fallback available)"
       else
-        print_status "edge-tts" "false" "Recommended neural TTS for Mode 5A"
+        print_status "edge-tts" "false" "Recommended neural TTS for Modes 1A–1C"
       fi
       missing=1
     fi
@@ -130,11 +137,11 @@ check_env() {
     fi
   fi
 
-  if [[ "$MODE" == "5b" || "$MODE" == "all" ]]; then
+  if [[ "$MODE" == "1b" || "$MODE" == "1c" || "$MODE" == "all" ]]; then
     if has_cmd node && has_cmd npm; then
       print_status "node / npm" "true" "node $(node -v), npm $(npm -v)"
     else
-      print_status "node / npm" "false" "Required for Mode 5B (HTML/Canvas or Remotion)"
+      print_status "node / npm" "false" "Required for Modes 1B/1C (HTML/Canvas/Three.js or Remotion)"
       missing=1
     fi
 
@@ -188,7 +195,7 @@ install_pkg() {
 
 echo "=== Installing ShotFlow dependencies (mode: $MODE) ==="
 
-# 1. FFmpeg (required for 5A, 5B, and ref)
+# 1. FFmpeg (required for 1A, 1B, 1C, and ref)
 if ! has_cmd ffmpeg || ! has_cmd ffprobe; then
   echo "-> Installing ffmpeg..."
   install_pkg "ffmpeg" "ffmpeg"
@@ -196,8 +203,8 @@ else
   echo "-> ffmpeg already installed."
 fi
 
-# 2. Mode 5A: Python 3 + edge-tts in isolated venv
-if [[ "$MODE" == "5a" || "$MODE" == "all" ]]; then
+# 2. Modes 1A & 1C: Python 3 + edge-tts in isolated venv (auto-upgraded to avoid NoAudioReceived)
+if [[ "$MODE" == "1a" || "$MODE" == "1c" || "$MODE" == "all" ]]; then
   if ! has_cmd python3; then
     echo "-> Installing python3..."
     install_pkg "python" "python3 python3-venv"
@@ -206,7 +213,10 @@ if [[ "$MODE" == "5a" || "$MODE" == "all" ]]; then
     echo "-> Creating isolated virtualenv at $VENV_DIR and installing edge-tts..."
     python3 -m venv "$VENV_DIR"
     "$VENV_DIR/bin/pip" install --upgrade pip >/dev/null
-    "$VENV_DIR/bin/pip" install edge-tts
+    "$VENV_DIR/bin/pip" install --upgrade edge-tts
+  elif [[ -x "$VENV_DIR/bin/pip" ]]; then
+    echo "-> Upgrading edge-tts in $VENV_DIR to prevent NoAudioReceived..."
+    "$VENV_DIR/bin/pip" install -q --upgrade edge-tts || true
   else
     echo "-> edge-tts already installed."
   fi
@@ -226,8 +236,8 @@ if [[ "$MODE" == "ref" || "$MODE" == "all" ]]; then
   fi
 fi
 
-# 4. Mode 5B: Node.js / npm + ShotFlow Native Engine deps (playwright-core)
-if [[ "$MODE" == "5b" || "$MODE" == "all" ]]; then
+# 4. Modes 1B & 1C: Node.js / npm + ShotFlow Native Engine deps (playwright-core)
+if [[ "$MODE" == "1b" || "$MODE" == "1c" || "$MODE" == "all" ]]; then
   if ! has_cmd node || ! has_cmd npm; then
     echo "-> Installing Node.js..."
     install_pkg "node" "nodejs npm"
