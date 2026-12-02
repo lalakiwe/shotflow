@@ -204,10 +204,10 @@
         variableInkPath(
           ctx,
           [
-            { x: 42, y: 404 },
-            { x: 145, y: 400 },
-            { x: 260, y: 405 },
-            { x: 358, y: 401 },
+            [42, 404],
+            [145, 400],
+            [260, 405],
+            [358, 401],
           ],
           "#4f7b5b",
           2.2,
@@ -227,10 +227,21 @@
       });
 
       paperGrainOverlay(ctx, canvas.width, canvas.height, 77, 0.045);
+      window.__scrollStoryBooted = true;
       requestAnimationFrame(frame);
     }
 
     requestAnimationFrame(frame);
+  </script>
+  <script>
+    setTimeout(() => {
+      if (!window.__scrollStoryBooted && location.protocol === "file:") {
+        const msg = document.createElement("div");
+        msg.style.cssText = "position:fixed;bottom:16px;left:16px;right:16px;padding:12px 16px;background:#241e1a;color:#fffdf7;border-radius:10px;font:13px/1.4 system-ui,sans-serif;z-index:9999;";
+        msg.textContent = "ES modules cannot load over file:// due to browser CORS. Run: cd /Users/vince/Development/shotflow && python3 -m http.server 8787 and open http://localhost:8787/examples/scroll-story.html";
+        document.body.appendChild(msg);
+      }
+    }, 300);
   </script>
 </body>
 </html>

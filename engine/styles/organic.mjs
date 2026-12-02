@@ -107,8 +107,12 @@ export function variableInkPath(ctx, points, color = "#241E1A", baseWidth = 2.4,
   for (let i = 0; i < totalSegs; i++) {
     if (i >= maxSeg) break;
     const localP = clamp(maxSeg - i, 0, 1);
-    const [x1, y1] = points[i];
-    const [x2, y2] = points[i + 1];
+    const pt1 = points[i];
+    const pt2 = points[i + 1];
+    const x1 = Array.isArray(pt1) ? pt1[0] : pt1.x;
+    const y1 = Array.isArray(pt1) ? pt1[1] : pt1.y;
+    const x2 = Array.isArray(pt2) ? pt2[0] : pt2.x;
+    const y2 = Array.isArray(pt2) ? pt2[1] : pt2.y;
     const tFrac = i / totalSegs;
     const pressure = 0.7 + 0.58 * Math.sin(tFrac * Math.PI);
     const jx = (hash2(x2, y2, boil + i) - 0.5) * 0.85;
