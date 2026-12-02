@@ -12,7 +12,8 @@ import { MUSIC_STYLES, SFX_PACKS, writeMusicWav } from "../engine/music.mjs";
 import { detectBeats } from "../engine/beats.mjs";
 import { VARIATION_AXES, createVariationPlan, runCatalogBatch } from "../engine/variation.mjs";
 import { compareStyleImages } from "../scripts/compare_style.mjs";
-import { generatePhotoRecreateHtml } from "../engine/photo_recreate.mjs";
+import { extractStyleFromReference, generatePhotoRecreateHtml } from "../engine/photo_recreate.mjs";
+import { exportArtworkTrio, generateLookPreviews, generateStoryboardSheet } from "../engine/preview.mjs";
 import { exportRemotionProject, exportHyperFramesManifest } from "../engine/backends.mjs";
 import { probeWebGLStatus } from "../engine/gpu.mjs";
 import { findPiperBinary } from "../engine/tts.mjs";
@@ -29,8 +30,12 @@ Usage:
   shotflow vary [--catalog items.json] [--variants 3] [--sensitive] [--prefer musica=tranquila,colores=claro] [--seed 2026] [--out variations.json] [--batch-out <dir>] [--options]
   shotflow compare <ref-image> <render-image> [--out compare.png]
   shotflow recreate <photo> [--style <35-styles>] [--out <dir>]
+  shotflow style-from-ref <image> [--name custom] [--out <dir>]
+  shotflow preview-look <dir> [--looks midnight,studio,editorial,blueprint] [--out <dir>]
+  shotflow storyboard <dir> [--out <dir>]
+  shotflow artwork <html-file> [--duration 4] [--fps 24] [--out <dir>]
   shotflow export-backend <dir> --backend remotion|hyperframes [--out <dir>]
-  shotflow check <video.mp4> [--json] [--contact-sheet <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
+  shotflow check <video.mp4> [--lufs] [--strict-lufs] [--json] [--contact-sheet <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
   shotflow doctor
   shotflow --help
 `;
@@ -165,6 +170,8 @@ async function main() {
         fps: { type: "string", default: "30" },
         voice: { type: "string" },
         "no-tts": { type: "boolean", default: false },
+        lufs: { type: "boolean", default: false },
+        "t0-cover": { type: "boolean", default: false },
       },
     });
     const dir = positionals[0] || ".";
@@ -175,6 +182,8 @@ async function main() {
       fps: Number(values.fps),
       voice: values.voice,
       noTts: values["no-tts"],
+      normalizeLufs: values.lufs,
+      t0Cover: values["t0-cover"],
       chromePath: findChrome(),
     });
     console.log(`Rendered successfully:\n  Output:   ${out.videoPath}\n  Subtitles:${out.srtPath}\n  Cover:    ${out.coverPath}`);
@@ -300,6 +309,75 @@ async function main() {
     return;
   }
 
+  if (command === "style-from-ref") {
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        name: { type: "string", default: "custom-ref" },
+        out: { type: "string", default: "./style_ref" },
+      },
+    });
+    const img = positionals[0];
+    if (!img) throw new Error("Usage: shotflow style-from-ref <image> [--name custom] [--out <dir>]");
+    const res = extractStyleFromReference(path.resolve(img), values.name, path.resolve(values.out));
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (command === "preview-look") {
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        looks: { type: "string", default: "midnight,studio,editorial,blueprint" },
+        out: { type: "string" },
+      },
+    });
+    const dir = path.resolve(positionals[0] || ".");
+    const outDir = path.resolve(values.out || path.join(dir, "previews"));
+    const res = await generateLookPreviews(dir, outDir, {
+      looks: values.looks.split(",").map((x) => x.trim()).filter(Boolean),
+      chromePath: findChrome(),
+    });
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (command === "storyboard") {
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: { out: { type: "string" } },
+    });
+    const dir = path.resolve(positionals[0] || ".");
+    const outDir = path.resolve(values.out || path.join(dir, "storyboard"));
+    const res = generateStoryboardSheet(dir, outDir);
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (command === "artwork") {
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        duration: { type: "string", default: "4" },
+        fps: { type: "string", default: "24" },
+        out: { type: "string", default: "./artwork_trio" },
+      },
+    });
+    const htmlFile = positionals[0];
+    if (!htmlFile) throw new Error("Usage: shotflow artwork <html-file> [--duration 4] [--fps 24] [--out <dir>]");
+    const res = await exportArtworkTrio(path.resolve(htmlFile), path.resolve(values.out), {
+      durationSec: Number(values.duration),
+      fps: Number(values.fps),
+      chromePath: findChrome(),
+    });
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
   if (command === "export-backend") {
     const { values, positionals } = parseArgs({
       args: rest,
@@ -330,6 +408,8 @@ async function main() {
         "ai-disclosed": { type: "boolean", default: false },
         beats: { type: "string" },
         cuts: { type: "string" },
+        lufs: { type: "boolean", default: false },
+        "strict-lufs": { type: "boolean", default: false },
       },
     });
     const videoPath = positionals[0];
@@ -344,6 +424,8 @@ async function main() {
       beats: beatsData?.beats || null,
       loudestMomentSec: beatsData?.loudestMomentSec ?? null,
       cutTimes,
+      checkLufs: values.lufs || values["strict-lufs"],
+      strictLufs: values["strict-lufs"],
     });
     if (values.json) {
       console.log(JSON.stringify(report, null, 2));

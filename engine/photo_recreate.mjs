@@ -1,19 +1,29 @@
 /**
- * ShotFlow Photo-to-Style Recreation Engine
- * Inspired by alexgreensh/anidoodle:
- * Samples any input photo into an RGB + Sobel edge grid via ffmpeg and builds
- * a self-contained HTML5 Canvas animation that redraws the photo stroke-by-stroke
- * in any of the 35 ShotFlow procedural styles.
+ * ShotFlow Photo-to-Style Recreation & Style-from-Reference Engine
+ * Inspired by alexgreensh/anidoodle & cth9191/animate:
+ * - Samples any input photo into an RGB + Sobel edge grid via ffmpeg
+ * - Redraws the photo stroke-by-stroke across all 35 ShotFlow procedural styles
+ * - Extracts a brand-new custom style kit (palette, contrast, edge density) from any reference image
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { STYLE_KITS, getStyleKit } from "./styles/index.mjs";
 
 const ENV_WITH_PATH = {
   ...process.env,
-  PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH || ""}`,
+  PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.HOME}/.shotflow-venv/bin:${process.env.PATH || ""}`,
 };
+
+function rgbToHex(r, g, b) {
+  return (
+    "#" +
+    [r, g, b]
+      .map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
 
 export function samplePhotoGrid(photoPath, gridW = 48, gridH = 48) {
   if (!fs.existsSync(photoPath)) {
@@ -37,7 +47,6 @@ export function samplePhotoGrid(photoPath, gridW = 48, gridH = 48) {
     }
   }
 
-  // Simple horizontal + vertical edge gradient magnitude
   const edges = [];
   for (let y = 1; y < gridH - 1; y++) {
     for (let x = 1; x < gridW - 1; x++) {
@@ -53,32 +62,50 @@ export function samplePhotoGrid(photoPath, gridW = 48, gridH = 48) {
   return { gridW, gridH, pixels, edges };
 }
 
+function resolveStyleMode(styleId) {
+  if (styleId === "embroidery") return "embroidery";
+  if (styleId === "pixel" || styleId === "8bit" || styleId === "isometric") return "pixel";
+  if (styleId === "riso" || styleId === "pop-art" || styleId === "comic") return "halftone";
+  if (styleId === "crosshatch" || styleId === "ink-wash" || styleId === "sketchbook" || styleId === "ballpoint" || styleId === "blueprint") return "hatch";
+  if (styleId === "stained-glass" || styleId === "mosaic" || styleId === "low-poly") return "mosaic";
+  if (styleId === "woodblock" || styleId === "ukiyo-e" || styleId === "linocut" || styleId === "cut-paper") return "block";
+  return "wash"; // watercolor, pencil-watercolour, pastel, gouache, chalk, etc.
+}
+
 export function generatePhotoRecreateHtml(photoPath, outDir, opts = {}) {
-  const style = opts.style || "pencil-watercolour";
+  const styleId = opts.style || "pencil-watercolour";
+  const kit = getStyleKit(styleId) || STYLE_KITS["pencil-watercolour"] || { bg: "#f6efe2", ink: "#201812", accent: "#c2410c" };
+  const mode = resolveStyleMode(styleId);
   const grid = samplePhotoGrid(photoPath, opts.gridW || 44, opts.gridH || 44);
   fs.mkdirSync(outDir, { recursive: true });
+
+  const bgColor = kit.bg || (styleId === "chalkboard" ? "#1e2e26" : "#f6efe2");
+  const inkColor = kit.ink || (styleId === "chalkboard" ? "#f8fafc" : "#201812");
 
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>ShotFlow Photo Recreate — ${style}</title>
+  <title>ShotFlow Photo Recreate — ${styleId}</title>
   <style>
     body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #14100d; }
-    canvas { box-shadow: 0 20px 60px rgba(0,0,0,0.6); background: #f6efe2; }
+    canvas { box-shadow: 0 20px 60px rgba(0,0,0,0.6); background: ${bgColor}; }
   </style>
 </head>
 <body>
   <canvas id="stage" width="540" height="540"></canvas>
   <script>
     const GRID = ${JSON.stringify(grid)};
-    const STYLE_ID = ${JSON.stringify(style)};
+    const STYLE_ID = ${JSON.stringify(styleId)};
+    const MODE = ${JSON.stringify(mode)};
+    const BG = ${JSON.stringify(bgColor)};
+    const INK = ${JSON.stringify(inkColor)};
     const canvas = document.getElementById("stage");
     const ctx = canvas.getContext("2d");
 
     window.renderAtTime = function(t, duration = 6.0) {
       const p = Math.max(0, Math.min(1, t / duration));
-      ctx.fillStyle = STYLE_ID === "chalkboard" ? "#1e2e26" : "#f6efe2";
+      ctx.fillStyle = BG;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       const cellW = canvas.width / GRID.gridW;
@@ -87,27 +114,67 @@ export function generatePhotoRecreateHtml(photoPath, outDir, opts = {}) {
 
       for (let i = 0; i < fillCount; i++) {
         const px = GRID.pixels[i];
-        ctx.fillStyle = "rgba(" + px.r + "," + px.g + "," + px.b + ",0.72)";
-        if (STYLE_ID === "embroidery") {
-          ctx.strokeStyle = "rgb(" + px.r + "," + px.g + "," + px.b + ")";
-          ctx.lineWidth = cellW * 0.7;
+        const cx = (px.x + 0.5) * cellW;
+        const cy = (px.y + 0.5) * cellH;
+        const rgb = "rgb(" + px.r + "," + px.g + "," + px.b + ")";
+
+        if (MODE === "embroidery") {
+          ctx.strokeStyle = rgb;
+          ctx.lineWidth = Math.max(1.5, cellW * 0.42);
+          ctx.lineCap = "round";
           ctx.beginPath();
-          ctx.moveTo(px.x * cellW, px.y * cellH);
-          ctx.lineTo((px.x + 1) * cellW, (px.y + 1) * cellH);
+          ctx.moveTo(px.x * cellW + 1, px.y * cellH + 1);
+          ctx.lineTo((px.x + 1) * cellW - 1, (px.y + 1) * cellH - 1);
+          ctx.moveTo((px.x + 1) * cellW - 1, px.y * cellH + 1);
+          ctx.lineTo(px.x * cellW + 1, (px.y + 1) * cellH - 1);
           ctx.stroke();
-        } else if (STYLE_ID === "pixel") {
+        } else if (MODE === "pixel") {
+          ctx.fillStyle = rgb;
           ctx.fillRect(px.x * cellW, px.y * cellH, cellW + 0.5, cellH + 0.5);
-        } else {
+        } else if (MODE === "halftone") {
+          const radius = ((255 - px.luma) / 255) * cellW * 0.65 + 1.2;
+          ctx.fillStyle = "rgba(" + px.r + "," + px.g + "," + px.b + ",0.85)";
           ctx.beginPath();
-          ctx.arc((px.x + 0.5) * cellW, (px.y + 0.5) * cellH, cellW * 0.72, 0, Math.PI * 2);
+          ctx.arc(cx + 1.5, cy - 1.0, radius, 0, Math.PI * 2);
           ctx.fill();
+        } else if (MODE === "hatch") {
+          ctx.strokeStyle = "rgba(" + px.r + "," + px.g + "," + px.b + ",0.78)";
+          ctx.lineWidth = 1.4;
+          const density = px.luma < 140 ? 2 : 1;
+          ctx.beginPath();
+          ctx.moveTo(px.x * cellW, (px.y + 1) * cellH);
+          ctx.lineTo((px.x + 1) * cellW, px.y * cellH);
+          if (density === 2) {
+            ctx.moveTo(px.x * cellW, px.y * cellH);
+            ctx.lineTo((px.x + 1) * cellW, (px.y + 1) * cellH);
+          }
+          ctx.stroke();
+        } else if (MODE === "mosaic") {
+          ctx.fillStyle = rgb;
+          ctx.strokeStyle = INK;
+          ctx.lineWidth = 1.1;
+          ctx.fillRect(px.x * cellW + 1, px.y * cellH + 1, cellW - 2, cellH - 2);
+          ctx.strokeRect(px.x * cellW + 1, px.y * cellH + 1, cellW - 2, cellH - 2);
+        } else if (MODE === "block") {
+          ctx.fillStyle = "rgba(" + px.r + "," + px.g + "," + px.b + ",0.88)";
+          ctx.fillRect(px.x * cellW, px.y * cellH, cellW * 1.08, cellH * 1.08);
+        } else {
+          // Wet-edge watercolor wash
+          ctx.fillStyle = "rgba(" + px.r + "," + px.g + "," + px.b + ",0.42)";
+          ctx.beginPath();
+          ctx.arc(cx, cy, cellW * 0.85, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(" + px.r + "," + px.g + "," + px.b + ",0.22)";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
         }
       }
 
-      if (p > 0.45) {
-        const edgeP = Math.min(1, (p - 0.45) / 0.55);
+      if (p > 0.42) {
+        const edgeP = Math.min(1, (p - 0.42) / 0.58);
         const edgeCount = Math.floor(GRID.edges.length * edgeP);
-        ctx.strokeStyle = STYLE_ID === "chalkboard" ? "rgba(255,255,255,0.65)" : "rgba(32,24,18,0.65)";
+        ctx.strokeStyle = INK;
+        ctx.globalAlpha = 0.65;
         ctx.lineWidth = 1.4;
         for (let i = 0; i < edgeCount; i++) {
           const e = GRID.edges[i];
@@ -116,6 +183,7 @@ export function generatePhotoRecreateHtml(photoPath, outDir, opts = {}) {
           ctx.lineTo(e.x * cellW + 3, e.y * cellH + 2);
           ctx.stroke();
         }
+        ctx.globalAlpha = 1;
       }
     };
     window.renderAtTime(6.0, 6.0);
@@ -125,5 +193,50 @@ export function generatePhotoRecreateHtml(photoPath, outDir, opts = {}) {
 
   const outHtml = path.join(outDir, "index.html");
   fs.writeFileSync(outHtml, html);
-  return { outHtml, style, gridW: grid.gridW, gridH: grid.gridH, edgeCount: grid.edges.length };
+  return { outHtml, style: styleId, mode, gridW: grid.gridW, gridH: grid.gridH, edgeCount: grid.edges.length };
+}
+
+export function extractStyleFromReference(imagePath, styleName = "custom-ref", outDir = null) {
+  const grid = samplePhotoGrid(imagePath, 24, 24);
+  const sortedByLuma = [...grid.pixels].sort((a, b) => a.luma - b.luma);
+  const darkest = sortedByLuma[Math.floor(sortedByLuma.length * 0.08)];
+  const lightest = sortedByLuma[Math.floor(sortedByLuma.length * 0.92)];
+
+  // Most saturated pixel for accent
+  let bestAccent = sortedByLuma[Math.floor(sortedByLuma.length * 0.5)];
+  let bestSat = -1;
+  for (const px of grid.pixels) {
+    const mx = Math.max(px.r, px.g, px.b);
+    const mn = Math.min(px.r, px.g, px.b);
+    const sat = mx - mn;
+    if (sat > bestSat) {
+      bestSat = sat;
+      bestAccent = px;
+    }
+  }
+
+  const avgLuma = grid.pixels.reduce((acc, p) => acc + p.luma, 0) / Math.max(1, grid.pixels.length);
+  const isDarkBg = avgLuma < 120;
+  const bg = isDarkBg ? rgbToHex(darkest.r, darkest.g, darkest.b) : rgbToHex(lightest.r, lightest.g, lightest.b);
+  const ink = isDarkBg ? rgbToHex(lightest.r, lightest.g, lightest.b) : rgbToHex(darkest.r, darkest.g, darkest.b);
+  const accent = rgbToHex(bestAccent.r, bestAccent.g, bestAccent.b);
+  const edgeDensity = Number((grid.edges.length / Math.max(1, grid.pixels.length)).toFixed(3));
+
+  const styleKit = {
+    id: styleName,
+    sourceImage: path.resolve(imagePath),
+    bg,
+    ink,
+    accent,
+    edgeDensity,
+    recommendedMode: edgeDensity > 0.25 ? "hatch" : bestSat > 90 ? "block" : "wash",
+  };
+
+  if (outDir) {
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, "style.json"), JSON.stringify(styleKit, null, 2));
+    generatePhotoRecreateHtml(imagePath, outDir, { style: styleKit.recommendedMode === "hatch" ? "crosshatch" : "pencil-watercolour" });
+  }
+
+  return styleKit;
 }

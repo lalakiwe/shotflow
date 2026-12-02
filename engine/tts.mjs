@@ -109,6 +109,23 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
     };
   }
 
+  const piperBin = findPiperBinary();
+  const piperModel = opts.piperModel || process.env.SHOTFLOW_PIPER_MODEL;
+  if (piperBin && piperModel && fs.existsSync(piperModel) && (opts.ttsEngine === "piper" || !which("edge-tts"))) {
+    const wavPath = path.join(outDir, `${scene.id}_piper.wav`);
+    execFileSync(piperBin, ["--model", piperModel, "--output_file", wavPath], {
+      input: text + "\n",
+      env: ENV_WITH_PATH,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-i", wavPath, "-c:a", "libmp3lame", "-b:a", "192k", mp3Path], {
+      env: ENV_WITH_PATH,
+    });
+    fs.rmSync(wavPath, { force: true });
+    const durationSec = probeAudioDuration(mp3Path) + 0.45;
+    return { audioPath: mp3Path, durationSec, cues: estimateWordTimings(text, durationSec), engine: "piper" };
+  }
+
   const edgeTts = which("edge-tts");
   if (edgeTts) {
     const ratePct = Math.round((pace - 1) * 100);

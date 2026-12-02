@@ -85,6 +85,9 @@ export function synthesizeTrack({
   seed = 1024,
   cutTimes = [],
   sampleRate = 48000,
+  motif = null,
+  chords = null,
+  sampleMap = null,
 } = {}) {
   const cfg = MUSIC_STYLES[style] || MUSIC_STYLES.lofi;
   const sfx = SFX_PACKS[sfxPack] || SFX_PACKS.organico;
@@ -95,7 +98,20 @@ export function synthesizeTrack({
 
   const beatSec = 60 / cfg.bpm;
   const barSec = beatSec * 4;
-  const melodyOffsets = Array.from({ length: 16 }, () => cfg.scale[Math.floor(rng() * cfg.scale.length)]);
+  const chordProg = Array.isArray(chords) && chords.length > 0 ? chords : cfg.prog;
+  const melodyOffsets =
+    Array.isArray(motif) && motif.length > 0
+      ? motif
+      : Array.from({ length: 16 }, () => cfg.scale[Math.floor(rng() * cfg.scale.length)]);
+
+  const loadedSamples = [];
+  if (sampleMap && typeof sampleMap === "object") {
+    for (const [inst, wavPath] of Object.entries(sampleMap)) {
+      if (!ACOUSTIC_INSTRUMENTS.includes(inst)) continue;
+      const pcm = loadAcousticSamplePcm(wavPath);
+      if (pcm && pcm.length > 0) loadedSamples.push(pcm);
+    }
+  }
 
   for (let i = 0; i < totalFrames; i++) {
     const t = i / sampleRate;
@@ -107,21 +123,30 @@ export function synthesizeTrack({
     const envMaster = introDuck * outroFade;
 
     const barIdx = Math.floor(t / barSec);
-    const chordDeg = cfg.prog[barIdx % cfg.prog.length];
-    const rootMidi = cfg.keyMidi + cfg.scale[chordDeg % cfg.scale.length];
+    const chordDeg = chordProg[barIdx % chordProg.length];
+    const rootMidi = cfg.keyMidi + cfg.scale[Math.abs(chordDeg) % cfg.scale.length];
 
     // Warm chord pad (root + 5th)
     const chordEnv = 0.08 * envMaster;
     const padL = oscSample(cfg.wave, t * midiToHz(rootMidi)) * chordEnv;
     const padR = oscSample(cfg.wave, t * midiToHz(rootMidi + 7)) * chordEnv;
 
-    // Seeded arpeggio melody on 8th notes
+    // Seeded arpeggio or custom motif melody on 8th notes
     const eighthSec = beatSec * 0.5;
     const stepIdx = Math.floor(t / eighthSec);
     const stepLocal = (t % eighthSec) / eighthSec;
     const noteMidi = rootMidi + 12 + melodyOffsets[stepIdx % melodyOffsets.length];
     const noteEnv = Math.exp(-stepLocal * 4.5) * 0.09 * (normT > 0.1 ? 1.0 : 0.4) * envMaster;
-    const mel = oscSample("sine", t * midiToHz(noteMidi)) * noteEnv;
+    let mel = oscSample("sine", t * midiToHz(noteMidi)) * noteEnv;
+
+    // Mix optional acoustic instrument PCM sample on step triggers
+    if (loadedSamples.length > 0) {
+      const pcm = loadedSamples[stepIdx % loadedSamples.length];
+      const stepFrame = Math.floor((t % eighthSec) * sampleRate);
+      if (stepFrame < pcm.length) {
+        mel += pcm[stepFrame] * 0.22 * envMaster;
+      }
+    }
 
     // Bassline on quarter beats
     const beatLocal = (t % beatSec) / beatSec;

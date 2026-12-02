@@ -9,6 +9,11 @@ import { buildSrt, estimateWordTimings, findTriggerTime, parseVttCues, enforceCh
 import { createAdaptiveStage } from "../engine/layout.mjs";
 import { exportRemotionProject, exportHyperFramesManifest } from "../engine/backends.mjs";
 import { runCatalogBatch } from "../engine/variation.mjs";
+import { closedFormSpring, SHAPE_MORPH_TRANSITIONS, renderShapeMorph } from "../engine/motion.mjs";
+import { extractStyleFromReference } from "../engine/photo_recreate.mjs";
+import { generateLookPreviews, generateStoryboardSheet } from "../engine/preview.mjs";
+import { measureLufs, measureDuckingDb, checkTextOverArt } from "../engine/check.mjs";
+import { SELF_REFERENTIAL_HUDS, VISUAL_GAGS, auditCatalogFacts } from "../engine/variation.mjs";
 import { generatePhotoRecreateHtml } from "../engine/photo_recreate.mjs";
 import { buildSceneHtml } from "../engine/renderer.mjs";
 import { loadCachedFontCss, loadLucideIcon, renderKatex } from "../engine/assets.mjs";
@@ -181,6 +186,76 @@ test("All 21 music styles, adaptive layout, catalog batch, character budget, pho
     execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=orange:s=32x32", "-frames:v", "1", samplePng]);
     const rec = generatePhotoRecreateHtml(samplePng, path.join(dir, "recreate_out"), { style: "embroidery", gridW: 16, gridH: 16 });
     assert.ok(fs.existsSync(rec.outHtml));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Closed-form spring, 13 shape-morphs, style-from-ref, 3-gate previews, LUFS/ducking/text-over-art, and catalog fact audit work", async () => {
+  // 1. Closed-form spring & 13 shape-morphs
+  assert.equal(closedFormSpring(0, { from: 0, to: 100 }), 0);
+  const settled = closedFormSpring(2.0, { from: 0, to: 100, stiffness: 180, damping: 18 });
+  assert.ok(settled > 98 && settled < 102);
+  assert.equal(SHAPE_MORPH_TRANSITIONS.length, 13);
+  assert.equal(typeof renderShapeMorph, "function");
+
+  // 2. Self-referential HUDs, visual gags & catalog fact audit
+  assert.equal(SELF_REFERENTIAL_HUDS.length, 4);
+  assert.equal(VISUAL_GAGS.length, 4);
+  const factAudit = auditCatalogFacts([{ id: "p1", price: "$29", specs: "50m" }, { id: "p2" }]);
+  assert.equal(factAudit[0].status, "confirmed");
+  assert.equal(factAudit[1].status, "pending");
+  assert.deepEqual(factAudit[1].pendingFields, ["price", "specs"]);
+
+  // 3. Text-over-art overlap check
+  const overlapOk = checkTextOverArt([{ id: "t1", x: 10, y: 10, w: 100, h: 40 }], [{ id: "a1", x: 200, y: 200, w: 100, h: 100 }]);
+  assert.equal(overlapOk.passed, true);
+  const overlapBad = checkTextOverArt([{ id: "t1", x: 10, y: 10, w: 100, h: 40 }], [{ id: "a1", x: 50, y: 20, w: 100, h: 100 }]);
+  assert.equal(overlapBad.passed, false);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-gap-"));
+  try {
+    // 4. Style-from-ref & multi-style photo recreate
+    const samplePng = path.join(dir, "ref.png");
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=teal:s=32x32", "-frames:v", "1", samplePng]);
+    const refKit = extractStyleFromReference(samplePng, "teal-ref", path.join(dir, "ref_out"));
+    assert.equal(refKit.id, "teal-ref");
+    assert.ok(fs.existsSync(path.join(dir, "ref_out", "style.json")));
+
+    const risoHtml = generatePhotoRecreateHtml(samplePng, path.join(dir, "riso_out"), { style: "riso", gridW: 12, gridH: 12 });
+    assert.equal(risoHtml.mode, "halftone");
+
+    // 5. Acoustic sample mixing + custom motif/chords
+    const sampleWav = path.join(dir, "piano.wav");
+    writeMusicWav(sampleWav, { style: "piano", durationSec: 1.0, seed: 7 });
+    const mixedWav = path.join(dir, "mixed.wav");
+    const mRes = writeMusicWav(mixedWav, {
+      style: "lofi",
+      durationSec: 2.0,
+      motif: [0, 2, 4, 7],
+      chords: [0, 3, 4],
+      sampleMap: { piano: sampleWav },
+    });
+    assert.ok(mRes.bytes > 44);
+
+    // 6. Real LUFS & Ducking dB measurement
+    const lufs = measureLufs(mixedWav);
+    assert.equal(typeof lufs.integratedLufs, "number");
+    const quietWav = path.join(dir, "quiet.wav");
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-i", mixedWav, "-af", "volume=-10dB", quietWav]);
+    const duckDb = measureDuckingDb(mixedWav, quietWav);
+    assert.ok(duckDb >= 8.0);
+
+    // 7. 3-Gate Previews (Look Check + Storyboard)
+    const projDir = path.join(dir, "proj");
+    createStarterProject(projDir, { format: "product-launch", look: "midnight", size: "16:9", title: "GapTest" });
+    const looks = await generateLookPreviews(projDir, path.join(dir, "looks"), { looks: ["midnight", "studio"], renderPng: false });
+    assert.equal(looks.count, 2);
+    assert.ok(fs.existsSync(looks.items[0].htmlPath));
+
+    const sb = generateStoryboardSheet(projDir, path.join(dir, "sb"));
+    assert.ok(sb.panelCount >= 4);
+    assert.ok(fs.existsSync(sb.htmlPath));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

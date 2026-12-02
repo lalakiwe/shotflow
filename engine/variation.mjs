@@ -1,8 +1,8 @@
 /**
- * ShotFlow Seeded Variation Planner & Catalog Batch Runner
+ * ShotFlow Seeded Variation Planner, Self-Referential HUDs, Visual Gags & Catalog Batch Runner
  * Inspired by david-d2c2/motion-promo-reels:
- * Prevents repetitive catalog videos by rotating scene order, transitions,
- * badge styles, WCAG-verified themes, natural-language preferences, and music keys.
+ * - Prevents repetitive catalog videos by rotating scene order, transitions, HUDs, gags & themes
+ * - Audits catalog items for unverified fields and flags them as `pending` (never fabricates specs)
  */
 
 import fs from "node:fs";
@@ -12,6 +12,9 @@ import { createStarterProject } from "./presets.mjs";
 import { writeMusicWav } from "./music.mjs";
 import { renderProject } from "./renderer.mjs";
 import { checkVideo } from "./check.mjs";
+
+export const SELF_REFERENTIAL_HUDS = ["frame-counter", "stitch-line", "tape-measure", "beat-pulse"];
+export const VISUAL_GAGS = ["transparent-case", "diagonal-tilt", "endless-roll", "scale-compare"];
 
 export const VARIATION_AXES = {
   sceneOrder: [
@@ -25,6 +28,8 @@ export const VARIATION_AXES = {
   factsLayout: ["checklist", "numbered-01-03", "stacked-cards"],
   priceStyle: ["big", "round-stamp", "hanging-tag"],
   transition: ["flash", "push", "iris", "diagonal", "blinds", "zoom"],
+  hud: SELF_REFERENTIAL_HUDS,
+  visualGag: VISUAL_GAGS,
   theme: [
     { name: "light", bg: "#FAF6EE", fg: "#1C1917", accent: "#C2410C" },
     { name: "dark", bg: "#141210", fg: "#F5F0E6", accent: "#F59E0B" },
@@ -32,6 +37,19 @@ export const VARIATION_AXES = {
   ],
   musicStyle: ["lofi", "upbeat-pop", "house", "jazz", "folk", "synthwave"],
 };
+
+export function auditCatalogFacts(items = [], requiredFields = ["price", "specs"]) {
+  return items.map((item, idx) => {
+    const id = item.id || `item_${String(idx + 1).padStart(2, "0")}`;
+    const pendingFields = requiredFields.filter((f) => item[f] === undefined || item[f] === null || item[f] === "");
+    return {
+      id,
+      verified: pendingFields.length === 0,
+      pendingFields,
+      status: pendingFields.length === 0 ? "confirmed" : "pending",
+    };
+  });
+}
 
 function relativeLuminance(hex) {
   const rgb = hex.replace("#", "").match(/.{2}/g).map((c) => {
@@ -75,6 +93,7 @@ export function createVariationPlan(items = [], opts = {}) {
     if (prefs.musica === "energetic" || prefs.music === "upbeat") musicStyle = "upbeat-pop";
 
     const contrast = wcagContrastRatio(theme.bg, theme.fg);
+    const factStatus = auditCatalogFacts([item])[0];
 
     plans.push({
       index: idx + 1,
@@ -87,6 +106,9 @@ export function createVariationPlan(items = [], opts = {}) {
       factsLayout: pick(VARIATION_AXES.factsLayout),
       priceStyle: pick(VARIATION_AXES.priceStyle),
       transition: sensitiveCategory ? "crossfade" : pick(VARIATION_AXES.transition),
+      hud: pick(SELF_REFERENTIAL_HUDS),
+      visualGag: item.gag || pick(VISUAL_GAGS),
+      factStatus,
       theme: { ...theme, wcagContrast: contrast, wcagPass: contrast >= 4.5 },
       musicStyle,
       calmTone: sensitiveCategory,
@@ -125,7 +147,18 @@ export async function runCatalogBatch(items = [], outDir, opts = {}) {
       const qc = checkVideo(videoPath);
       qcPassed = qc.passed;
     }
-    results.push({ id: plan.id, dir: itemDir, bgmPath, videoPath, qcPassed, musicStyle: plan.musicStyle, transition: plan.transition });
+    results.push({
+      id: plan.id,
+      dir: itemDir,
+      bgmPath,
+      videoPath,
+      qcPassed,
+      musicStyle: plan.musicStyle,
+      transition: plan.transition,
+      hud: plan.hud,
+      visualGag: plan.visualGag,
+      factStatus: plan.factStatus.status,
+    });
   }
 
   return { count: results.length, outDir, items: results };

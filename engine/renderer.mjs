@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { LOOKS, SIZES } from "./presets.mjs";
+import { createAdaptiveStage } from "./layout.mjs";
+import { normalizeAudioLufs } from "./check.mjs";
 import { buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
 import {
   generateProceduralSfx,
@@ -46,10 +48,11 @@ function resolveReveal(elTime, currentSec) {
 
 export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationSec, cues, projectDir, renderOpts = {}) {
   const { width, height, safePadding } = sizeCfg;
-  const isVertical = height > width;
+  const stage = createAdaptiveStage(renderOpts.sizeKey || (height > width ? "9:16" : "16:9"));
+  const isVertical = stage.isPortrait;
   const transparent = Boolean(renderOpts.transparent);
-  const titleSize = isVertical ? 68 : 76;
-  const subSize = isVertical ? 32 : 34;
+  const titleSize = isVertical ? stage.fontPx(0.063) : stage.fontPx(0.07);
+  const subSize = isVertical ? stage.fontPx(0.03) : stage.fontPx(0.031);
 
   const headStyle = resolveReveal(0.05, currentSec);
   const subStyle = resolveReveal(0.35, currentSec);
@@ -279,7 +282,7 @@ export async function renderProject(projectDir, opts = {}) {
   const sceneTimings = scenes.map((scene) => {
     if (scene.narration && (scene.targetDurationSec || scene.durationSec)) {
       const b = enforceCharacterBudget(scene.narration, scene.targetDurationSec || scene.durationSec, config.charsPerSec || 15);
-      if (!b.ok) budgetWarnings.push(`${scene.id}: narration ${b.length} chars exceeds budget (${b.maxChars} chars for ${b.targetDurationSec}s)`);
+      if (b.truncated) budgetWarnings.push(`${scene.id}: narration ${b.originalLength} chars exceeds budget (${b.maxChars} chars)`);
     }
     const tts = synthesizeSceneAudio(scene, tmpDir, {
       voice: opts.voice || config.voice,
@@ -338,7 +341,8 @@ export async function renderProject(projectDir, opts = {}) {
           await page.screenshot({ path: framePath, type: "jpeg", quality: 92 });
         }
 
-        if (sIdx === 0 && f === Math.min(totalFrames - 1, Math.round(fps * 0.8))) {
+        const coverTargetFrame = opts.t0Cover ? 0 : Math.min(totalFrames - 1, Math.round(fps * 0.8));
+        if (sIdx === 0 && f === coverTargetFrame) {
           await page.screenshot({ path: coverPath, type: "png", omitBackground: transparent });
         }
       }
@@ -461,6 +465,11 @@ export async function renderProject(projectDir, opts = {}) {
     }
   }
 
+  if (opts.normalizeLufs && outFormat !== "gif" && fs.existsSync(videoPath)) {
+    const normTmp = path.join(tmpDir, `norm_${path.basename(videoPath)}`);
+    normalizeAudioLufs(videoPath, normTmp, -14);
+    fs.copyFileSync(normTmp, videoPath);
+  }
   fs.rmSync(tmpDir, { recursive: true, force: true });
   return { videoPath, srtPath, coverPath, overflowWarnings: [...overflowWarnings, ...budgetWarnings], budgetWarnings };
 }

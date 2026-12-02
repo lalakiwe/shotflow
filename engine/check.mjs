@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 
 const ENV_WITH_PATH = {
@@ -14,6 +13,61 @@ function parseMatches(stderr, regex) {
     out.push(m.groups || m.slice(1));
   }
   return out;
+}
+
+export function measureLufs(mediaPath) {
+  if (!fs.existsSync(mediaPath)) throw new Error(`Media file not found: ${mediaPath}`);
+  const run = spawnSync(
+    "ffmpeg",
+    ["-i", mediaPath, "-af", "ebur128=peak=true", "-f", "null", "-"],
+    { encoding: "utf8", env: ENV_WITH_PATH }
+  );
+  const log = run.stderr || "";
+  const iMatches = [...log.matchAll(/I:\s*([-\d.]+)\s*LUFS/g)];
+  const tpMatches = [...log.matchAll(/Peak:\s*([-\d.]+)\s*dBFS/g)];
+  const integratedLufs = iMatches.length ? Number(iMatches[iMatches.length - 1][1]) : null;
+  const truePeakDbfs = tpMatches.length ? Number(tpMatches[tpMatches.length - 1][1]) : null;
+  return {
+    integratedLufs,
+    truePeakDbfs,
+    targetLufs: -14.0,
+    withinTolerance: integratedLufs !== null ? Math.abs(integratedLufs - -14.0) <= 2.5 : false,
+  };
+}
+
+export function normalizeAudioLufs(inPath, outPath, targetLufs = -14) {
+  execFileSync(
+    "ffmpeg",
+    ["-y", "-v", "error", "-i", inPath, "-af", `loudnorm=I=${targetLufs}:TP=-1.5:LRA=11`, outPath],
+    { env: ENV_WITH_PATH }
+  );
+  return { outPath, targetLufs };
+}
+
+export function measureDuckingDb(voicePath, bgmPath) {
+  const probeMean = (p) => {
+    const r = spawnSync("ffmpeg", ["-i", p, "-af", "volumedetect", "-f", "null", "-"], { encoding: "utf8", env: ENV_WITH_PATH });
+    const m = (r.stderr || "").match(/mean_volume:\s*([-\d.]+)\s*dB/);
+    return m ? Number(m[1]) : null;
+  };
+  const voiceDb = probeMean(voicePath);
+  const bgmDb = probeMean(bgmPath);
+  if (voiceDb === null || bgmDb === null) return null;
+  return Number((voiceDb - bgmDb).toFixed(2));
+}
+
+export function checkTextOverArt(textBoxes = [], artBoxes = []) {
+  const overlaps = [];
+  for (const t of textBoxes) {
+    for (const a of artBoxes) {
+      const ix = Math.max(0, Math.min(t.x + t.w, a.x + a.w) - Math.max(t.x, a.x));
+      const iy = Math.max(0, Math.min(t.y + t.h, a.y + a.h) - Math.max(t.y, a.y));
+      if (ix > 4 && iy > 4) {
+        overlaps.push({ textId: t.id || "text", artId: a.id || "art", overlapArea: Math.round(ix * iy) });
+      }
+    }
+  }
+  return { passed: overlaps.length === 0, overlaps };
 }
 
 export function checkVideo(videoPath, opts = {}) {
@@ -50,9 +104,10 @@ export function checkVideo(videoPath, opts = {}) {
     /freeze_start:\s*(?<start>[\d.]+)[\s\S]*?freeze_duration:\s*(?<duration>[\d.]+)/g
   );
 
-  // Audio loudness check
+  // Audio loudness + optional EBU R128 -14 LUFS check
   let meanVolumeDb = null;
   let maxVolumeDb = null;
+  let lufs = null;
   if (aStream) {
     const afRun = spawnSync(
       "ffmpeg",
@@ -64,6 +119,9 @@ export function checkVideo(videoPath, opts = {}) {
     const maxMatch = afLog.match(/max_volume:\s*([-\d.]+)\s*dB/);
     if (meanMatch) meanVolumeDb = Number(meanMatch[1]);
     if (maxMatch) maxVolumeDb = Number(maxMatch[1]);
+    if (opts.checkLufs) {
+      lufs = measureLufs(videoPath);
+    }
   }
 
   // Optional 4x3 contact sheet for agent visual inspection
@@ -97,7 +155,10 @@ export function checkVideo(videoPath, opts = {}) {
   }
 
   let duckingAudit = null;
-  if (typeof opts.duckingDb === "number") {
+  if (opts.voicePath && opts.bgmPath) {
+    const measured = measureDuckingDb(opts.voicePath, opts.bgmPath);
+    if (measured !== null) duckingAudit = { duckingDb: measured, passed: measured >= 6.0 };
+  } else if (typeof opts.duckingDb === "number") {
     duckingAudit = { duckingDb: opts.duckingDb, passed: opts.duckingDb >= 6.0 };
   }
 
@@ -124,7 +185,8 @@ export function checkVideo(videoPath, opts = {}) {
     !audioTooQuiet &&
     complianceIssues.length === 0 &&
     (beatAudit ? beatAudit.aligned : true) &&
-    (duckingAudit ? duckingAudit.passed : true);
+    (duckingAudit ? duckingAudit.passed : true) &&
+    (lufs && opts.strictLufs ? lufs.withinTolerance : true);
 
   return {
     video: {
@@ -139,6 +201,7 @@ export function checkVideo(videoPath, opts = {}) {
       meanVolumeDb,
       maxVolumeDb,
       tooQuiet: Boolean(audioTooQuiet),
+      lufs,
     },
     beatAudit,
     duckingAudit,
