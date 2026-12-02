@@ -8,6 +8,7 @@ import { FORMATS, LOOKS, SIZES, createStarterProject } from "../engine/presets.m
 import { buildSrt, estimateWordTimings, findTriggerTime, parseVttCues } from "../engine/tts.mjs";
 import { buildSceneHtml } from "../engine/renderer.mjs";
 import { loadCachedFontCss, loadLucideIcon, renderKatex } from "../engine/assets.mjs";
+import { STYLE_KITS, getStyleKit, createRNG } from "../engine/styles/index.mjs";
 
 test("createStarterProject scaffolds video.json and scenes.json", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-test-"));
