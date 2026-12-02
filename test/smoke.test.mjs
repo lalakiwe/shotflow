@@ -90,3 +90,17 @@ test("CLI --help exposes record, gif/mov, transparent, and doctor runs cleanly",
   assert.match(docOut, /ShotFlow Engine Doctor/);
   assert.ok(Object.keys(FORMATS).length >= 3);
 });
+
+test("Mode 1C procedural style kits implement all 35 styles with deterministic RNG", () => {
+  const keys = Object.keys(STYLE_KITS);
+  assert.equal(keys.length, 35);
+  for (const key of keys) {
+    const kit = getStyleKit(key);
+    assert.equal(kit.id, key);
+    assert.equal(typeof kit.label, "string");
+    assert.ok(Array.isArray(kit.mediumOrder) && kit.mediumOrder.length >= 3);
+    assert.equal(typeof kit.drawBackground, "function");
+  }
+  const rng = createRNG(42);
+  assert.equal(rng(), createRNG(42)());
+});
