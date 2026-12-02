@@ -10,6 +10,8 @@ import path from "node:path";
 import { createRNG } from "./styles/index.mjs";
 import { createStarterProject } from "./presets.mjs";
 import { writeMusicWav } from "./music.mjs";
+import { renderProject } from "./renderer.mjs";
+import { checkVideo } from "./check.mjs";
 
 export const VARIATION_AXES = {
   sceneOrder: [
@@ -94,7 +96,7 @@ export function createVariationPlan(items = [], opts = {}) {
   return plans;
 }
 
-export function runCatalogBatch(items = [], outDir, opts = {}) {
+export async function runCatalogBatch(items = [], outDir, opts = {}) {
   const plans = createVariationPlan(items, opts);
   fs.mkdirSync(outDir, { recursive: true });
   const results = [];
@@ -115,7 +117,15 @@ export function runCatalogBatch(items = [], outDir, opts = {}) {
       seed: plan.seed,
     });
     fs.writeFileSync(path.join(itemDir, "variation.json"), JSON.stringify(plan, null, 2));
-    results.push({ id: plan.id, dir: itemDir, bgmPath, musicStyle: plan.musicStyle, transition: plan.transition });
+    let videoPath = null;
+    let qcPassed = null;
+    if (opts.renderMp4) {
+      const rendered = await renderProject(itemDir, { noTts: opts.noTts ?? true, chromePath: opts.chromePath });
+      videoPath = rendered.videoPath;
+      const qc = checkVideo(videoPath);
+      qcPassed = qc.passed;
+    }
+    results.push({ id: plan.id, dir: itemDir, bgmPath, videoPath, qcPassed, musicStyle: plan.musicStyle, transition: plan.transition });
   }
 
   return { count: results.length, outDir, items: results };

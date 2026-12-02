@@ -239,6 +239,7 @@ async function main() {
         seed: { type: "string", default: "2026" },
         out: { type: "string" },
         "batch-out": { type: "string" },
+        render: { type: "boolean", default: false },
         options: { type: "boolean", default: false },
       },
     });
@@ -250,7 +251,9 @@ async function main() {
       ? JSON.parse(fs.readFileSync(path.resolve(values.catalog), "utf8"))
       : Array.from({ length: Number(values.variants) }, (_, i) => ({ id: `variant_${i + 1}`, title: `Variant ${i + 1}` }));
     if (values["batch-out"]) {
-      const batch = runCatalogBatch(items, path.resolve(values["batch-out"]), {
+      const batch = await runCatalogBatch(items, path.resolve(values["batch-out"]), {
+        renderMp4: values.render,
+        chromePath: findChrome(),
         seed: Number(values.seed),
         sensitiveCategory: values.sensitive,
         preferences: values.prefer,

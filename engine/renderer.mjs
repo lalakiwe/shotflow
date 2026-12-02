@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { LOOKS, SIZES } from "./presets.mjs";
-import { buildSrt, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
+import { buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
 import {
   generateProceduralSfx,
   loadCachedFontCss,
@@ -274,8 +274,13 @@ export async function renderProject(projectDir, opts = {}) {
   fs.mkdirSync(outDir, { recursive: true });
   fs.mkdirSync(tmpDir, { recursive: true });
 
-  // 1. Synthesize narration + word timings per scene
+  // 1. Synthesize narration + word timings per scene & check character budget
+  const budgetWarnings = [];
   const sceneTimings = scenes.map((scene) => {
+    if (scene.narration && (scene.targetDurationSec || scene.durationSec)) {
+      const b = enforceCharacterBudget(scene.narration, scene.targetDurationSec || scene.durationSec, config.charsPerSec || 15);
+      if (!b.ok) budgetWarnings.push(`${scene.id}: narration ${b.length} chars exceeds budget (${b.maxChars} chars for ${b.targetDurationSec}s)`);
+    }
     const tts = synthesizeSceneAudio(scene, tmpDir, {
       voice: opts.voice || config.voice,
       pace: config.pace || 1.0,
@@ -457,5 +462,5 @@ export async function renderProject(projectDir, opts = {}) {
   }
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
-  return { videoPath, srtPath, coverPath, overflowWarnings };
+  return { videoPath, srtPath, coverPath, overflowWarnings: [...overflowWarnings, ...budgetWarnings], budgetWarnings };
 }

@@ -13,7 +13,7 @@ import { generatePhotoRecreateHtml } from "../engine/photo_recreate.mjs";
 import { buildSceneHtml } from "../engine/renderer.mjs";
 import { loadCachedFontCss, loadLucideIcon, renderKatex } from "../engine/assets.mjs";
 import { STYLE_KITS, getStyleKit, createRNG } from "../engine/styles/index.mjs";
-import { MUSIC_STYLES, SFX_PACKS, writeMusicWav } from "../engine/music.mjs";
+import { MUSIC_STYLES, SFX_PACKS, ACOUSTIC_INSTRUMENTS, writeMusicWav, auditMusicCraft } from "../engine/music.mjs";
 import { detectBeats } from "../engine/beats.mjs";
 import { createVariationPlan, wcagContrastRatio } from "../engine/variation.mjs";
 import { organicBlob, constructionArc, watercolorMultiWash, variableInkPath, drawRiggedCharacter } from "../engine/styles/organic.mjs";
@@ -147,7 +147,7 @@ test("Procedural music synthesizer, beat detector, variation planner, and organi
   assert.equal(typeof drawRiggedCharacter, "function");
 });
 
-test("All 21 music styles, adaptive layout, catalog batch, character budget, photo recreate, and multi-backend exports work", () => {
+test("All 21 music styles, adaptive layout, catalog batch, character budget, photo recreate, and multi-backend exports work", async () => {
   assert.equal(Object.keys(MUSIC_STYLES).length, 21);
 
   const stagePortrait = createAdaptiveStage("9:16");
@@ -162,7 +162,9 @@ test("All 21 music styles, adaptive layout, catalog batch, character budget, pho
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-full-"));
   try {
-    const batch = runCatalogBatch([{ title: "Cup" }, { title: "Kettle" }], path.join(dir, "batch"), {
+    assert.equal(ACOUSTIC_INSTRUMENTS.length, 8);
+    assert.equal(auditMusicCraft({ style: "lofi", durationSec: 12, duckingDb: 8 }).passed, true);
+    const batch = await runCatalogBatch([{ title: "Cup" }, { title: "Kettle" }], path.join(dir, "batch"), {
       preferences: "musica=tranquila,colores=claro",
       durationSec: 2,
     });

@@ -96,6 +96,11 @@ export function checkVideo(videoPath, opts = {}) {
     complianceIssues.push("EU AI Act Art. 50: AI-generated people require visible disclosure label (--ai-disclosed)");
   }
 
+  let duckingAudit = null;
+  if (typeof opts.duckingDb === "number") {
+    duckingAudit = { duckingDb: opts.duckingDb, passed: opts.duckingDb >= 6.0 };
+  }
+
   let beatAudit = null;
   if (Array.isArray(opts.beats) && Array.isArray(opts.cutTimes) && opts.cutTimes.length > 0 && opts.beats.length > 0) {
     const offsets = opts.cutTimes.map((cut) => {
@@ -118,7 +123,8 @@ export function checkVideo(videoPath, opts = {}) {
     freezeSegments.length === 0 &&
     !audioTooQuiet &&
     complianceIssues.length === 0 &&
-    (beatAudit ? beatAudit.aligned : true);
+    (beatAudit ? beatAudit.aligned : true) &&
+    (duckingAudit ? duckingAudit.passed : true);
 
   return {
     video: {
@@ -135,6 +141,7 @@ export function checkVideo(videoPath, opts = {}) {
       tooQuiet: Boolean(audioTooQuiet),
     },
     beatAudit,
+    duckingAudit,
     compliance: {
       aiGeneratedPeople: aiPeople,
       aiDisclosed,

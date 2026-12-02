@@ -166,3 +166,44 @@ export function writeMusicWav(outPath, opts = {}) {
   fs.writeFileSync(outPath, wav);
   return { outPath, bytes: wav.length, style: opts.style || "lofi", durationSec: opts.durationSec || 20 };
 }
+
+export const ACOUSTIC_INSTRUMENTS = [
+  "piano",
+  "acoustic-guitar",
+  "cello",
+  "violin",
+  "flute",
+  "upright-bass",
+  "brush-kit",
+  "marimba",
+];
+
+export function loadAcousticSamplePcm(wavPath) {
+  if (!wavPath || !fs.existsSync(wavPath)) return null;
+  const buf = fs.readFileSync(wavPath);
+  if (buf.length < 44 || buf.subarray(0, 4).toString("ascii") !== "RIFF") return null;
+  const dataOff = 44;
+  const samples = new Float32Array(Math.floor((buf.length - dataOff) / 2));
+  for (let i = 0; i < samples.length; i++) {
+    samples[i] = buf.readInt16LE(dataOff + i * 2) / 32768;
+  }
+  return samples;
+}
+
+export function auditMusicCraft({ style = "lofi", durationSec = 20, cutTimes = [], duckingDb = 8.0 } = {}) {
+  const cfg = MUSIC_STYLES[style] || MUSIC_STYLES.lofi;
+  const beatSec = 60 / cfg.bpm;
+  const hasArc = durationSec >= 4;
+  const duckingPass = duckingDb >= 6.0 && duckingDb <= 12.0;
+  const passed = hasArc && duckingPass && Boolean(cfg.scale?.length);
+  return {
+    style,
+    bpm: cfg.bpm,
+    beatSec: Number(beatSec.toFixed(3)),
+    hasArc,
+    duckingDb,
+    duckingPass,
+    cutCount: cutTimes.length,
+    passed,
+  };
+}
