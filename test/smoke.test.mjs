@@ -5,7 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { FORMATS, LOOKS, SIZES, createStarterProject } from "../engine/presets.mjs";
-import { buildSrt, estimateWordTimings, findTriggerTime, parseVttCues } from "../engine/tts.mjs";
+import { buildSrt, estimateWordTimings, findTriggerTime, parseVttCues, enforceCharacterBudget } from "../engine/tts.mjs";
+import { createAdaptiveStage } from "../engine/layout.mjs";
+import { exportRemotionProject, exportHyperFramesManifest } from "../engine/backends.mjs";
+import { runCatalogBatch } from "../engine/variation.mjs";
+import { generatePhotoRecreateHtml } from "../engine/photo_recreate.mjs";
 import { buildSceneHtml } from "../engine/renderer.mjs";
 import { loadCachedFontCss, loadLucideIcon, renderKatex } from "../engine/assets.mjs";
 import { STYLE_KITS, getStyleKit, createRNG } from "../engine/styles/index.mjs";
@@ -141,4 +145,41 @@ test("Procedural music synthesizer, beat detector, variation planner, and organi
   assert.equal(typeof watercolorMultiWash, "function");
   assert.equal(typeof variableInkPath, "function");
   assert.equal(typeof drawRiggedCharacter, "function");
+});
+
+test("All 21 music styles, adaptive layout, catalog batch, character budget, photo recreate, and multi-backend exports work", () => {
+  assert.equal(Object.keys(MUSIC_STYLES).length, 21);
+
+  const stagePortrait = createAdaptiveStage("9:16");
+  const stageWide = createAdaptiveStage("16:9");
+  assert.ok(stagePortrait.height > stagePortrait.width);
+  assert.ok(stageWide.width > stageWide.height);
+  assert.ok(stagePortrait.safeRect().h > 0);
+
+  const budget = enforceCharacterBudget("This is a very long narration sentence that exceeds the budget", 2, 10);
+  assert.equal(budget.truncated, true);
+  assert.ok(budget.text.endsWith("…"));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-full-"));
+  try {
+    const batch = runCatalogBatch([{ title: "Cup" }, { title: "Kettle" }], path.join(dir, "batch"), {
+      preferences: "musica=tranquila,colores=claro",
+      durationSec: 2,
+    });
+    assert.equal(batch.count, 2);
+    assert.ok(fs.existsSync(batch.items[0].bgmPath));
+
+    const rem = exportRemotionProject(batch.items[0].dir, path.join(dir, "remotion_out"));
+    assert.ok(fs.existsSync(rem.rootPath));
+    const hf = exportHyperFramesManifest(batch.items[0].dir, path.join(dir, "hf_out"));
+    assert.ok(fs.existsSync(hf.manifestPath));
+
+    // Create a tiny 16x16 PNG via ffmpeg and run photo_recreate
+    const samplePng = path.join(dir, "sample.png");
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=orange:s=32x32", "-frames:v", "1", samplePng]);
+    const rec = generatePhotoRecreateHtml(samplePng, path.join(dir, "recreate_out"), { style: "embroidery", gridW: 16, gridH: 16 });
+    assert.ok(fs.existsSync(rec.outHtml));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

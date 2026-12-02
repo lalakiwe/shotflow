@@ -17,6 +17,17 @@ export const MUSIC_STYLES = {
   cinematic: { bpm: 80, keyMidi: 53, scale: [0, 2, 3, 5, 7, 8, 10], prog: [0, 5, 2, 6], wave: "saw", drums: "cinematic", swing: 0.0 },
   ambient: { bpm: 64, keyMidi: 65, scale: [0, 2, 4, 7, 9], prog: [0, 3, 5, 4], wave: "sine", drums: "none", swing: 0.0 },
   "upbeat-pop": { bpm: 118, keyMidi: 60, scale: [0, 2, 4, 5, 7, 9, 11], prog: [0, 4, 5, 3], wave: "triangle", drums: "pop", swing: 0.0 },
+  "chilled-beats": { bpm: 82, keyMidi: 58, scale: [0, 2, 3, 5, 7, 10], prog: [0, 3, 5, 4], wave: "sine", drums: "boom-bap", swing: 0.06 },
+  "deep-house": { bpm: 120, keyMidi: 55, scale: [0, 2, 3, 5, 7, 9, 10], prog: [0, 3, 5, 2], wave: "triangle", drums: "four-on-floor", swing: 0.0 },
+  "dream-pop": { bpm: 98, keyMidi: 64, scale: [0, 2, 4, 5, 7, 9, 11], prog: [0, 5, 3, 4], wave: "sine", drums: "pop", swing: 0.0 },
+  "bossa-nova": { bpm: 104, keyMidi: 60, scale: [0, 2, 4, 7, 9, 11], prog: [0, 1, 4, 0], wave: "triangle", drums: "shaker", swing: 0.05 },
+  "acoustic-guitar": { bpm: 88, keyMidi: 67, scale: [0, 2, 4, 7, 9], prog: [0, 4, 5, 3], wave: "triangle", drums: "none", swing: 0.02 },
+  "string-quartet": { bpm: 76, keyMidi: 62, scale: [0, 2, 3, 5, 7, 8, 10], prog: [0, 3, 4, 0], wave: "saw", drums: "none", swing: 0.0 },
+  "chamber-strings": { bpm: 70, keyMidi: 60, scale: [0, 2, 4, 5, 7, 9, 11], prog: [0, 5, 3, 4], wave: "triangle", drums: "none", swing: 0.0 },
+  "retro-arcade": { bpm: 132, keyMidi: 60, scale: [0, 2, 4, 7, 9], prog: [0, 3, 4, 5], wave: "square", drums: "retro-80s", swing: 0.0 },
+  "minimal-techno": { bpm: 126, keyMidi: 53, scale: [0, 3, 5, 7, 10], prog: [0, 0, 5, 3], wave: "saw", drums: "four-on-floor", swing: 0.0 },
+  "neo-classical": { bpm: 68, keyMidi: 57, scale: [0, 2, 3, 5, 7, 8, 10], prog: [0, 5, 3, 4], wave: "sine", drums: "none", swing: 0.0 },
+  "warm-soul": { bpm: 86, keyMidi: 65, scale: [0, 2, 4, 7, 9, 10], prog: [1, 4, 0, 3], wave: "triangle", drums: "boom-bap", swing: 0.1 },
 };
 
 export const SFX_PACKS = {

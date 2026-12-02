@@ -10,21 +10,27 @@ import { renderProject } from "../engine/renderer.mjs";
 import { checkVideo } from "../engine/check.mjs";
 import { MUSIC_STYLES, SFX_PACKS, writeMusicWav } from "../engine/music.mjs";
 import { detectBeats } from "../engine/beats.mjs";
-import { VARIATION_AXES, createVariationPlan } from "../engine/variation.mjs";
+import { VARIATION_AXES, createVariationPlan, runCatalogBatch } from "../engine/variation.mjs";
 import { compareStyleImages } from "../scripts/compare_style.mjs";
+import { generatePhotoRecreateHtml } from "../engine/photo_recreate.mjs";
+import { exportRemotionProject, exportHyperFramesManifest } from "../engine/backends.mjs";
+import { probeWebGLStatus } from "../engine/gpu.mjs";
+import { findPiperBinary } from "../engine/tts.mjs";
 
-const USAGE = `ShotFlow Native Engine (v1.2.0)
+const USAGE = `ShotFlow Native Engine (v1.3.0)
 
 Usage:
   shotflow init <dir> [--format product-launch|narrated-explainer|vertical-short] [--look midnight|studio|editorial|blueprint] [--size 16:9|9:16|4:5|1:1] [--lang en|zh-TW]
   shotflow capture <url> --out <dir>
   shotflow record <url> --out <dir> [--steps steps.json] [--duration 6]
   shotflow render <dir> [--size 16:9|9:16|4:5|1:1] [--format mp4|gif|mov] [--transparent] [--fps 30] [--voice <edge-tts-voice>] [--no-tts]
-  shotflow music [--style lofi|house|synthwave|jazz|piano|orchestral|folk|cinematic|ambient|upbeat-pop] [--sfx digital|organico|cinematico|minimo|juguete] [--duration 20] [--seed 1024] [--out bgm.wav]
+  shotflow music [--style <21-styles>] [--sfx digital|organico|cinematico|minimo|juguete] [--duration 20] [--seed 1024] [--out bgm.wav]
   shotflow beats <audio-file> [--count 8] [--min-gap 1.2] [--out beats.json]
-  shotflow vary [--catalog items.json] [--variants 3] [--sensitive] [--seed 2026] [--out variations.json] [--options]
+  shotflow vary [--catalog items.json] [--variants 3] [--sensitive] [--prefer musica=tranquila,colores=claro] [--seed 2026] [--out variations.json] [--batch-out <dir>] [--options]
   shotflow compare <ref-image> <render-image> [--out compare.png]
-  shotflow check <video.mp4> [--json] [--contact-sheet <out.jpg>] [--ai-people] [--ai-disclosed]
+  shotflow recreate <photo> [--style <35-styles>] [--out <dir>]
+  shotflow export-backend <dir> --backend remotion|hyperframes [--out <dir>]
+  shotflow check <video.mp4> [--json] [--contact-sheet <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
   shotflow doctor
   shotflow --help
 `;
@@ -57,18 +63,23 @@ function findChrome() {
 }
 
 async function runDoctor() {
+  const chrome = findChrome();
+  const gpu = probeWebGLStatus(chrome);
   const checks = [
     ["node", process.version, true],
     ["ffmpeg", which("ffmpeg") || "MISSING", Boolean(which("ffmpeg"))],
     ["ffprobe", which("ffprobe") || "MISSING", Boolean(which("ffprobe"))],
     ["edge-tts", which("edge-tts") || "MISSING (macOS 'say' fallback)", Boolean(which("edge-tts"))],
+    ["piper", findPiperBinary() || "MISSING (optional offline neural TTS)", Boolean(findPiperBinary())],
     ["yt-dlp", which("yt-dlp") || "MISSING (optional: Track C URLs)", Boolean(which("yt-dlp"))],
-    ["chrome", findChrome() || "MISSING (install Chrome or Playwright Chromium)", Boolean(findChrome())],
+    ["chrome", chrome || "MISSING (install Chrome or Playwright Chromium)", Boolean(chrome)],
+    ["webgl", gpu.renderer || "UNKNOWN", gpu.hardwareAccelerated],
   ];
   console.log("=== ShotFlow Engine Doctor ===");
   for (const [name, detail, ok] of checks) {
-    console.log(`  [${ok ? "OK" : "MISS"}] ${name.padEnd(10)} ${detail}`);
+    console.log(`  [${ok ? "OK" : "WARN"}] ${name.padEnd(10)} ${detail}`);
   }
+  if (gpu.warning) console.log(`  Note: ${gpu.warning}`);
 }
 
 async function main() {
@@ -99,15 +110,9 @@ async function main() {
     });
     const dir = positionals[0];
     if (!dir) throw new Error("Missing target directory: shotflow init <dir>");
-    if (!FORMATS[values.format]) {
-      throw new Error(`Unknown format '${values.format}'. Available: ${Object.keys(FORMATS).join(", ")}`);
-    }
-    if (!LOOKS[values.look]) {
-      throw new Error(`Unknown look '${values.look}'. Available: ${Object.keys(LOOKS).join(", ")}`);
-    }
-    if (!SIZES[values.size]) {
-      throw new Error(`Unknown size '${values.size}'. Available: ${Object.keys(SIZES).join(", ")}`);
-    }
+    if (!FORMATS[values.format]) throw new Error(`Unknown format '${values.format}'.`);
+    if (!LOOKS[values.look]) throw new Error(`Unknown look '${values.look}'.`);
+    if (!SIZES[values.size]) throw new Error(`Unknown size '${values.size}'.`);
     const created = createStarterProject(path.resolve(dir), values);
     console.log(`Initialized ShotFlow project (${values.format}, ${values.look}, ${values.size}) at ${created.dir}`);
     console.log("Created files:", created.files.join(", "));
@@ -190,12 +195,8 @@ async function main() {
         out: { type: "string", default: "bgm.wav" },
       },
     });
-    if (!MUSIC_STYLES[values.style]) {
-      throw new Error(`Unknown music style '${values.style}'. Available: ${Object.keys(MUSIC_STYLES).join(", ")}`);
-    }
-    if (!SFX_PACKS[values.sfx]) {
-      throw new Error(`Unknown SFX pack '${values.sfx}'. Available: ${Object.keys(SFX_PACKS).join(", ")}`);
-    }
+    if (!MUSIC_STYLES[values.style]) throw new Error(`Unknown music style '${values.style}'.`);
+    if (!SFX_PACKS[values.sfx]) throw new Error(`Unknown SFX pack '${values.sfx}'.`);
     const res = writeMusicWav(path.resolve(values.out), {
       style: values.style,
       sfxPack: values.sfx,
@@ -234,8 +235,10 @@ async function main() {
         catalog: { type: "string" },
         variants: { type: "string", default: "3" },
         sensitive: { type: "boolean", default: false },
+        prefer: { type: "string", default: "" },
         seed: { type: "string", default: "2026" },
         out: { type: "string" },
+        "batch-out": { type: "string" },
         options: { type: "boolean", default: false },
       },
     });
@@ -246,7 +249,20 @@ async function main() {
     const items = values.catalog
       ? JSON.parse(fs.readFileSync(path.resolve(values.catalog), "utf8"))
       : Array.from({ length: Number(values.variants) }, (_, i) => ({ id: `variant_${i + 1}`, title: `Variant ${i + 1}` }));
-    const plans = createVariationPlan(items, { seed: Number(values.seed), sensitiveCategory: values.sensitive });
+    if (values["batch-out"]) {
+      const batch = runCatalogBatch(items, path.resolve(values["batch-out"]), {
+        seed: Number(values.seed),
+        sensitiveCategory: values.sensitive,
+        preferences: values.prefer,
+      });
+      console.log(JSON.stringify(batch, null, 2));
+      return;
+    }
+    const plans = createVariationPlan(items, {
+      seed: Number(values.seed),
+      sensitiveCategory: values.sensitive,
+      preferences: values.prefer,
+    });
     if (values.out) fs.writeFileSync(path.resolve(values.out), JSON.stringify(plans, null, 2));
     console.log(JSON.stringify(plans, null, 2));
     return;
@@ -265,6 +281,41 @@ async function main() {
     return;
   }
 
+  if (command === "recreate") {
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        style: { type: "string", default: "pencil-watercolour" },
+        out: { type: "string", default: "./photo_recreate" },
+      },
+    });
+    const photo = positionals[0];
+    if (!photo) throw new Error("Usage: shotflow recreate <photo> [--style <style>] [--out <dir>]");
+    const res = generatePhotoRecreateHtml(path.resolve(photo), path.resolve(values.out), { style: values.style });
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (command === "export-backend") {
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        backend: { type: "string", default: "remotion" },
+        out: { type: "string" },
+      },
+    });
+    const dir = path.resolve(positionals[0] || ".");
+    const outDir = path.resolve(values.out || path.join(dir, `export_${values.backend}`));
+    const res =
+      values.backend === "hyperframes"
+        ? exportHyperFramesManifest(dir, outDir)
+        : exportRemotionProject(dir, outDir);
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
   if (command === "check") {
     const { values, positionals } = parseArgs({
       args: rest,
@@ -274,14 +325,22 @@ async function main() {
         "contact-sheet": { type: "string" },
         "ai-people": { type: "boolean", default: false },
         "ai-disclosed": { type: "boolean", default: false },
+        beats: { type: "string" },
+        cuts: { type: "string" },
       },
     });
     const videoPath = positionals[0];
     if (!videoPath) throw new Error("Missing video path: shotflow check <video.mp4>");
+    const beatsData = values.beats ? JSON.parse(fs.readFileSync(path.resolve(values.beats), "utf8")) : null;
+    const cutTimes = values.cuts ? values.cuts.split(",").map(Number).filter((n) => !Number.isNaN(n)) : null;
+
     const report = checkVideo(path.resolve(videoPath), {
       contactSheetPath: values["contact-sheet"] ? path.resolve(values["contact-sheet"]) : null,
       aiGeneratedPeople: values["ai-people"],
       aiDisclosed: values["ai-disclosed"],
+      beats: beatsData?.beats || null,
+      loudestMomentSec: beatsData?.loudestMomentSec ?? null,
+      cutTimes,
     });
     if (values.json) {
       console.log(JSON.stringify(report, null, 2));
@@ -291,6 +350,7 @@ async function main() {
       console.log(`  Audio:      ${report.audio.present ? `${report.audio.meanVolumeDb} dB mean / ${report.audio.maxVolumeDb} dB max` : "NO AUDIO STREAM"}`);
       console.log(`  Black:      ${report.issues.blackSegments.length} segments`);
       console.log(`  Freeze:     ${report.issues.freezeSegments.length} segments`);
+      if (report.beatAudit) console.log(`  Beats:      aligned=${report.beatAudit.aligned} (max offset ${report.beatAudit.maxOffsetSec}s)`);
       if (report.compliance.issues.length > 0) {
         console.log(`  Compliance: ${report.compliance.issues.join("; ")}`);
       }

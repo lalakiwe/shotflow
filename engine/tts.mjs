@@ -164,3 +164,21 @@ export function buildSrt(sceneTimings) {
   }
   return blocks.join("\n");
 }
+
+export function findPiperBinary() {
+  return which("piper");
+}
+
+export function enforceCharacterBudget(text = "", targetDurationSec = 5, charsPerSec = 15) {
+  const clean = String(text).trim();
+  const maxChars = Math.max(12, Math.floor(targetDurationSec * charsPerSec));
+  if (clean.length <= maxChars) {
+    return { text: clean, truncated: false, maxChars, originalLength: clean.length };
+  }
+  return {
+    text: clean.slice(0, Math.max(1, maxChars - 1)).trimEnd() + "…",
+    truncated: true,
+    maxChars,
+    originalLength: clean.length,
+  };
+}

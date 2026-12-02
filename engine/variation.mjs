@@ -1,11 +1,15 @@
 /**
- * ShotFlow Seeded Variation Planner (Catalog & A/B/C Reels)
+ * ShotFlow Seeded Variation Planner & Catalog Batch Runner
  * Inspired by david-d2c2/motion-promo-reels:
  * Prevents repetitive catalog videos by rotating scene order, transitions,
- * badge styles, WCAG-verified themes, and music keys deterministically.
+ * badge styles, WCAG-verified themes, natural-language preferences, and music keys.
  */
 
+import fs from "node:fs";
+import path from "node:path";
 import { createRNG } from "./styles/index.mjs";
+import { createStarterProject } from "./presets.mjs";
+import { writeMusicWav } from "./music.mjs";
 
 export const VARIATION_AXES = {
   sceneOrder: [
@@ -42,15 +46,32 @@ export function wcagContrastRatio(hexA, hexB) {
   return Number(((hi + 0.05) / (lo + 0.05)).toFixed(2));
 }
 
+export function parsePreferences(prefStr = "") {
+  const out = {};
+  for (const part of String(prefStr).split(/[,;\s]+/).filter(Boolean)) {
+    const [k, v] = part.split("=");
+    if (k && v) out[k.trim().toLowerCase()] = v.trim().toLowerCase();
+  }
+  return out;
+}
+
 export function createVariationPlan(items = [], opts = {}) {
   const baseSeed = opts.seed ?? 2026;
   const sensitiveCategory = Boolean(opts.sensitiveCategory);
+  const prefs = typeof opts.preferences === "string" ? parsePreferences(opts.preferences) : (opts.preferences || {});
   const plans = [];
 
   items.forEach((item, idx) => {
     const rng = createRNG(baseSeed + idx * 7919);
     const pick = (arr) => arr[Math.floor(rng() * arr.length)];
-    const theme = pick(VARIATION_AXES.theme);
+    let theme = pick(VARIATION_AXES.theme);
+    if (prefs.colores === "claro" || prefs.colors === "light") theme = VARIATION_AXES.theme[0];
+    if (prefs.colores === "oscuro" || prefs.colors === "dark") theme = VARIATION_AXES.theme[1];
+
+    let musicStyle = sensitiveCategory ? "piano" : pick(VARIATION_AXES.musicStyle);
+    if (prefs.musica === "tranquila" || prefs.music === "calm") musicStyle = "piano";
+    if (prefs.musica === "energetic" || prefs.music === "upbeat") musicStyle = "upbeat-pop";
+
     const contrast = wcagContrastRatio(theme.bg, theme.fg);
 
     plans.push({
@@ -65,10 +86,37 @@ export function createVariationPlan(items = [], opts = {}) {
       priceStyle: pick(VARIATION_AXES.priceStyle),
       transition: sensitiveCategory ? "crossfade" : pick(VARIATION_AXES.transition),
       theme: { ...theme, wcagContrast: contrast, wcagPass: contrast >= 4.5 },
-      musicStyle: sensitiveCategory ? "piano" : pick(VARIATION_AXES.musicStyle),
+      musicStyle,
       calmTone: sensitiveCategory,
     });
   });
 
   return plans;
+}
+
+export function runCatalogBatch(items = [], outDir, opts = {}) {
+  const plans = createVariationPlan(items, opts);
+  fs.mkdirSync(outDir, { recursive: true });
+  const results = [];
+
+  for (const plan of plans) {
+    const itemDir = path.join(outDir, plan.id);
+    createStarterProject(itemDir, {
+      format: opts.format || "vertical-short",
+      look: plan.theme.name === "dark" ? "midnight" : "editorial",
+      size: opts.size || "9:16",
+      lang: opts.lang || "en",
+      title: plan.title,
+    });
+    const bgmPath = path.join(itemDir, "bgm.wav");
+    writeMusicWav(bgmPath, {
+      style: plan.musicStyle,
+      durationSec: opts.durationSec || 15,
+      seed: plan.seed,
+    });
+    fs.writeFileSync(path.join(itemDir, "variation.json"), JSON.stringify(plan, null, 2));
+    results.push({ id: plan.id, dir: itemDir, bgmPath, musicStyle: plan.musicStyle, transition: plan.transition });
+  }
+
+  return { count: results.length, outDir, items: results };
 }

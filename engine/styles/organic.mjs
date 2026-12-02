@@ -1,14 +1,14 @@
 /**
  * ShotFlow Organic Hand-Drawn Primitives & Rigged Interactive Character System
  * Inspired by alexgreensh/anidoodle (Apache-2.0):
- * - Polar organic blobs (no stiff fillRect)
- * - Faint pencil construction arcs
- * - Multi-layer translucent watercolor washes
+ * - Polar organic blobs & wet-edge watercolor blooms
+ * - Cold-press paper grain & tapered shadow hatching
+ * - Faint pencil construction arcs & botanical sprigs
  * - Variable-width ink paths
- * - Parameterized rigged character state machine (head, eyes, blush, antenna, arms, mood)
+ * - Detailed rigged character (fingered hands, eyelids, catchlights, ticking dial, socks/laces)
  */
 
-import { clamp, hash2, springOut } from "./index.mjs";
+import { clamp, createRNG, hash2 } from "./index.mjs";
 
 export function organicBlob(ctx, cx, cy, rx, ry, seed = 1, irregularity = 0.12, steps = 36) {
   ctx.beginPath();
@@ -26,6 +26,19 @@ export function organicBlob(ctx, cx, cy, rx, ry, seed = 1, irregularity = 0.12, 
   ctx.closePath();
 }
 
+export function paperGrainOverlay(ctx, width, height, seed = 77, alpha = 0.05) {
+  const rng = createRNG(seed);
+  ctx.save();
+  for (let i = 0; i < 420; i++) {
+    const x = rng() * width;
+    const y = rng() * height;
+    const r = 0.5 + rng() * 1.1;
+    ctx.fillStyle = i % 2 === 0 ? `rgba(82, 68, 52, ${alpha})` : `rgba(255, 252, 244, ${alpha * 1.2})`;
+    ctx.fillRect(x, y, r, r);
+  }
+  ctx.restore();
+}
+
 export function constructionArc(ctx, cx, cy, r, startAng = 0, endAng = Math.PI * 2, color = "rgba(95, 85, 78, 0.22)") {
   ctx.save();
   ctx.strokeStyle = color;
@@ -37,19 +50,48 @@ export function constructionArc(ctx, cx, cy, r, startAng = 0, endAng = Math.PI *
   ctx.restore();
 }
 
-export function watercolorMultiWash(ctx, cx, cy, rx, ry, color, seed = 1, progress = 1) {
+export function wetEdgeWash(ctx, cx, cy, rx, ry, color, seed = 1, progress = 1) {
   const p = clamp(progress, 0, 1);
   if (p <= 0) return;
   ctx.save();
-  // Outer translucent wet wash
-  ctx.globalAlpha = 0.28 * p;
+  // Translucent wet interior
+  ctx.globalAlpha = 0.26 * p;
   ctx.fillStyle = color;
   organicBlob(ctx, cx, cy, rx * p, ry * p, seed, 0.14);
   ctx.fill();
-  // Inner darker pigment pool slightly offset
-  ctx.globalAlpha = 0.22 * p;
-  organicBlob(ctx, cx + rx * 0.08, cy + ry * 0.06, rx * 0.72 * p, ry * 0.72 * p, seed + 4, 0.18);
+  // Capillary pigment ring along wet edge
+  ctx.globalAlpha = 0.18 * p;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.4;
+  organicBlob(ctx, cx, cy, rx * p, ry * p, seed, 0.14);
+  ctx.stroke();
+  // Inner darker pool offset
+  ctx.globalAlpha = 0.18 * p;
+  organicBlob(ctx, cx + rx * 0.08, cy + ry * 0.06, rx * 0.7 * p, ry * 0.7 * p, seed + 4, 0.18);
   ctx.fill();
+  ctx.restore();
+}
+
+export function watercolorMultiWash(ctx, cx, cy, rx, ry, color, seed = 1, progress = 1) {
+  wetEdgeWash(ctx, cx, cy, rx, ry, color, seed, progress);
+}
+
+export function layeredShadowHatch(ctx, x, y, w, h, spacing = 4.5, color = "rgba(52, 40, 32, 0.28)", progress = 1, seed = 5) {
+  const p = clamp(progress, 0, 1);
+  if (p <= 0) return;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 0.95;
+  ctx.lineCap = "round";
+  const count = Math.floor((w / spacing) * p);
+  for (let i = 0; i < count; i++) {
+    const sx = x + i * spacing;
+    const j = (hash2(sx, y, seed) - 0.5) * 3;
+    ctx.beginPath();
+    ctx.moveTo(sx, y + j);
+    ctx.lineTo(sx - h * 0.45, y + h + j);
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -68,7 +110,7 @@ export function variableInkPath(ctx, points, color = "#241E1A", baseWidth = 2.4,
     const [x1, y1] = points[i];
     const [x2, y2] = points[i + 1];
     const tFrac = i / totalSegs;
-    const pressure = 0.72 + 0.55 * Math.sin(tFrac * Math.PI);
+    const pressure = 0.7 + 0.58 * Math.sin(tFrac * Math.PI);
     const jx = (hash2(x2, y2, boil + i) - 0.5) * 0.85;
     const jy = (hash2(y2, x2, boil + i) - 0.5) * 0.85;
     ctx.lineWidth = baseWidth * pressure;
@@ -78,6 +120,25 @@ export function variableInkPath(ctx, points, color = "#241E1A", baseWidth = 2.4,
     ctx.stroke();
   }
   ctx.restore();
+}
+
+export function botanicalSprig(ctx, x, y, len = 26, angle = -Math.PI / 2, leafColor = "#759E63", blossomColor = "#E88B84", progress = 1, boil = 0) {
+  const p = clamp(progress, 0, 1);
+  if (p <= 0) return;
+  const tipX = x + Math.cos(angle) * len;
+  const tipY = y + Math.sin(angle) * len;
+  variableInkPath(ctx, [[x, y], [tipX, tipY]], "#384A32", 1.5, p, boil);
+  if (p > 0.4) {
+    wetEdgeWash(ctx, (x + tipX) * 0.5 - 4, (y + tipY) * 0.5, 4.5, 2.5, leafColor, 11, p);
+    wetEdgeWash(ctx, (x + tipX) * 0.5 + 4, (y + tipY) * 0.5 - 3, 4.5, 2.5, leafColor, 17, p);
+  }
+  if (p > 0.7 && blossomColor) {
+    wetEdgeWash(ctx, tipX, tipY, 5.5, 5.5, blossomColor, 29, p);
+    ctx.fillStyle = "#F7D36A";
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 2.0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 export function drawRiggedCharacter(ctx, cx, cy, state = {}) {
@@ -94,20 +155,24 @@ export function drawRiggedCharacter(ctx, cx, cy, state = {}) {
   const boil = Math.floor(t * 8);
   const breathe = Math.sin(t * 2.2) * 2.0;
 
-  // Background watercolor blooms + grass
-  watercolorMultiWash(ctx, cx - 35, cy - 35, 95, 85, "#CBD5E1", 11, p);
-  watercolorMultiWash(ctx, cx + 30, cy - 25, 100, 92, "#E9C89B", 23, p);
-  watercolorMultiWash(ctx, cx, cy + 122, 130, 32, "#8BB174", 37, p);
+  // Multi-wash background + grass + daisies
+  wetEdgeWash(ctx, cx - 35, cy - 35, 95, 85, "#CBD5E1", 11, p);
+  wetEdgeWash(ctx, cx + 30, cy - 25, 100, 92, "#E9C89B", 23, p);
+  wetEdgeWash(ctx, cx, cy + 122, 134, 34, "#8BB174", 37, p);
+
+  // Foreground botanical sprigs on grass
+  botanicalSprig(ctx, cx - 96, cy + 122, 22, -Math.PI * 0.55 + Math.sin(t * 1.8) * 0.05, "#6E9B5D", "#F2A096", p, boil);
+  botanicalSprig(ctx, cx + 92, cy + 124, 24, -Math.PI * 0.45 + Math.cos(t * 1.6) * 0.05, "#6E9B5D", "#F4CA64", p, boil);
 
   // Faint pencil construction guides
   constructionArc(ctx, cx, cy - 40 + breathe, 78, 0, Math.PI * 2);
   constructionArc(ctx, cx, cy + 45 + breathe, 66, 0, Math.PI * 2);
 
-  // Legs & boots
+  // Legs, socks & laced boots
   for (const side of [-1, 1]) {
     const lx = cx + side * 22;
-    variableInkPath(ctx, [[lx, cy + 78], [lx, cy + 112]], "#241E1A", 3.2, p, boil);
-    watercolorMultiWash(ctx, lx + side * 4, cy + 115, 16, 8, "#4B749F", 50 + side, p);
+    variableInkPath(ctx, [[lx, cy + 78], [lx, cy + 110]], "#241E1A", 3.2, p, boil);
+    wetEdgeWash(ctx, lx + side * 4, cy + 115, 16, 8, "#4B749F", 50 + side, p);
     variableInkPath(
       ctx,
       [[lx - 10, cy + 118], [lx + 14, cy + 118], [lx + 12, cy + 109], [lx - 8, cy + 109], [lx - 10, cy + 118]],
@@ -116,21 +181,38 @@ export function drawRiggedCharacter(ctx, cx, cy, state = {}) {
       p,
       boil
     );
+    // Tiny boot laces
+    variableInkPath(ctx, [[lx - 3, cy + 111], [lx + 5, cy + 111]], "#FAF6EE", 1.2, p, boil);
   }
 
-  // Arms (raise in celebrate mood, relaxed otherwise)
+  // Articulated arms with wrist cuffs & 4-fingered hands
   const armLift = mood === "celebrate" ? -38 : Math.sin(t * 1.8) * 4;
   for (const side of [-1, 1]) {
     const sx = cx + side * 38;
     const sy = cy + 28 + breathe;
-    const ex = cx + side * 72;
+    const ex = cx + side * 74;
     const ey = cy + 62 + armLift;
     variableInkPath(ctx, [[sx, sy], [cx + side * 58, sy + 16 + armLift * 0.5], [ex, ey]], "#241E1A", 2.8, p, boil);
-    watercolorMultiWash(ctx, ex, ey, 11, 10, "#F3EFEA", 70 + side, p);
+    // Wrist cuff
+    wetEdgeWash(ctx, ex - side * 7, ey - 3, 7, 5, "#E89AA2", 65 + side, p);
+    // Palm + 4 fingers
+    wetEdgeWash(ctx, ex, ey, 10, 9, "#F7F3EC", 70 + side, p);
+    for (let f = -1; f <= 2; f++) {
+      const ang = (side > 0 ? 0.2 : Math.PI - 0.2) + f * 0.34;
+      variableInkPath(
+        ctx,
+        [[ex, ey], [ex + Math.cos(ang) * 11, ey + Math.sin(ang) * 11]],
+        "#241E1A",
+        1.6,
+        p,
+        boil
+      );
+    }
   }
 
-  // Torso + chest heart gauge
-  watercolorMultiWash(ctx, cx, cy + 46 + breathe, 42, 36, "#F7F3EC", 88, p);
+  // Torso + tapered shadow hatch + chest heart & energy dial
+  wetEdgeWash(ctx, cx, cy + 46 + breathe, 42, 36, "#F7F3EC", 88, p);
+  layeredShadowHatch(ctx, cx + 16, cy + 22 + breathe, 18, 46, 4.5, "rgba(45, 34, 28, 0.22)", p, 8);
   variableInkPath(
     ctx,
     [
@@ -145,11 +227,12 @@ export function drawRiggedCharacter(ctx, cx, cy, state = {}) {
     p,
     boil
   );
-  // Chest plate & glowing heart
-  watercolorMultiWash(ctx, cx, cy + 42 + breathe, 24, 18, "#F8D775", 91, p);
+
+  // Chest plate, heart & energy needle gauge
+  wetEdgeWash(ctx, cx, cy + 40 + breathe, 24, 16, "#F8D775", 91, p);
   const hs = 1 + (mood === "celebrate" ? 0.22 : 0.06 * Math.sin(t * 3.5)) + energy * 0.1;
   ctx.save();
-  ctx.translate(cx, cy + 42 + breathe);
+  ctx.translate(cx, cy + 39 + breathe);
   ctx.scale(hs, hs);
   ctx.fillStyle = "#E06D75";
   ctx.beginPath();
@@ -161,7 +244,18 @@ export function drawRiggedCharacter(ctx, cx, cy, state = {}) {
   ctx.fill();
   ctx.restore();
 
-  // Head + antenna
+  // Energy dial below heart
+  const dialAng = -Math.PI * 0.8 + clamp(energy, 0, 1) * Math.PI * 0.6;
+  variableInkPath(
+    ctx,
+    [[cx, cy + 68 + breathe], [cx + Math.cos(dialAng) * 11, cy + 68 + breathe + Math.sin(dialAng) * 11]],
+    "#C2410C",
+    1.8,
+    p,
+    boil
+  );
+
+  // Head + spring antenna + glowing bulb
   const hx = cx + lookX * 5;
   const hy = cy - 42 + breathe + lookY * 3;
   const antSway = lookX * 10 + Math.sin(t * 2.6) * 4;
@@ -173,10 +267,11 @@ export function drawRiggedCharacter(ctx, cx, cy, state = {}) {
     p,
     boil
   );
-  watercolorMultiWash(ctx, hx + antSway, hy - 90, 12, 12, "#FFE074", 99, p);
+  wetEdgeWash(ctx, hx + antSway, hy - 90, 12, 12, "#FFE074", 99, p);
 
-  // Rounded organic head
-  watercolorMultiWash(ctx, hx, hy, 56, 44, "#FAF7F2", 104, p);
+  // Organic head + right-side shadow hatch + rivets
+  wetEdgeWash(ctx, hx, hy, 56, 44, "#FAF7F2", 104, p);
+  layeredShadowHatch(ctx, hx + 26, hy - 22, 22, 48, 4.5, "rgba(45, 34, 28, 0.18)", p, 14);
   ctx.save();
   ctx.strokeStyle = "#241E1A";
   ctx.lineWidth = 2.8;
@@ -184,16 +279,14 @@ export function drawRiggedCharacter(ctx, cx, cy, state = {}) {
   ctx.stroke();
   ctx.restore();
 
-  // Ears
+  // Ears + blush cheeks
   for (const side of [-1, 1]) {
-    watercolorMultiWash(ctx, hx + side * 56, hy + 2, 9, 13, "#E89AA2", 120 + side, p);
+    wetEdgeWash(ctx, hx + side * 56, hy + 2, 9, 13, "#E89AA2", 120 + side, p);
   }
+  wetEdgeWash(ctx, hx - 30, hy + 10, 10, 6, "#F09CA4", 130, p);
+  wetEdgeWash(ctx, hx + 30, hy + 10, 10, 6, "#F09CA4", 131, p);
 
-  // Blush cheeks
-  watercolorMultiWash(ctx, hx - 30, hy + 10, 10, 6, "#F09CA4", 130, p);
-  watercolorMultiWash(ctx, hx + 30, hy + 10, 10, 6, "#F09CA4", 131, p);
-
-  // Eyes (react to mood: lookAway looks far right; celebrate makes happy arcs)
+  // Eyes with catchlights
   const eyeOffX = mood === "lookAway" ? 10 : lookX * 7;
   const eyeOffY = mood === "lookAway" ? -3 : lookY * 4;
   for (const side of [-1, 1]) {
@@ -207,7 +300,11 @@ export function drawRiggedCharacter(ctx, cx, cy, state = {}) {
       ctx.stroke();
     } else {
       ctx.fillStyle = "#241E1A";
-      ctx.arc(ex, ey, 3.6, 0, Math.PI * 2);
+      ctx.arc(ex, ey, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.beginPath();
+      ctx.arc(ex - 1.2, ey - 1.2, 1.3, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -223,4 +320,7 @@ export function drawRiggedCharacter(ctx, cx, cy, state = {}) {
     ctx.arc(hx + eyeOffX * 0.3, hy + 9, 7, 0.15 * Math.PI, 0.85 * Math.PI);
   }
   ctx.stroke();
+
+  // Paper tooth grain overlay
+  paperGrainOverlay(ctx, cx * 2, cy * 2, 77, 0.035);
 }
