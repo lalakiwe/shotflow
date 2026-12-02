@@ -63,9 +63,11 @@ export async function generateLookPreviews(projectDir, outDir, opts = {}) {
   return { projectDir, outDir, count: items.length, items };
 }
 
-export function generateStoryboardSheet(projectDir, outDir) {
+export async function generateStoryboardSheet(projectDir, outDir, opts = {}) {
   const video = JSON.parse(fs.readFileSync(path.join(projectDir, "video.json"), "utf8"));
   const scenes = JSON.parse(fs.readFileSync(path.join(projectDir, "scenes.json"), "utf8"));
+  const look = LOOKS[video.look] || LOOKS.midnight;
+  const sizeCfg = SIZES[video.size || "16:9"] || SIZES["16:9"];
   fs.mkdirSync(outDir, { recursive: true });
 
   let cursor = 0;
@@ -81,10 +83,33 @@ export function generateStoryboardSheet(projectDir, outDir) {
       narration: s.narration || "",
       sfx: s.sfx || "none",
       transition: s.transition || "cut",
+      thumbFile: null,
     };
     cursor += dur;
     return panel;
   });
+
+  if (opts.renderThumbnails !== false) {
+    try {
+      const { chromium } = await import("playwright-core");
+      const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
+      try {
+        const page = await browser.newPage({ viewport: { width: sizeCfg.width, height: sizeCfg.height } });
+        for (let i = 0; i < scenes.length; i++) {
+          const s = scenes[i];
+          const html = await buildSceneHtml(s, look, sizeCfg, 1.0, s.durationSec || 4.5, [], projectDir, {});
+          await page.setContent(html, { waitUntil: "load" });
+          const thumbName = `thumb_${String(i + 1).padStart(2, "0")}.png`;
+          await page.screenshot({ path: path.join(outDir, thumbName), type: "png" });
+          panels[i].thumbFile = thumbName;
+        }
+      } finally {
+        await browser.close();
+      }
+    } catch {
+      // Headless browser optional; text storyboard still renders cleanly
+    }
+  }
 
   const jsonPath = path.join(outDir, "storyboard.json");
   fs.writeFileSync(jsonPath, JSON.stringify({ title: video.title, totalSec: Number(cursor.toFixed(2)), panels }, null, 2));
@@ -93,6 +118,7 @@ export function generateStoryboardSheet(projectDir, outDir) {
     .map(
       (p) => `
     <div class="panel">
+      ${p.thumbFile ? `<img src="${p.thumbFile}" alt="Panel ${p.panel}" style="width:100%;border-radius:8px;margin-bottom:10px;border:1px solid #2d3344;" />` : ""}
       <div class="meta">Panel ${String(p.panel).padStart(2, "0")} · ${p.startSec}s–${p.endSec}s · ${esc(p.layout)}</div>
       <h3>${esc(p.headline)}</h3>
       <p>${esc(p.narration || "(No narration)")}</p>

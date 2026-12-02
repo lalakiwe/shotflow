@@ -352,7 +352,7 @@ async function main() {
     });
     const dir = path.resolve(positionals[0] || ".");
     const outDir = path.resolve(values.out || path.join(dir, "storyboard"));
-    const res = generateStoryboardSheet(dir, outDir);
+    const res = await generateStoryboardSheet(dir, outDir, { chromePath: findChrome() });
     console.log(JSON.stringify(res, null, 2));
     return;
   }

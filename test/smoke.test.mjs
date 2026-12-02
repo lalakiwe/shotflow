@@ -253,7 +253,14 @@ test("Closed-form spring, 13 shape-morphs, style-from-ref, 3-gate previews, LUFS
     assert.equal(looks.count, 2);
     assert.ok(fs.existsSync(looks.items[0].htmlPath));
 
-    const sb = generateStoryboardSheet(projDir, path.join(dir, "sb"));
+    const sb = await generateStoryboardSheet(projDir, path.join(dir, "sb"), { renderThumbnails: false });
+    const hudHtml = await buildSceneHtml(
+      { id: "s_hud", layout: "hero", headline: "HUD Test", hud: "frame-counter", visualGag: "diagonal-tilt", transition: "circle-iris" },
+      LOOKS.midnight, SIZES["16:9"], 4.3, 4.5, [], projDir, {}
+    );
+    assert.match(hudHtml, /FRAME 0129/);
+    assert.match(hudHtml, /rotate\(-3\.5deg\)/);
+    assert.match(hudHtml, /sf-morph/);
     assert.ok(sb.panelCount >= 4);
     assert.ok(fs.existsSync(sb.htmlPath));
   } finally {

@@ -46,6 +46,14 @@ function resolveReveal(elTime, currentSec) {
   };
 }
 
+function readProjectVariation(projectDir) {
+  try {
+    const vp = path.join(projectDir, "variation.json");
+    if (fs.existsSync(vp)) return JSON.parse(fs.readFileSync(vp, "utf8"));
+  } catch {}
+  return null;
+}
+
 export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationSec, cues, projectDir, renderOpts = {}) {
   const { width, height, safePadding } = sizeCfg;
   const stage = createAdaptiveStage(renderOpts.sizeKey || (height > width ? "9:16" : "16:9"));
@@ -150,6 +158,41 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
   }
 
   const progressPct = Math.min(100, Math.max(0, (currentSec / Math.max(0.1, durationSec)) * 100)).toFixed(2);
+  const variation = renderOpts.variation || readProjectVariation(projectDir);
+  const hudType = scene.hud || renderOpts.hud || variation?.hud || null;
+  const gagType = scene.visualGag || renderOpts.visualGag || variation?.visualGag || null;
+  const morphType = scene.transition || renderOpts.transition || variation?.transition || null;
+
+  let hudHtml = "";
+  if (hudType && !transparent) {
+    const frameNum = Math.round(currentSec * 30);
+    const totalF = Math.max(1, Math.round(durationSec * 30));
+    if (hudType === "frame-counter") {
+      hudHtml = `<div class="sf-hud">FRAME ${String(frameNum).padStart(4, "0")} / ${String(totalF).padStart(4, "0")}</div>`;
+    } else if (hudType === "stitch-line") {
+      hudHtml = `<div class="sf-hud sf-stitch"><span style="width:${progressPct}%"></span><em>${Math.round(Number(progressPct))} stitches</em></div>`;
+    } else if (hudType === "tape-measure") {
+      hudHtml = `<div class="sf-hud sf-tape"><span style="width:${progressPct}%"></span><em>${currentSec.toFixed(1)}s / ${durationSec.toFixed(1)}s</em></div>`;
+    } else if (hudType === "beat-pulse") {
+      const pulseScale = (1 + 0.25 * Math.abs(Math.sin(currentSec * Math.PI * 2))).toFixed(2);
+      hudHtml = `<div class="sf-hud"><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${look.accent};transform:scale(${pulseScale});margin-right:8px;"></i>LIVE BEAT</div>`;
+    }
+  }
+
+  const stageTransform = gagType === "diagonal-tilt" ? "transform: rotate(-3.5deg);" : "";
+  const morphWindow = 0.45;
+  const morphP = morphType && currentSec > durationSec - morphWindow
+    ? Math.min(1, Math.max(0, (currentSec - (durationSec - morphWindow)) / morphWindow))
+    : 0;
+  const morphHtml = morphP > 0
+    ? `<div class="sf-morph" data-morph="${esc(morphType)}" style="position:fixed;inset:0;pointer-events:none;z-index:20;background:${look.bg};opacity:${morphP.toFixed(3)};clip-path:${
+        morphType === "circle-iris" || morphType === "iris"
+          ? `circle(${(morphP * 110).toFixed(1)}% at 50% 50%)`
+          : morphType === "diagonal" || morphType === "diagonal-slice"
+            ? `polygon(0 0, ${(morphP * 200).toFixed(1)}% 0, 0 ${(morphP * 200).toFixed(1)}%)`
+            : `inset(0 ${(100 - morphP * 100).toFixed(1)}% 0 0)`
+      };"></div>`
+    : "";
   const bgCss = transparent
     ? "transparent"
     : `radial-gradient(circle at 20% 20%, ${look.accent}22, transparent 45%), radial-gradient(circle at 80% 80%, ${look.accent2}22, transparent 45%), ${look.bg}`;
@@ -192,7 +235,9 @@ ${fontAssets.headLinks}
     justify-content: center;
     padding: ${safePadding.top}px ${safePadding.right}px ${safePadding.bottom}px ${safePadding.left}px;
   }
-  .stage { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+  .stage { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; ${stageTransform} }
+  .sf-hud { position: fixed; top: 24px; right: 28px; font-family: ${look.fontMono}; font-size: 16px; color: ${look.muted}; background: ${look.surface}; border: 1px solid ${look.surfaceBorder}; padding: 6px 14px; border-radius: 999px; z-index: 15; display: flex; align-items: center; gap: 10px; }
+  .sf-stitch span, .sf-tape span { display: inline-block; height: 4px; background: ${look.accent}; border-radius: 4px; min-width: 12px; max-width: 120px; }
   .center-stack { text-align: center; max-width: 92%; display: flex; flex-direction: column; align-items: center; gap: 28px; }
   .icon-badge { display: inline-flex; padding: 18px; border-radius: 22px; background: ${look.accent}1a; border: 1px solid ${look.accent}44; }
   .badge {
@@ -247,6 +292,8 @@ ${fontAssets.headLinks}
 </head>
 <body>
   <div class="stage">${bodyHtml}</div>
+  ${hudHtml}
+  ${morphHtml}
   <div class="progress"></div>
   ${sketchHook}
 </body>
