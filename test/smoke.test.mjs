@@ -21,7 +21,7 @@ import { STYLE_KITS, getStyleKit, createRNG } from "../engine/styles/index.mjs";
 import { MUSIC_STYLES, SFX_PACKS, ACOUSTIC_INSTRUMENTS, writeMusicWav, auditMusicCraft } from "../engine/music.mjs";
 import { detectBeats } from "../engine/beats.mjs";
 import { createVariationPlan, wcagContrastRatio } from "../engine/variation.mjs";
-import { organicBlob, constructionArc, watercolorMultiWash, variableInkPath, drawRiggedCharacter } from "../engine/styles/organic.mjs";
+import { organicBlob, constructionArc, watercolorMultiWash, variableInkPath, drawRiggedCharacter, drawOrganicShape, applyMediumPostProcess } from "../engine/styles/organic.mjs";
 
 test("createStarterProject scaffolds video.json and scenes.json", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-test-"));
@@ -150,6 +150,8 @@ test("Procedural music synthesizer, beat detector, variation planner, and organi
   assert.equal(typeof watercolorMultiWash, "function");
   assert.equal(typeof variableInkPath, "function");
   assert.equal(typeof drawRiggedCharacter, "function");
+  assert.equal(typeof drawOrganicShape, "function");
+  assert.equal(typeof applyMediumPostProcess, "function");
 });
 
 test("All 21 music styles, adaptive layout, catalog batch, character budget, photo recreate, and multi-backend exports work", async () => {

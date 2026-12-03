@@ -328,3 +328,152 @@ export function drawRiggedCharacter(ctx, cx, cy, state = {}) {
   // Paper tooth grain overlay
   paperGrainOverlay(ctx, cx * 2, cy * 2, 77, 0.035);
 }
+
+/**
+ * Generic medium-aware shape renderer for Mode 1C Canvas 2D scenes.
+ * Supports watercolor, crosshatch, embroidery, riso, woodcut, pixel, and vector mediums.
+ */
+export function drawOrganicShape(ctx, pathFn, fillStyle, strokeColor, style = {}, seed = 1, lineWidth = 2.2) {
+  const medium = style.medium || "watercolor";
+  const dark = Boolean(style.dark);
+  const accent = style.accent || "#c96f3b";
+
+  ctx.save();
+  pathFn(ctx);
+  if (fillStyle) {
+    ctx.fillStyle = fillStyle;
+    if (medium === "watercolor") ctx.globalAlpha = 0.9;
+    ctx.fill();
+    ctx.globalAlpha = 1.0;
+  }
+
+  if (medium === "crosshatch" || medium === "embroidery" || medium === "riso" || medium === "woodcut") {
+    ctx.save();
+    pathFn(ctx);
+    ctx.clip();
+    const w = ctx.canvas?.width || 540;
+    const h = ctx.canvas?.height || 960;
+    if (medium === "crosshatch") {
+      layeredShadowHatch(ctx, 0, 0, w, h, 7.5, dark ? "rgba(255,255,255,0.18)" : "rgba(42,30,22,0.18)", 1, seed);
+    } else if (medium === "embroidery") {
+      ctx.strokeStyle = dark ? "rgba(255,255,255,0.22)" : "rgba(60,40,25,0.22)";
+      ctx.lineWidth = 1.4;
+      for (let sx = 12; sx < w; sx += 12) {
+        for (let sy = 12; sy < h; sy += 12) {
+          ctx.beginPath();
+          ctx.moveTo(sx - 3.5, sy - 3.5); ctx.lineTo(sx + 3.5, sy + 3.5);
+          ctx.moveTo(sx + 3.5, sy - 3.5); ctx.lineTo(sx - 3.5, sy + 3.5);
+          ctx.stroke();
+        }
+      }
+    } else if (medium === "riso") {
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = 0.18;
+      for (let sx = 10; sx < w; sx += 10) {
+        for (let sy = 10; sy < h; sy += 10) {
+          ctx.beginPath(); ctx.arc(sx, sy, 2.0, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    } else if (medium === "woodcut") {
+      ctx.strokeStyle = dark ? "rgba(255,255,255,0.16)" : "rgba(30,20,14,0.20)";
+      ctx.lineWidth = 1.3;
+      for (let gy = 8; gy < h; gy += 9) {
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  if (strokeColor) {
+    pathFn(ctx);
+    ctx.strokeStyle = strokeColor;
+    if (medium === "embroidery") {
+      ctx.setLineDash([5, 3]);
+      ctx.lineWidth = lineWidth * 1.15;
+    } else if (medium === "woodcut") {
+      ctx.lineWidth = lineWidth * 1.55;
+    } else {
+      ctx.lineWidth = lineWidth;
+    }
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+
+/**
+ * Generic post-processing medium pass for all 35 ShotFlow styles.
+ */
+export function applyMediumPostProcess(ctx, canvas, style = {}, boil = 0) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const id = style.id || "";
+  const medium = style.medium || "";
+
+  if (medium === "pixel") {
+    const off = document.createElement("canvas");
+    off.width = Math.max(48, Math.round(w / 5));
+    off.height = Math.max(48, Math.round(h / 5));
+    off.getContext("2d").drawImage(canvas, 0, 0, off.width, off.height);
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(off, 0, 0, w, h);
+    if (id === "toy-brick") {
+      ctx.fillStyle = "rgba(255,255,255,0.14)";
+      for (let bx = 8; bx < w; bx += 20) {
+        for (let by = 8; by < h; by += 20) {
+          ctx.beginPath(); ctx.arc(bx, by, 3, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  } else if (id === "cyanotype-blueprint" || id === "math") {
+    ctx.save();
+    ctx.globalCompositeOperation = "color";
+    ctx.fillStyle = style.bg || "#123458";
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "screen";
+    ctx.strokeStyle = "rgba(147, 197, 253, 0.16)";
+    ctx.lineWidth = 1;
+    for (let gx = 0; gx < w; gx += 36) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke(); }
+    for (let gy = 0; gy < h; gy += 36) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke(); }
+    ctx.restore();
+  } else if (id === "sumi-e" || id === "charcoal-erasure" || id === "single-line-engraving" || id === "scratchboard" || id === "chalkboard") {
+    ctx.save();
+    ctx.globalCompositeOperation = "saturation";
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, w, h);
+    if (style.dark) {
+      ctx.globalCompositeOperation = "screen";
+      ctx.fillStyle = style.bg || "#1f3027";
+      ctx.fillRect(0, 0, w, h);
+    }
+    ctx.restore();
+  } else if (id === "vintage-scrapbook" || id === "newsprint-halftone") {
+    ctx.save();
+    ctx.globalCompositeOperation = "color";
+    ctx.fillStyle = "#8c6d46";
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  } else if (id === "riso") {
+    ctx.save();
+    ctx.globalAlpha = 0.10;
+    ctx.fillStyle = style.accent || "#e63946";
+    ctx.fillRect(3, -2, w, h);
+    ctx.restore();
+  } else if (id === "painted-oil" || id === "broken-colour") {
+    const dRng = createRNG(707 + boil);
+    ctx.save();
+    ctx.globalAlpha = 0.12;
+    for (let i = 0; i < 90; i++) {
+      ctx.fillStyle = i % 2 === 0 ? (style.accent || "#c96f3b") : (style.accent2 || "#3d5a80");
+      ctx.beginPath();
+      ctx.ellipse(dRng() * w, dRng() * h, 10, 4, dRng() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
