@@ -380,25 +380,20 @@
       }
     }
 
-    // Continuous Visual Thread: Detailed Brass-Bezel Barista Thermometer
+    // Continuous Visual Thread: Compact Brass Barista Dial Gauge (top-right safe area)
     function drawThermometerThread(ctx, x, y, tempC, st, t, boilIdx, localT) {
       const e = enter3(localT, 0.05);
       const col = tempC >= 98 ? st.bitter : (tempC < 88 ? st.sour : st.copper);
       ctx.save(); ctx.translate(x, y + e.dy); ctx.globalAlpha = e.alpha;
-      paintEllipse(ctx, 0, 0, 52, 162, st.ceramic, st, boilIdx, 70, localT);
-      // Scale ticks
-      for (let tk = -90; tk <= 60; tk += 25) {
-        variableInkPath(ctx, [[-18, tk], [-6, tk]], st.ink, 1.6, boilIdx, 72 + tk, false, 1, st.mode);
-        variableInkPath(ctx, [[6, tk], [18, tk]], st.ink, 1.6, boilIdx, 73 + tk, false, 1, st.mode);
-      }
-      paintEllipse(ctx, 0, 106, 30, 30, col, st, boilIdx, 71, localT);
-      const fillH = clamp((tempC - 70) / 35, 0.1, 1) * 180;
-      wetEdgeWash(ctx, () => { ctx.beginPath(); ctx.roundRect(-11, 92 - fillH, 22, fillH, 11); }, col, 0.94, st.mode, 1);
-      // Top badge
-      wetEdgeWash(ctx, () => { ctx.beginPath(); ctx.roundRect(-54, -214, 108, 44, 14); }, st.hudBg, 0.95, st.mode, 1);
-      variableInkPath(ctx, [[-54, -214], [54, -214], [54, -170], [-54, -170], [-54, -214]], st.ink, 2.0, boilIdx, 74, true, 1, st.mode);
-      ctx.fillStyle = st.ink; ctx.font = `700 28px "Noto Sans TC", sans-serif`; ctx.textAlign = "center";
-      ctx.fillText(`${Math.round(tempC)}°C`, 0, -183);
+      // Brass outer bezel + cream dial face
+      paintEllipse(ctx, 0, 0, 56, 56, st.copper, st, boilIdx, 70, localT);
+      paintEllipse(ctx, 0, 0, 46, 46, st.ceramic, st, boilIdx, 71, localT);
+      // Colored temperature arc
+      const frac = clamp((tempC - 75) / 30, 0.08, 1);
+      ctx.strokeStyle = col; ctx.lineWidth = 6; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.arc(0, 0, 35, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * frac)); ctx.stroke();
+      ctx.fillStyle = st.ink; ctx.font = `700 26px "Noto Sans TC", sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(`${Math.round(tempC)}°`, 0, 2);
       ctx.restore();
     }
 
@@ -458,64 +453,60 @@
     function drawGooseneckKettle(ctx, x, y, tilt, st, t, boilIdx, localT) {
       ctx.save(); ctx.translate(x, y); ctx.rotate(tilt);
       // S-curved gooseneck spout
-      variableInkPath(ctx, [[68, 28], [116, 12], [142, -26], [166, -24]], st.ink, 9.0, boilIdx, 122, false, smoothstep(0.08, 0.45, localT), st.mode);
+      variableInkPath(ctx, [[68, 28], [116, 12], [142, -26], [166, -24]], st.ink, 9.5, boilIdx, 122, false, smoothstep(0.08, 0.45, localT), st.mode);
       variableInkPath(ctx, [[68, 28], [116, 12], [142, -26], [166, -24]], st.copper, 5.5, boilIdx, 123, false, smoothstep(0.08, 0.45, localT), st.mode);
       // Ergonomic handle
-      variableInkPath(ctx, [[-72, -32], [-114, -28], [-116, 24], [-74, 34]], st.ink, 8.5, boilIdx, 121, false, 1, st.mode);
-      // Copper tapered kettle body + lid + wooden knob
+      variableInkPath(ctx, [[-72, -32], [-114, -28], [-116, 24], [-74, 34]], st.ink, 9.0, boilIdx, 121, false, 1, st.mode);
+      // Metallic 3D-shaded copper body
+      const cg = ctx.createLinearGradient(-82, 0, 82, 0);
+      cg.addColorStop(0, "#7C4223"); cg.addColorStop(0.28, st.copper); cg.addColorStop(0.45, "#F6D4B1");
+      cg.addColorStop(0.75, st.copper); cg.addColorStop(1, "#5C311A");
       const bodyFn = () => {
         ctx.beginPath(); ctx.moveTo(-64, -46); ctx.lineTo(64, -46); ctx.lineTo(82, 54); ctx.lineTo(-82, 54); ctx.closePath();
       };
-      wetEdgeWash(ctx, bodyFn, st.copper, 0.94, st.mode, smoothstep(0.15, 0.65, localT));
+      ctx.save(); ctx.globalAlpha = 0.94 * smoothstep(0.15, 0.65, localT); ctx.fillStyle = cg; bodyFn(); ctx.fill(); ctx.restore();
+      layeredShadowHatch(ctx, 48, 8, 28, 42, st.ink, 8, -0.5);
       variableInkPath(ctx, [[-64, -46], [64, -46], [82, 54], [-82, 54], [-64, -46]], st.ink, 2.6, boilIdx, 120, true, smoothstep(0.0, 0.45, localT), st.mode);
-      // Copper vertical specular sheen + lid
-      variableInkPath(ctx, [[-34, -36], [-44, 44]], "#FFF3E0", 7.0, boilIdx, 124, false, 1, st.mode);
       paintEllipse(ctx, 0, -48, 60, 14, st.copper, st, boilIdx, 125, localT);
       paintEllipse(ctx, 0, -64, 16, 12, st.wood, st, boilIdx, 126, localT);
       ctx.restore();
     }
 
     // =========================================================================
-    // 4 BEATS (Each >= 12 elements across Background / Midground / Foreground!)
+    // 4 BEATS (Rich Café Scene Composition — Zero Floating Diagram Bubbles!)
     // =========================================================================
     function renderBeat01(ctx, st, t, localT, boilIdx) {
       drawCafeBackdrop(ctx, st, t, boilIdx);
       const temp = lerp(84, 92, smoothstep(0.3, 2.2, localT));
-      drawThermometerThread(ctx, 900, 590, temp, st, t, boilIdx, localT);
+      drawThermometerThread(ctx, 945, 130, temp, st, t, boilIdx, localT);
 
-      // Gooseneck Kettle + V60 setup on scale + Roasted Coffee Beans
-      drawV60AndServer(ctx, 515, 710, 1.15, st.coffeeLight, 0.55, st, t, boilIdx, localT);
+      drawV60AndServer(ctx, 540, 710, 1.24, st.coffeeLight, 0.55, st, t, boilIdx, localT);
       const kettleE = enter3(localT, 0.10);
-      drawGooseneckKettle(ctx, 215, 535 + kettleE.dy + Math.sin(t * 1.5) * 4, 0.05, st, t, boilIdx, localT);
-      drawSteamRibbons(ctx, 515, 575, 200, 3, st, t, boilIdx);
+      drawGooseneckKettle(ctx, 235, 545 + kettleE.dy + Math.sin(t * 1.5) * 4, 0.05, st, t, boilIdx, localT);
+      drawSteamRibbons(ctx, 540, 565, 210, 4, st, t, boilIdx);
 
-      // Foreground wooden coffee scoop + detailed coffee beans with S-creases
-      paintEllipse(ctx, 195, 1020, 62, 16, st.copper, st, boilIdx, 128, localT, 0.12, -0.15);
+      // Linen barista cloth + brass scoop + scattered S-crease coffee beans
+      wetEdgeWash(ctx, () => { ctx.beginPath(); ctx.roundRect(740, 910, 220, 145, 10); }, st.ceramic, 0.85, st.mode, 1);
+      variableInkPath(ctx, [[740, 910], [960, 910], [960, 1055], [740, 1055], [740, 910]], st.ink, 2.0, boilIdx, 129, true, 1, st.mode);
+      paintEllipse(ctx, 215, 1015, 62, 16, st.copper, st, boilIdx, 128, localT, 0.12, -0.15);
       const rng = createRNG(130);
       for (let i = 0; i < 8; i++) {
-        drawCoffeeBean(ctx, 255 + i * 86 + rng() * 18, 975 + rng() * 75, 21, rng() * 3.14, st.coffee, st, boilIdx, 131 + i * 2, localT, 0.15 + i * 0.03);
+        drawCoffeeBean(ctx, 275 + i * 74 + rng() * 16, 975 + rng() * 75, 21, rng() * 3.14, st.coffee, st, boilIdx, 131 + i * 2, localT, 0.15 + i * 0.03);
       }
     }
 
     function renderBeat02(ctx, st, t, localT, boilIdx) {
       drawCafeBackdrop(ctx, st, t, boilIdx);
-      drawThermometerThread(ctx, 900, 590, 84, st, t, boilIdx, localT);
+      drawThermometerThread(ctx, 945, 130, 84, st, t, boilIdx, localT);
 
-      drawV60AndServer(ctx, 515, 710, 1.12, st.sour, 0.40, st, t, boilIdx, localT);
+      drawV60AndServer(ctx, 540, 710, 1.24, st.sour, 0.40, st, t, boilIdx, localT);
+      drawGooseneckKettle(ctx, 235, 535, 0.14, st, t, boilIdx, localT);
+      // Thin pale under-extracted water stream
+      variableInkPath(ctx, [[382, 515], [460, 560], [538, 620]], st.sour, 4.5, boilIdx, 205, false, 1, st.mode);
 
-      // Visualized Sour Citric Crystals floating out (animated bob)
-      for (let i = 0; i < 5; i++) {
-        const bx = 250 + i * 115;
-        const by = 455 + Math.sin(t * 2.4 + i) * 16 - localT * 10;
-        const e = enter3(localT, 0.18 + i * 0.06);
-        ctx.save(); ctx.translate(bx, by + e.dy); ctx.globalAlpha = e.alpha;
-        paintEllipse(ctx, 0, 0, 28, 22, st.sour, st, boilIdx, 200 + i, localT, 0.1, i * 0.4);
-        ctx.fillStyle = st.ink; ctx.font = `700 20px "Noto Sans TC", sans-serif`; ctx.textAlign = "center";
-        ctx.fillText("酸", 0, 7);
-        ctx.restore();
-      }
-      // Detailed sliced lemon wedge with citrus segments + ceramic cup
-      ctx.save(); ctx.translate(225, 995); ctx.rotate(-0.18);
+      // Ceramic dish with 2 hand-drawn citrus wedges + pale yellow tasting cup
+      paintEllipse(ctx, 225, 995, 88, 30, st.ceramic, st, boilIdx, 219, localT, 0.12);
+      ctx.save(); ctx.translate(225, 988); ctx.rotate(-0.18);
       paintEllipse(ctx, 0, 0, 54, 34, st.sour, st, boilIdx, 220, localT, 0.15);
       paintEllipse(ctx, 0, 0, 42, 24, "#FBF2D5", st, boilIdx, 222, localT, 0.18);
       for (let s = 0; s < 6; s++) {
@@ -523,65 +514,49 @@
         variableInkPath(ctx, [[0, 0], [Math.cos(a) * 38, Math.sin(a) * 20]], st.ink, 1.4, boilIdx, 224 + s, false, 1, st.mode);
       }
       ctx.restore();
-      paintEllipse(ctx, 845, 960, 20, 26, st.ceramic, st, boilIdx, 223, localT, 0.20);
-      paintEllipse(ctx, 790, 965, 58, 42, st.ceramic, st, boilIdx, 221, localT, 0.20);
-      paintEllipse(ctx, 790, 945, 44, 14, st.sour, st, boilIdx, 225, localT, 0.24);
-      drawSteamRibbons(ctx, 515, 575, 130, 2, st, t, boilIdx, 0.5);
+      paintEllipse(ctx, 855, 960, 22, 28, st.ceramic, st, boilIdx, 223, localT, 0.20);
+      paintEllipse(ctx, 795, 965, 64, 46, st.ceramic, st, boilIdx, 221, localT, 0.20);
+      paintEllipse(ctx, 795, 943, 48, 15, st.sour, st, boilIdx, 225, localT, 0.24);
+      drawSteamRibbons(ctx, 540, 565, 130, 2, st, t, boilIdx, 0.5);
     }
 
     function renderBeat03(ctx, st, t, localT, boilIdx) {
       drawCafeBackdrop(ctx, st, t, boilIdx);
-      drawThermometerThread(ctx, 900, 590, 100, st, t, boilIdx, localT);
+      drawThermometerThread(ctx, 945, 130, 100, st, t, boilIdx, localT);
 
-      drawV60AndServer(ctx, 515, 710, 1.14, st.bitter, 0.85, st, t, boilIdx, localT);
-      drawSteamRibbons(ctx, 515, 575, 250, 4, st, t, boilIdx, 1.2);
-      drawGooseneckKettle(ctx, 210, 510 + Math.sin(t * 6.0) * 2, 0.16, st, t, boilIdx, localT);
+      drawV60AndServer(ctx, 540, 710, 1.24, st.bitter, 0.85, st, t, boilIdx, localT);
+      drawSteamRibbons(ctx, 540, 565, 270, 5, st, t, boilIdx, 1.3);
+      drawGooseneckKettle(ctx, 235, 510 + Math.sin(t * 7.0) * 2.5, 0.24, st, t, boilIdx, localT);
+      // Heavy turbulent boiling pour stream + dark splash
+      variableInkPath(ctx, [[385, 505], [465, 555], [538, 622]], st.bitter, 7.5, boilIdx, 305, false, 1, st.mode);
 
-      // Jagged bitter tannin swirls rising
+      // Dark-roast coffee beans & dark espresso tasting cup
       for (let i = 0; i < 5; i++) {
-        const bx = 250 + i * 115;
-        const by = 410 + Math.cos(t * 3.1 + i) * 14;
-        const e = enter3(localT, 0.15 + i * 0.06);
-        ctx.save(); ctx.translate(bx, by + e.dy); ctx.globalAlpha = e.alpha;
-        paintEllipse(ctx, 0, 0, 28, 22, st.bitter, st, boilIdx, 300 + i, localT, 0.1);
-        ctx.fillStyle = "#F6EFE4"; ctx.font = `700 20px "Noto Sans TC", sans-serif`; ctx.textAlign = "center";
-        ctx.fillText("苦", 0, 7);
-        ctx.restore();
+        drawCoffeeBean(ctx, 185 + i * 110, 1005 + (i % 2) * 18, 22, i * 0.7, st.bitter, st, boilIdx, 320 + i * 2, localT, 0.12);
       }
-      // Foreground dark-roast coffee beans with S-creases
-      for (let i = 0; i < 5; i++) {
-        drawCoffeeBean(ctx, 210 + i * 145, 995 + (i % 2) * 18, 22, i * 0.7, st.bitter, st, boilIdx, 320 + i * 2, localT, 0.12);
-      }
+      paintEllipse(ctx, 855, 960, 22, 28, st.ceramic, st, boilIdx, 330, localT, 0.20);
+      paintEllipse(ctx, 795, 965, 64, 46, st.ceramic, st, boilIdx, 331, localT, 0.20);
+      paintEllipse(ctx, 795, 943, 48, 15, st.bitter, st, boilIdx, 332, localT, 0.24);
     }
 
     function renderBeat04(ctx, st, t, localT, boilIdx) {
       drawCafeBackdrop(ctx, st, t, boilIdx);
-      drawThermometerThread(ctx, 900, 590, 92, st, t, boilIdx, localT);
+      drawThermometerThread(ctx, 945, 130, 92, st, t, boilIdx, localT);
 
-      // Golden 92°C Pour-Over Hero: V60 + pouring gooseneck + glowing tasting cup on coaster
-      drawV60AndServer(ctx, 435, 710, 1.15, st.coffeeLight, 0.92, st, t, boilIdx, localT);
+      drawV60AndServer(ctx, 455, 710, 1.24, st.coffeeLight, 0.92, st, t, boilIdx, localT);
       const pourWob = Math.sin(t * 8.0) * 3;
-      variableInkPath(ctx, [[315, 452], [375 + pourWob, 535], [435, 625]], st.glow, 8.5, boilIdx, 401, false, smoothstep(0.1, 0.5, localT), st.mode);
-      variableInkPath(ctx, [[315, 452], [375 + pourWob, 535], [435, 625]], st.ink, 1.8, boilIdx, 402, false, smoothstep(0.1, 0.5, localT), st.mode);
-      drawGooseneckKettle(ctx, 175, 455, 0.30, st, t, boilIdx, localT);
+      variableInkPath(ctx, [[335, 452], [395 + pourWob, 535], [455, 625]], st.glow, 8.5, boilIdx, 401, false, smoothstep(0.1, 0.5, localT), st.mode);
+      variableInkPath(ctx, [[335, 452], [395 + pourWob, 535], [455, 625]], st.ink, 1.8, boilIdx, 402, false, smoothstep(0.1, 0.5, localT), st.mode);
+      drawGooseneckKettle(ctx, 195, 455, 0.30, st, t, boilIdx, localT);
 
-      // Warm Hero Ceramic Tasting Cup + Handle + Wooden Coaster
-      paintEllipse(ctx, 775, 978, 96, 28, st.copper, st, boilIdx, 409, localT, 0.12);
-      paintEllipse(ctx, 845, 925, 22, 28, st.ceramic, st, boilIdx, 412, localT, 0.15);
-      paintEllipse(ctx, 775, 930, 80, 54, st.ceramic, st, boilIdx, 410, localT, 0.15);
-      paintEllipse(ctx, 775, 904, 64, 20, st.coffeeLight, st, boilIdx, 411, localT, 0.20);
-      drawSteamRibbons(ctx, 775, 865, 185, 3, st, t, boilIdx, 1.0);
-      drawSteamRibbons(ctx, 435, 575, 180, 3, st, t, boilIdx, 0.9);
-
-      // Balanced "甜" & "香" golden watercolor seals
-      [["甜", 360, 410], ["香", 565, 395]].forEach(([ch, ex, ey], idx) => {
-        const e = enter3(localT, 0.22 + idx * 0.12);
-        ctx.save(); ctx.translate(ex, ey + e.dy + Math.sin(t * 1.8 + idx) * 6); ctx.globalAlpha = e.alpha;
-        paintEllipse(ctx, 0, 0, 34, 34, st.glow, st, boilIdx, 420 + idx, localT, 0.2);
-        ctx.fillStyle = st.ink; ctx.font = `700 26px "Noto Sans TC", sans-serif`; ctx.textAlign = "center";
-        ctx.fillText(ch, 0, 9);
-        ctx.restore();
-      });
+      // Linen cloth + Wooden Coaster + Hero Ceramic Tasting Cup
+      wetEdgeWash(ctx, () => { ctx.beginPath(); ctx.roundRect(690, 918, 250, 145, 12); }, st.ceramic, 0.85, st.mode, 1);
+      paintEllipse(ctx, 805, 982, 98, 28, st.copper, st, boilIdx, 409, localT, 0.12);
+      paintEllipse(ctx, 875, 928, 22, 28, st.ceramic, st, boilIdx, 412, localT, 0.15);
+      paintEllipse(ctx, 805, 932, 82, 56, st.ceramic, st, boilIdx, 410, localT, 0.15);
+      paintEllipse(ctx, 805, 906, 66, 21, st.coffeeLight, st, boilIdx, 411, localT, 0.20);
+      drawSteamRibbons(ctx, 805, 865, 195, 3, st, t, boilIdx, 1.0);
+      drawSteamRibbons(ctx, 455, 565, 190, 4, st, t, boilIdx, 0.95);
     }
 
     const beatRenderers = [renderBeat01, renderBeat02, renderBeat03, renderBeat04];
@@ -621,6 +596,11 @@
         ctx.fillStyle = hexToRgba(st.glow, 0.35 + 0.25 * Math.sin(t * 2 + i));
         ctx.beginPath(); ctx.arc(mx, my, 2.5 + rng() * 3.5, 0, Math.PI * 2); ctx.fill();
       }
+
+      // Warm golden radial vignette & soft ambient depth
+      const vig = ctx.createRadialGradient(WIDTH * 0.48, HEIGHT * 0.48, WIDTH * 0.28, WIDTH * 0.5, HEIGHT * 0.5, HEIGHT * 0.72);
+      vig.addColorStop(0, "rgba(0,0,0,0)"); vig.addColorStop(1, "rgba(42, 26, 16, 0.22)");
+      ctx.fillStyle = vig; ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
       // Paper grain overlay
       const pat = ctx.createPattern(getPaperTex(), "repeat");
