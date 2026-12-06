@@ -1,5 +1,7 @@
 # ShotFlow
 
+> **Language**: **English** | [繁體中文 (Traditional Chinese)](README.zh-TW.md)
+
 An AI short-video script, storyboard prompt, reference-video analyzer, and **standalone local MP4 rendering engine** (`SKILL.md` + native Node.js CLI) for producing Reels, Shorts, TikTok, and 16:9 Apple WWDC-style product keynote videos—supporting **100% local zero-watermark MP4 rendering (Modes 1A–1C)** and **[Google Flow](https://flow.google.com/) / Gemini Agent (Modes 2–5)**.
 
 ## Features
@@ -54,7 +56,7 @@ SHOTFLOW_BRAND_TERMS="YourBrand" ./scripts/render_ffmpeg.sh ./my_video_project 9
 
 ## Sample Usage
 
-### English
+> Looking for Traditional Chinese prompt templates? See [README.zh-TW.md](README.zh-TW.md).
 
 **Track B + C — Repo + Reference Video to Apple WWDC-Style Keynote (Mode 1B):**
 
@@ -100,60 +102,13 @@ Use shotflow to plan a 9-segment healing brand animation about a Shiba Inu strol
 - Language: English
 ```
 
----
-
-### 繁體中文 (Traditional Chinese)
-
-**Track B + C｜讀取 Repo 並參考現有影片節奏製作產品發表會影片（Mode 1B 原生引擎）：**
-
-```text
-請使用 shotflow 閱讀 ./my-product 的程式碼，並參考這支影片（/path/to/ref.mp4 或 YouTube 連結，0:00–0:45）的節奏與動態字卡風格，以 Mode 1B 原生引擎製作一支 16:9 Apple WWDC 風格的繁體中文（台灣中文旁白）產品發表會影片，完成後執行自動品管。
-```
-
-**Track A｜電影感 Hybrid WebGL 2.5D 動畫短片（Mode 1C — 高畫質圖版＋Three.js 2.5D 關節木偶，對齊 `nightmarket_braised_pork_1c` / `taipei_oldhouse_cafe_story_1c`）：**
-
-```text
-請使用 shotflow skill 幫我規劃並製作一支 5 段式品牌短片《夜市的滷肉飯》：
-- 影片比例：9:16 直式
-- 主角設定：戴著鼠尾草綠領巾的赤柴 Haru（保持全片造型一致）
-- 視覺風格：日系手繪水彩動畫電影風格、柔和鉛筆線條、溫暖低飽和色彩（圖版內不要任何文字）
-- 生成模式：Mode 1C，使用 Hybrid WebGL 2.5D 圖層動畫（先生成 10 鏡高畫質圖版，再用像素級前景/背景去背、Three.js 2.5D 深度運鏡、與臉部隔離的關節揮爪動作）
-- 語言與配音：繁體中文（台灣中文旁白，使用 edge-tts zh-TW-HsiaoChenNeural）
-- 流程要求：先產出互動式 index.html 預覽與動態檢查條給我確認，我同意後再執行 render_mode1c.sh 輸出 MP4。
-```
-
-**Track A｜單檔 Three.js / Canvas 程序化 3D 動畫（Mode 1C）：**
-
-```text
-請使用 shotflow (Mode 1C) 規劃並產出一支 5 段式 9:16 工程藍圖風格的 Three.js 3D 解說動畫，包含彈簧物理動態、ffprobe 零重疊語音同步與 -14 LUFS 品管。
-```
-
-**Track A｜簡單創意想法＋純 FFmpeg 本地直出（Mode 1A）：**
-
-```text
-請使用 shotflow 製作一支 5 段式的「台北老屋咖啡館」故事短片。
-- 影片比例：9:16 直式
-- 視覺風格：溫暖手繪插畫風格、柔光膠片質感
-- 生成模式：1A（本地純 FFmpeg 圖片運鏡 + TTS 配音 + 字幕直出）
-- 語言：繁體中文（台灣中文旁白）
-```
-
-**Track A｜Google Flow Gemini Agent 九宮格批次工作流（Mode 5）：**
-
-```text
-請使用 shotflow 規劃一支 9 段式的日系療癒品牌形象動畫《慢一點，也沒關係》，主角是戴著鼠尾草綠領巾的赤柴 Haru。
-- 影片比例：9:16 直式
-- 視覺風格：日系手繪水彩動畫電影風格、柔和鉛筆線條、溫暖低飽和色彩
-- 生成模式：5（Google Flow Gemini Agent 批次工作流）
-- 語言：繁體中文（台灣中文旁白）
-```
-
 ## Repository Structure
 
 ```text
 shotflow/
 ├── package.json
-├── README.md
+├── README.md                    # Default English documentation
+├── README.zh-TW.md              # Traditional Chinese documentation (繁體中文)
 ├── SKILL.md
 ├── bin/
 │   └── shotflow.mjs             # Native CLI: init | capture | render | check | doctor
