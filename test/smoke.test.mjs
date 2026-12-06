@@ -22,6 +22,7 @@ import { MUSIC_STYLES, SFX_PACKS, ACOUSTIC_INSTRUMENTS, writeMusicWav, auditMusi
 import { detectBeats } from "../engine/beats.mjs";
 import { createVariationPlan, wcagContrastRatio } from "../engine/variation.mjs";
 import { organicBlob, constructionArc, watercolorMultiWash, variableInkPath, drawRiggedCharacter, drawOrganicShape, applyMediumPostProcess } from "../engine/styles/organic.mjs";
+import { STYLES_3D, build3DStyleProfile, computeHybridStyleUniforms, desaturateHex, spring3D, computeBeatCameraPose } from "../engine/styles/scene3d.mjs";
 
 test("createStarterProject scaffolds video.json and scenes.json", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-test-"));
@@ -268,4 +269,27 @@ test("Closed-form spring, 13 shape-morphs, style-from-ref, 3-gate previews, LUFS
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("3D style profile mapping, curated 10 STYLES_3D, spring3D, and camera pose helpers work", () => {
+  assert.equal(STYLES_3D.length, 10);
+  for (const s3d of STYLES_3D) {
+    const p = build3DStyleProfile(s3d);
+    assert.equal(p.id, s3d.id);
+    assert.ok(["toon", "flat", "pbr", "blueprint"].includes(p.shading));
+    const u = computeHybridStyleUniforms(s3d.id);
+    assert.equal(typeof u.mode, "number");
+    assert.equal(u.meshSegs.length, 2);
+  }
+  assert.equal(desaturateHex("#ff0000", 1.0), "#4c4c4c");
+  for (const key of Object.keys(STYLE_KITS)) {
+    const kit = getStyleKit(key);
+    const p = build3DStyleProfile(kit);
+    assert.equal(p.id, key);
+    assert.ok(["toon", "flat", "pbr", "blueprint"].includes(p.shading));
+  }
+  assert.equal(spring3D(0), 0);
+  assert.equal(spring3D(1), 1);
+  const cam = computeBeatCameraPose(1.5, 5.0);
+  assert.equal(cam.position.length, 3);
 });
