@@ -11,7 +11,7 @@ An AI short-video script, storyboard prompt, reference-video analyzer, and **sta
 - **Seven Generation Modes (Local + Cloud)**:
   - **Mode 1A (Local Pure FFmpeg)**: Still keyframes + 4x-supersampled anti-jitter Ken Burns zoom/pan (`scripts/render_ffmpeg.sh`) + `edge-tts` / macOS `say` + proportional CoreGraphics subtitle overlay (`scripts/render_subtitles.swift`, with `SHOTFLOW_BRAND_TERMS` brand highlighting) → `final.mp4`.
   - **Mode 1B (ShotFlow Native Motion-Graphics Engine)**: Standalone Node.js engine (`bin/shotflow.mjs` + `engine/`) with word-synced TTS, HTML5/CSS/SVG WWDC & explainer layouts (`hero`, `feature`, `code`, `bento`, `cta`), website brand capture (`capture`), DOM overflow detection, FFmpeg muxing + BGM ducking, and automated QC (`check` + 4x3 contact sheet).
-  - **Mode 1C (Single-File Procedural Code Video — Canvas / SVG / Three.js + React 18 Player)**: Self-contained executable `render_mode1c.sh` encapsulating `index.html` via heredoc with a **React 18 Interactive Scrub-Bar Preview Player** (Play/Pause, draggable timeline scrub bar, Beat pills, `S` Safe-Zone toggle, and `?render=1` headless export mode), 32+ procedural style recipes (inspired by `alexgreensh/anidoodle` & `cth9191/animate`), deterministic `window.renderAtTime(t)` + seeded `RNG()`, `ffprobe` zero-overlap audio-first sync, resilient `tts_gen()` wrapper (auto-retry + voice fallback + macOS `say`), dynamic `NODE_PATH` / Playwright auto-install, `OfflineAudioContext` `window.exportSfxWav()` tonal SFX export, `-14 LUFS` loudness normalization, and 9:16/16:9/1:1 safe-area QC.
+  - **Mode 1C (Single-File Procedural Code Video & Hybrid WebGL 2.5D — Canvas / SVG / Three.js + React 18 Player)**: Self-contained executable `render_mode1c.sh` encapsulating `index.html` via heredoc with a **React 18 Interactive Scrub-Bar Preview Player** (Play/Pause, draggable timeline scrub bar, Beat pills, `S` Safe-Zone toggle, `M` SFX mute, and `?render=1` headless export mode), 35 procedural 2D styles (`engine/styles/index.mjs`) + 10 curated 3D styles (`engine/styles/scene3d.mjs`), **Hybrid WebGL 2.5D Plate Animation** (HD story plates + macOS `Vision` pixel-accurate FG/BG cutout & directional inpainting + Three.js 2.5D depth displacement + UV-calibrated `headExcl` limb rigging + `UnrealBloomPass`), deterministic `window.renderAtTime(t)` + seeded `RNG()`, `ffprobe` zero-overlap audio-first sync, resilient `tts_gen()` wrapper, `OfflineAudioContext` `window.exportSfxWav()` tonal SFX export, `-14 LUFS` loudness normalization, and 9:16/16:9/1:1 safe-area QC. Always delivers an interactive `index.html` preview first before rendering `out/final.mp4`.
   - **Modes 2–4 (Google Flow)**: Text-to-Video (`v01`), First Frame + Video (`p01` + `v01`), First & Last Frame + Video (`p01-1`/`p01-2` + `v01`), all using whole-second integer durations.
   - **Mode 5 (Google Flow Gemini Agent Batch)**: 3x3 storyboard grid + **Unified Visual Spec** (Agent Instructions) + 5-step **Gemini Agent Command Pack**.
 
@@ -63,6 +63,17 @@ Read my repo at ./my-app and analyze this reference video (https://youtu.be/exam
 Use shotflow (Mode 1B) to generate an Apple WWDC-style 16:9 product launch video in English and run QC before delivering final.mp4.
 ```
 
+**Track A — Hybrid WebGL 2.5D Cinematic Short (Mode 1C — HD Plates + Three.js Puppet Rig):**
+
+```text
+Use shotflow (Mode 1C, Hybrid WebGL 2.5D) to create a 5-beat 9:16 animated short "Night Market Braised Pork Rice":
+- Protagonist: Haru, a red Shiba Inu wearing a sage-green cotton bandana (consistent across all shots)
+- Visual Style: Japanese hand-drawn watercolor animated film, soft pencil outlines, warm low-saturation palette (no text inside generated plates)
+- Pipeline: Generate 10 HD plates (01A/01B–05A/05B), pixel-accurate Vision FG/BG segmentation, Three.js 2.5D depth + head-isolated paw waving, and UnrealBloomPass
+- Voiceover: English (edge-tts)
+- Workflow: Deliver the interactive index.html preview and motion strips first; wait for my confirmation before running render_mode1c.sh to export out/final.mp4.
+```
+
 **Track A — Procedural 3D Explainer Video (Mode 1C):**
 
 ```text
@@ -97,6 +108,18 @@ Use shotflow to plan a 9-segment healing brand animation about a Shiba Inu strol
 
 ```text
 請使用 shotflow 閱讀 ./my-product 的程式碼，並參考這支影片（/path/to/ref.mp4 或 YouTube 連結，0:00–0:45）的節奏與動態字卡風格，以 Mode 1B 原生引擎製作一支 16:9 Apple WWDC 風格的繁體中文（台灣中文旁白）產品發表會影片，完成後執行自動品管。
+```
+
+**Track A｜電影感 Hybrid WebGL 2.5D 動畫短片（Mode 1C — 高畫質圖版＋Three.js 2.5D 關節木偶，對齊 `nightmarket_braised_pork_1c` / `taipei_oldhouse_cafe_story_1c`）：**
+
+```text
+請使用 shotflow skill 幫我規劃並製作一支 5 段式品牌短片《夜市的滷肉飯》：
+- 影片比例：9:16 直式
+- 主角設定：戴著鼠尾草綠領巾的赤柴 Haru（保持全片造型一致）
+- 視覺風格：日系手繪水彩動畫電影風格、柔和鉛筆線條、溫暖低飽和色彩（圖版內不要任何文字）
+- 生成模式：Mode 1C，使用 Hybrid WebGL 2.5D 圖層動畫（先生成 10 鏡高畫質圖版，再用像素級前景/背景去背、Three.js 2.5D 深度運鏡、與臉部隔離的關節揮爪動作）
+- 語言與配音：繁體中文（台灣中文旁白，使用 edge-tts zh-TW-HsiaoChenNeural）
+- 流程要求：先產出互動式 index.html 預覽與動態檢查條給我確認，我同意後再執行 render_mode1c.sh 輸出 MP4。
 ```
 
 **Track A｜單檔 Three.js / Canvas 程序化 3D 動畫（Mode 1C）：**
@@ -139,7 +162,12 @@ shotflow/
 │   ├── tts.mjs                  # edge-tts WordBoundary timing + macOS say fallback + SRT builder
 │   ├── capture.mjs              # Playwright website screenshot & brand palette extractor
 │   ├── renderer.mjs             # Headless Chromium frame renderer + DOM overflow check + FFmpeg muxing
-│   └── check.mjs                # Automated QC (black/freeze frames, loudness, 4x3 contact sheet)
+│   ├── check.mjs                # Automated QC (black/freeze frames, loudness, 4x3 contact sheet)
+│   └── styles/
+│       ├── index.mjs            # 35 procedural 2D Canvas style recipes
+│       └── scene3d.mjs          # 10 curated 3D-native Three.js style profiles (STYLES_3D)
+├── taipei_oldhouse_cafe_story_1c/ # Hybrid WebGL 2.5D showcase (Pixar-style old-house cafe cat)
+├── nightmarket_braised_pork_1c/   # Hybrid WebGL 2.5D showcase (Japanese watercolor Shiba Haru)
 ├── scripts/
 │   ├── setup.sh                 # Cross-platform dependency checker & installer (auto-upgrades edge-tts)
 │   ├── analyze_ref_video.py     # Track C reference video frame + caption analyzer
