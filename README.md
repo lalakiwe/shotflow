@@ -76,6 +76,24 @@ Use shotflow (Mode 1C, Hybrid WebGL 2.5D) to create a 5-beat 9:16 animated short
 - Workflow: Deliver the interactive index.html preview and motion strips first; wait for my confirmation before running render_mode1c.sh to export out/final.mp4.
 ```
 
+**Track A — Hybrid WebGL 2.5D Pixar-Style Cafe Short (Mode 1C — `taipei_oldhouse_cafe_story_1c` style):**
+
+```text
+Use shotflow (Mode 1C, Hybrid WebGL 2.5D) to build a 5-beat 9:16 healing short "Taipei Old-House Cafe":
+- Protagonist: A-Ju, a plump ginger tabby cat wearing a green barista apron and a red collar with a brass bell
+- Visual Style: Pixar-style 3D animated film, warm afternoon sunlight, shallow DOF (no text inside generated plates)
+- Pipeline: 10 HD plates (01A/01B–05A/05B), Apple Vision pixel-accurate FG/BG cutouts, Three.js 2.5D displacement, UV-calibrated headExcl paw wave, and acoustic guitar Web Audio score
+- Voiceover: Traditional Chinese (zh-TW-HsiaoChenNeural) or English
+- Workflow: Present the interactive index.html preview first; render out/final.mp4 only after confirmation.
+```
+
+**Track B — Live Website / SaaS Launch Video (Mode 1B `capture` + `render`):**
+
+```text
+Use shotflow (Mode 1B) to inspect my repo at ./my-saas and capture screenshots/palette from https://myapp.example.com.
+Create a 6-beat 16:9 Studio-look launch video in English with animated code/UI callouts, word-synced edge-tts narration, lofi BGM ducking, and run `shotflow check` before delivering final.mp4.
+```
+
 **Track A — Procedural 3D Explainer Video (Mode 1C):**
 
 ```text
@@ -90,6 +108,22 @@ Use shotflow to create a 5-segment bedtime fable video about a lantern-carrying 
 - Visual Style: Warm storybook watercolor illustration
 - Generation Mode: 1A (Local Pure FFmpeg)
 - Language: English
+```
+
+**Track A — 2D Hand-Drawn Risograph / Watercolor Social Post (Mode 1C Pure Canvas, 4:5):**
+
+```text
+Use shotflow (Mode 1C, 2D Canvas) to create a 4-beat 4:5 Instagram explainer "Why Pour-Over Coffee Tastes Sweeter at 92°C":
+- Visual Style: pencil-watercolour with interactive style switcher (riso, ink-line-wash, folk-tale-storybook)
+- Craft: >= 12 composed elements per beat, progressive pencil-to-wash reveal, and 9:16/4:5 safe-zone overlay
+- Language: English
+```
+
+**Track C — Remix Reference Video Pacing for a New Topic (Mode 1B / 1C):**
+
+```text
+Analyze this 30-second product reel (https://www.youtube.com/watch?v=example, 0:00 to 0:30) using shotflow Track C.
+Extract its hook cadence and cut timing, then apply that pacing to a brand-new 9:16 vertical launch short for my mechanical keyboard project at ./keycraft (Mode 1B, midnight look, English).
 ```
 
 **Track A — Google Flow Gemini Agent Batch (Mode 5):**

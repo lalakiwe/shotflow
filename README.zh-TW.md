@@ -63,6 +63,21 @@ cd nightmarket_braised_pork_1c && chmod +x render_mode1c.sh && ./render_mode1c.s
 請使用 shotflow 閱讀 ./my-product 的程式碼，並參考這支影片（/path/to/ref.mp4 或 YouTube 連結，0:00–0:45）的節奏與動態字卡風格，以 Mode 1B 原生引擎製作一支 16:9 Apple WWDC 風格的繁體中文（台灣中文旁白）產品發表會影片，完成後執行自動品管。
 ```
 
+**Track A｜皮克斯風格老屋咖啡館 Hybrid WebGL 2.5D 短片（Mode 1C — 對齊 `taipei_oldhouse_cafe_story_1c`）：**
+
+```text
+請使用 shotflow (Mode 1C, Hybrid WebGL 2.5D) 製作一支 5 段式 9:16 療癒短片《台北老屋咖啡館》：
+- 主角設定：穿著綠色咖啡師圍裙、戴紅項圈與小銅鈴的圓潤橘貓阿橘（全片造型一致）
+- 視覺風格：皮克斯 3D 動畫電影質感、午後暖陽、淺景深（圖版內不要任何文字）
+- 流程要求：10 鏡高畫質圖版（01A/01B–05A/05B）、Apple Vision 像素級去背、Three.js 2.5D 深度運鏡與揮爪不帶動臉部、先交付 index.html 預覽確認後再輸出 MP4。
+```
+
+**Track B｜自動擷取產品官網與程式碼製作 SaaS 發表會影片（Mode 1B `capture` + `render`）：**
+
+```text
+請使用 shotflow (Mode 1B) 閱讀 ./my-saas 的程式碼，並從 https://myapp.example.com 擷取實際畫面截圖與品牌色票，製作一支 6 段式 16:9 Studio 潔淨風格的繁體中文產品發表會影片（含動態程式碼字卡、逐字同步旁白與 BGM 自動避讓），完成後執行 shotflow check 品管。
+```
+
 **Track A｜單檔 Three.js / Canvas 程序化 3D 動畫（Mode 1C）：**
 
 ```text
@@ -77,6 +92,21 @@ cd nightmarket_braised_pork_1c && chmod +x render_mode1c.sh && ./render_mode1c.s
 - 視覺風格：溫暖手繪插畫風格、柔光膠片質感
 - 生成模式：1A（本地純 FFmpeg 圖片運鏡 + TTS 配音 + 字幕直出）
 - 語言：繁體中文（台灣中文旁白）
+```
+
+**Track A｜純 2D Canvas 手繪風格知識短片（Mode 1C，4:5 社群貼文，可切換多畫風）：**
+
+```text
+請使用 shotflow (Mode 1C, 2D Canvas) 製作一支 4 段式 4:5 Instagram 解說短片《為什麼 92°C 手沖咖啡更甘甜》：
+- 視覺風格：日系水彩鉛筆（pencil-watercolour），右側選單可即時切換孔版印刷（riso）、淡彩鋼筆（ink-line-wash）與繪本粉彩
+- 品質要求：每段至少 12 個層次元素、漸進式鉛筆打底到水彩暈染、含安全框檢查
+- 語言：繁體中文（台灣中文旁白）
+```
+
+**Track C｜拆解參考短影音節奏並套用到全新主題（Mode 1B / 1C）：**
+
+```text
+請使用 shotflow Track C 分析這支 30 秒短影音（https://www.youtube.com/watch?v=example，0:00–0:30）的開場鉤子與剪輯節奏，並將同樣的節奏結構套用到 ./keycraft 機械鍵盤專案，產出一支 9:16 直式 Mode 1B（midnight 深色主題、繁體中文旁白）新品短片。
 ```
 
 **Track A｜Google Flow Gemini Agent 九宮格批次工作流（Mode 5）：**
