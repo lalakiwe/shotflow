@@ -1,0 +1,73 @@
+[
+  {
+    "id": "scene_01",
+    "layout": "hero",
+    "badge": "INTRODUCING",
+    "headline": "ShotFlow",
+    "subheadline": "From repo or creative brief to finished MP4.",
+    "narration": "Meet ShotFlow, a local-first engine for product launches and explainers.",
+    "sfx": "whoosh",
+    "durationSec": 4.2
+  },
+  {
+    "id": "scene_02",
+    "layout": "code",
+    "headline": "Start with a single command",
+    "windowTitle": "ShotFlow CLI",
+    "codeLines": [
+      {
+        "text": "shotflow init ./launch --format product-launch",
+        "triggerWord": "command"
+      },
+      {
+        "text": "shotflow render ./launch",
+        "triggerWord": "render"
+      },
+      {
+        "text": "Output: out/final.mp4 (1920x1080 @ 30fps)",
+        "triggerWord": "MP4"
+      }
+    ],
+    "narration": "Run one command to initialize, render locally, and export a crisp MP4.",
+    "durationSec": 4.6
+  },
+  {
+    "id": "scene_03",
+    "layout": "bento",
+    "headline": "Everything built in",
+    "cards": [
+      {
+        "title": "Word-Synced",
+        "body": "Visuals animate on exact spoken words",
+        "triggerWord": "synced"
+      },
+      {
+        "title": "100% Local",
+        "body": "Zero cloud video credits required",
+        "triggerWord": "local"
+      },
+      {
+        "title": "Auto QC",
+        "body": "Checks loudness, freezes and overflow",
+        "triggerWord": "quality"
+      },
+      {
+        "title": "Multi-Size",
+        "body": "16:9 / 9:16 / 4:5 / 1:1",
+        "triggerWord": "platform"
+      }
+    ],
+    "narration": "Synced to your voice, completely local, auto-checked for quality, and ready for any platform.",
+    "durationSec": 5.2
+  },
+  {
+    "id": "scene_04",
+    "layout": "cta",
+    "headline": "ShotFlow",
+    "subheadline": "Open Source Local Video Engine",
+    "ctaPill": "github.com/lalakiwe/shotflow",
+    "narration": "Try ShotFlow today and ship your launch video in minutes.",
+    "sfx": "chime",
+    "durationSec": 3.8
+  }
+]

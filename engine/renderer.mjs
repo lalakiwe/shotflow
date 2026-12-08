@@ -193,9 +193,13 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
             : `inset(0 ${(100 - morphP * 100).toFixed(1)}% 0 0)`
       };"></div>`
     : "";
+  const gx1 = (20 + Math.sin(currentSec * 0.9) * 9).toFixed(2);
+  const gy1 = (20 + Math.cos(currentSec * 0.7) * 7).toFixed(2);
+  const gx2 = (80 - Math.sin(currentSec * 0.8) * 9).toFixed(2);
+  const gy2 = (80 - Math.cos(currentSec * 1.0) * 7).toFixed(2);
   const bgCss = transparent
     ? "transparent"
-    : `radial-gradient(circle at 20% 20%, ${look.accent}22, transparent 45%), radial-gradient(circle at 80% 80%, ${look.accent2}22, transparent 45%), ${look.bg}`;
+    : `radial-gradient(circle at ${gx1}% ${gy1}%, ${look.accent}2a, transparent 48%), radial-gradient(circle at ${gx2}% ${gy2}%, ${look.accent2}28, transparent 48%), ${look.bg}`;
 
   const sketchHook =
     scene.sketch && roughScript
@@ -277,15 +281,15 @@ ${fontAssets.headLinks}
   .bento-head { display: flex; align-items: center; gap: 14px; }
   .card-icon { display: inline-flex; align-items: center; flex-shrink: 0; }
   .bento-title { font-size: 32px; font-weight: 700; color: ${look.accent}; }
-  .bento-body { font-size: 26px; color: ${look.muted}; line-height: 1.4; }
+  .bento-body { font-size: 28px; color: ${look.text}; opacity: 0.86; line-height: 1.4; }
   .feature-row { display: flex; gap: 40px; align-items: center; }
   .feature-row.stack { flex-direction: column; align-items: flex-start; }
   .feature-list { list-style: none; display: flex; flex-direction: column; gap: 20px; flex: 1; font-size: 30px; line-height: 1.4; }
   .feature-list li { display: flex; align-items: center; gap: 14px; padding: 18px 24px; background: ${look.surface}; border: 1px solid ${look.surfaceBorder}; border-radius: 16px; }
   .feature-img { max-width: ${isVertical ? "100%" : "48%"}; border-radius: 18px; border: 1px solid ${look.surfaceBorder}; box-shadow: 0 20px 50px rgba(0,0,0,0.4); }
   .cta-pill {
-    margin-top: 12px; padding: 18px 42px; border-radius: 999px; font-size: 28px; font-weight: 700;
-    background: linear-gradient(135deg, ${look.accent}, ${look.accent2}); color: #ffffff;
+    margin-top: 12px; padding: 18px 42px; border-radius: 999px; font-size: 28px; font-weight: 800;
+    background: linear-gradient(135deg, ${look.accent}, ${look.accent2}); color: ${look.id === "midnight" || look.id === "blueprint" ? "#0b1120" : "#ffffff"};
   }
   .progress { position: fixed; bottom: 0; left: 0; height: 6px; width: ${progressPct}%; background: linear-gradient(90deg, ${look.accent}, ${look.accent2}); display: ${transparent ? "none" : "block"}; }
 </style>

@@ -1,0 +1,12 @@
+{
+  "title": "ShotFlow",
+  "format": "product-launch",
+  "look": "midnight",
+  "size": "16:9",
+  "fps": 30,
+  "lang": "en",
+  "voice": "en-US-AndrewNeural",
+  "pace": 1,
+  "captions": "subtle",
+  "bgmVolume": 0.16
+}

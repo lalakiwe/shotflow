@@ -85,19 +85,19 @@
     const IS_RENDER_MODE = new URLSearchParams(window.location.search).get("render") === "1";
     if (IS_RENDER_MODE) document.body.classList.add("render-mode");
 
-    let TOTAL_DURATION = 19.6;
+    let TOTAL_DURATION = 27.208;
     let BEATS = [
-      { id: "01", title: "溫度的秘密", sub: "92°C 黃金起點", start: 0.0, end: 4.8, narration: "手沖咖啡的甜味，其實藏在九十二度的熱水裡。" },
-      { id: "02", title: "水溫太低（84°C）", sub: "酸味搶先溶出", start: 4.8, end: 9.7, narration: "水溫太低時，果酸先溶出，糖分還沒來得及釋放。" },
-      { id: "03", title: "沸水直沖（100°C）", sub: "單寧苦澀過萃", start: 9.7, end: 14.6, narration: "水一滾就沖，反而會把苦澀的單寧酸全部逼出來。" },
-      { id: "04", title: "黃金 92°C 平衡", sub: "酸甜交織的甘甜", start: 14.6, end: 19.6, narration: "唯有九十二度，能讓焦糖甜感與果香在杯裡剛剛好。" }
+      { id: "01", title: "溫度的秘密", sub: "92°C 黃金起點", start: 0, end: 6.568, narration: "手沖咖啡的甜味，其實藏在九十二度的熱水裡。" },
+      { id: "02", title: "水溫太低（84°C）", sub: "酸味搶先溶出", start: 6.568, end: 13.592, narration: "水溫太低時，果酸先溶出，糖分還沒來得及釋放。" },
+      { id: "03", title: "沸水直沖（100°C）", sub: "單寧苦澀過萃", start: 13.592, end: 20.376, narration: "水一滾就沖，反而會把苦澀的單寧酸全部逼出來。" },
+      { id: "04", title: "黃金 92°C 平衡", sub: "酸甜交織的甘甜", start: 20.376, end: 27.208, narration: "唯有九十二度，能讓焦糖甜感與果香在杯裡剛剛好。" }
     ];
 
     const STYLES = [
       {
         id: "pencil-watercolour", name: "日系水彩鉛筆 (預設)", desc: "柔和深棕鉛筆線＋透明水彩暈邊＋冷壓紙紋",
-        mode: "watercolour", paper: "#F6F0E6", wallTop: "#E8DDD0", wallBot: "#F6EFE4",
-        ink: "#4A3B32", wood: "#8D684E", copper: "#C97D52", ceramic: "#F7F3EC",
+        mode: "watercolour", paper: "#F6F0E6", wallTop: "#DFD1BE", wallBot: "#F4ECE0",
+        ink: "#382920", wood: "#7D583F", copper: "#C97D52", ceramic: "#FBF7F0",
         coffee: "#7A4222", coffeeLight: "#C87E45", sour: "#D5A847", bitter: "#3D281E",
         accent: "#8FA189", glow: "#F2C68D", hudBg: "rgba(250, 245, 236, 0.88)",
         swatches: ["#F6F0E6", "#C97D52", "#7A4222", "#8FA189"]
@@ -577,8 +577,23 @@
       const st = getStyle();
       const { idx, beat, localT } = resolveBeat(t);
       const boilIdx = Math.floor(t * 6);
+      const beatDur = Math.max(1, beat.end - beat.start);
+      const uBeat = clamp(localT / beatDur, 0, 1);
+      const camConfigs = [
+        { s0: 1.00, s1: 1.08, fx: 0.50, fy: 0.55 },
+        { s0: 1.08, s1: 1.16, fx: 0.48, fy: 0.62 },
+        { s0: 1.06, s1: 1.15, fx: 0.46, fy: 0.60 },
+        { s0: 1.02, s1: 1.10, fx: 0.52, fy: 0.58 }
+      ];
+      const cc = camConfigs[idx] || camConfigs[0];
+      const camS = lerp(cc.s0, cc.s1, smoothstep(0, 1, uBeat));
 
+      ctx.save();
+      ctx.translate(WIDTH * cc.fx, HEIGHT * cc.fy);
+      ctx.scale(camS, camS);
+      ctx.translate(-WIDTH * cc.fx, -HEIGHT * cc.fy);
       beatRenderers[idx](ctx, st, t, localT, boilIdx);
+      ctx.restore();
 
       if (idx > 0 && localT < 0.35) {
         if (!offCanvas) { offCanvas = document.createElement("canvas"); offCanvas.width = WIDTH; offCanvas.height = HEIGHT; }
@@ -612,7 +627,7 @@
       ctx.fillStyle = st.hudBg; ctx.beginPath(); ctx.roundRect(0, 0, 440, 102, 20); ctx.fill();
       ctx.strokeStyle = hexToRgba(st.ink, 0.24); ctx.lineWidth = 2; ctx.stroke();
       ctx.fillStyle = st.ink; ctx.font = `700 32px "Noto Sans TC", sans-serif`; ctx.fillText(beat.title, 24, 46);
-      ctx.fillStyle = st.copper; ctx.font = `600 22px "Noto Sans TC", sans-serif`; ctx.fillText(`${beat.id}/04 · ${beat.sub}`, 24, 80);
+      ctx.fillStyle = st.coffee; ctx.font = `700 22px "Noto Sans TC", sans-serif`; ctx.fillText(`${beat.id}/04 · ${beat.sub}`, 24, 80);
       ctx.restore();
 
       const subE = enter3(localT, 0.10, 0.40);
@@ -734,3 +749,5 @@
   </script>
 </body>
 </html>
+
+

@@ -1,0 +1,92 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+
+<style>
+  
+  
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: radial-gradient(circle at 20% 20%, #c2410c22, transparent 45%), radial-gradient(circle at 80% 80%, #b4530922, transparent 45%), #f5f1e8;
+    color: #1c1917;
+    font-family: 'Georgia', 'Noto Serif TC', serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 72px 96px 72px 96px;
+  }
+  .stage { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;  }
+  .sf-hud { position: fixed; top: 24px; right: 28px; font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 16px; color: #57534e; background: #fffdf8; border: 1px solid rgba(28,25,23,0.14); padding: 6px 14px; border-radius: 999px; z-index: 15; display: flex; align-items: center; gap: 10px; }
+  .sf-stitch span, .sf-tape span { display: inline-block; height: 4px; background: #c2410c; border-radius: 4px; min-width: 12px; max-width: 120px; }
+  .center-stack { text-align: center; max-width: 92%; display: flex; flex-direction: column; align-items: center; gap: 28px; }
+  .icon-badge { display: inline-flex; padding: 18px; border-radius: 22px; background: #c2410c1a; border: 1px solid #c2410c44; }
+  .badge {
+    font-size: 20px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase;
+    color: #c2410c; background: #c2410c1f; border: 1px solid #c2410c55;
+    padding: 10px 24px; border-radius: 999px;
+  }
+  .hero-title {
+    font-size: 76px; font-weight: 800; line-height: 1.12; letter-spacing: -0.02em;
+    background: linear-gradient(135deg, #1c1917, #c2410c);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .subtitle { font-size: 33px; color: #57534e; line-height: 1.45; max-width: 960px; }
+  .mono { font-family: 'SF Mono', Menlo, Consolas, monospace; }
+  .formula-box { padding: 24px 36px; border-radius: 18px; background: #fffdf8; border: 1px solid rgba(28,25,23,0.14); font-size: 38px; }
+  .formula-fallback { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 30px; color: #c2410c; }
+  .section-wrap { width: 100%; display: flex; flex-direction: column; gap: 36px; }
+  .sec-title { font-size: 56px; font-weight: 750; letter-spacing: -0.02em; }
+  .terminal {
+    background: #1c1917; border: 1px solid rgba(28,25,23,0.14);
+    border-radius: 20px; overflow: hidden; box-shadow: 0 24px 70px rgba(0,0,0,0.45);
+  }
+  .term-bar { display: flex; align-items: center; gap: 10px; padding: 16px 22px; background: rgba(255,255,255,0.04); border-bottom: 1px solid rgba(28,25,23,0.14); }
+  .dot { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }
+  .dot.r { background: #ff5f56; } .dot.y { background: #ffbd2e; } .dot.g { background: #27c93f; }
+  .term-title { margin-left: 12px; color: #57534e; font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 18px; }
+  .term-body { padding: 34px; display: flex; flex-direction: column; gap: 22px; font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 30px; color: #e2e8f0; }
+  .code-line { padding: 12px 18px; border-radius: 12px; border-left: 4px solid transparent; }
+  .code-line.active { background: #c2410c1f; border-left-color: #c2410c; }
+  .bento-grid { display: grid; gap: 26px; width: 100%; }
+  .bento-grid.cols-2 { grid-template-columns: repeat(2, 1fr); }
+  .bento-grid.cols-1 { grid-template-columns: 1fr; }
+  .bento-card {
+    background: #fffdf8; border: 1px solid rgba(28,25,23,0.14); border-radius: 24px;
+    padding: 36px; display: flex; flex-direction: column; gap: 14px;
+  }
+  .bento-head { display: flex; align-items: center; gap: 14px; }
+  .card-icon { display: inline-flex; align-items: center; flex-shrink: 0; }
+  .bento-title { font-size: 32px; font-weight: 700; color: #c2410c; }
+  .bento-body { font-size: 26px; color: #57534e; line-height: 1.4; }
+  .feature-row { display: flex; gap: 40px; align-items: center; }
+  .feature-row.stack { flex-direction: column; align-items: flex-start; }
+  .feature-list { list-style: none; display: flex; flex-direction: column; gap: 20px; flex: 1; font-size: 30px; line-height: 1.4; }
+  .feature-list li { display: flex; align-items: center; gap: 14px; padding: 18px 24px; background: #fffdf8; border: 1px solid rgba(28,25,23,0.14); border-radius: 16px; }
+  .feature-img { max-width: 48%; border-radius: 18px; border: 1px solid rgba(28,25,23,0.14); box-shadow: 0 20px 50px rgba(0,0,0,0.4); }
+  .cta-pill {
+    margin-top: 12px; padding: 18px 42px; border-radius: 999px; font-size: 28px; font-weight: 700;
+    background: linear-gradient(135deg, #c2410c, #b45309); color: #ffffff;
+  }
+  .progress { position: fixed; bottom: 0; left: 0; height: 6px; width: 30.00%; background: linear-gradient(90deg, #c2410c, #b45309); display: block; }
+</style>
+</head>
+<body>
+  <div class="stage">
+      <div class="center-stack">
+        
+        <div class="badge" style="opacity:1;transform:translateY(0px)">INTRODUCING</div>
+        <h1 class="hero-title" style="opacity:1;transform:translateY(0px) scale(1)">ShotFlow</h1>
+        <p class="subtitle" style="opacity:1;transform:translateY(0px)">From repo or creative brief to finished MP4.</p>
+        
+      </div>
+    </div>
+  
+  
+  <div class="progress"></div>
+  
+</body>
+</html>
