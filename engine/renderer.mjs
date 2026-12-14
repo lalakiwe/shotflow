@@ -250,16 +250,17 @@ ${fontAssets.headLinks}
     padding: 10px 24px; border-radius: 999px;
   }
   .hero-title {
-    font-size: ${titleSize}px; font-weight: 800; line-height: 1.12; letter-spacing: -0.02em;
+    font-size: ${titleSize}px; font-weight: 800; line-height: 1.15; letter-spacing: -0.02em;
+    text-wrap: balance; white-space: pre-line;
     background: linear-gradient(135deg, ${look.text}, ${look.accent});
     -webkit-background-clip: text; -webkit-text-fill-color: transparent;
   }
-  .subtitle { font-size: ${subSize}px; color: ${look.muted}; line-height: 1.45; max-width: 960px; }
+  .subtitle { font-size: ${subSize}px; color: ${look.muted}; line-height: 1.45; max-width: 960px; text-wrap: balance; }
   .mono { font-family: ${look.fontMono}; }
   .formula-box { padding: 24px 36px; border-radius: 18px; background: ${look.surface}; border: 1px solid ${look.surfaceBorder}; font-size: 38px; }
   .formula-fallback { font-family: ${look.fontMono}; font-size: 30px; color: ${look.accent}; }
   .section-wrap { width: 100%; display: flex; flex-direction: column; gap: 36px; }
-  .sec-title { font-size: ${isVertical ? 52 : 56}px; font-weight: 750; letter-spacing: -0.02em; }
+  .sec-title { font-size: ${isVertical ? 48 : 56}px; font-weight: 750; letter-spacing: -0.02em; text-wrap: balance; }
   .terminal {
     background: ${look.codeBg}; border: 1px solid ${look.surfaceBorder};
     border-radius: 20px; overflow: hidden; box-shadow: 0 24px 70px rgba(0,0,0,0.45);
