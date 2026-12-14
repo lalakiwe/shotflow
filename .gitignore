@@ -5,3 +5,4 @@ __pycache__/
 .shotflow_build/
 .shotflow_tmp/
 out/
+demos_showcase/

@@ -118,7 +118,7 @@ func renderCuePNG(_ cue: Cue, width: Int, height: Int, fontSize: CGFloat, outPat
     let padY: CGFloat = fontSize * 0.45
     let boxW = ceil(bounding.width) + padX * 2
     let boxH = ceil(bounding.height) + padY * 2
-    let bottomMargin = CGFloat(height) * 0.11
+    let bottomMargin = CGFloat(height) * 0.15
 
     let boxRect = NSRect(
         x: (CGFloat(width) - boxW) / 2.0,
@@ -128,7 +128,7 @@ func renderCuePNG(_ cue: Cue, width: Int, height: Int, fontSize: CGFloat, outPat
     )
 
     let pillPath = NSBezierPath(roundedRect: boxRect, xRadius: fontSize * 0.42, yRadius: fontSize * 0.42)
-    NSColor(calibratedRed: 0.10, green: 0.09, blue: 0.08, alpha: 0.56).setFill()
+    NSColor(calibratedRed: 0.10, green: 0.09, blue: 0.08, alpha: 0.68).setFill()
     pillPath.fill()
 
     let textRect = NSRect(

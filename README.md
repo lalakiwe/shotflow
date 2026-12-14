@@ -76,15 +76,12 @@ Use shotflow (Mode 1C, Hybrid WebGL 2.5D) to create a 5-beat 9:16 animated short
 - Workflow: Deliver the interactive index.html preview and motion strips first; wait for my confirmation before running render_mode1c.sh to export out/final.mp4.
 ```
 
-**Track A — Hybrid WebGL 2.5D Pixar-Style Cafe Short (Mode 1C — `taipei_oldhouse_cafe_story_1c` style):**
+**Track A — 2.5D Layered Parallax from Static Plates (`shotflow layers` + `shotflow parallax`):**
 
-```text
-Use shotflow (Mode 1C, Hybrid WebGL 2.5D) to build a 5-beat 9:16 healing short "Taipei Old-House Cafe":
-- Protagonist: A-Ju, a plump ginger tabby cat wearing a green barista apron and a red collar with a brass bell
-- Visual Style: Pixar-style 3D animated film, warm afternoon sunlight, shallow DOF (no text inside generated plates)
-- Pipeline: 10 HD plates (01A/01B–05A/05B), Apple Vision pixel-accurate FG/BG cutouts, Three.js 2.5D displacement, UV-calibrated headExcl paw wave, and acoustic guitar Web Audio score
-- Voiceover: Traditional Chinese (zh-TW-HsiaoChenNeural) or English
-- Workflow: Present the interactive index.html preview first; render out/final.mp4 only after confirmation.
+```bash
+# Split any image(s) into RGBA foreground + inpainted background layers with automatic QC
+node bin/shotflow.mjs layers ./plates --out ./my-parallax --size 9:16 --camera dolly-in --particles dust --fps 60
+node bin/shotflow.mjs parallax ./my-parallax
 ```
 
 **Track B — Live Website / SaaS Launch Video (Mode 1B `capture` + `render`):**
@@ -151,14 +148,14 @@ shotflow/
 │   ├── tts.mjs                  # edge-tts WordBoundary timing + macOS say fallback + SRT builder
 │   ├── capture.mjs              # Playwright website screenshot & brand palette extractor
 │   ├── renderer.mjs             # Headless Chromium frame renderer + DOM overflow check + FFmpeg muxing
+│   ├── layers.mjs               # Generalized 2.5D RGBA layer splitting, directional inpainting, QC & 60fps parallax renderer
 │   ├── check.mjs                # Automated QC (black/freeze frames, loudness, 4x3 contact sheet)
 │   └── styles/
 │       ├── index.mjs            # 35 procedural 2D Canvas style recipes
 │       └── scene3d.mjs          # 10 curated 3D-native Three.js style profiles (STYLES_3D)
-├── taipei_oldhouse_cafe_story_1c/ # Hybrid WebGL 2.5D showcase (Pixar-style old-house cafe cat)
-├── nightmarket_braised_pork_1c/   # Hybrid WebGL 2.5D showcase (Japanese watercolor Shiba Haru)
 ├── scripts/
 │   ├── setup.sh                 # Cross-platform dependency checker & installer (auto-upgrades edge-tts)
+│   ├── segment_plates.swift     # Generic macOS Vision foreground instance segmentation (--split-instances)
 │   ├── analyze_ref_video.py     # Track C reference video frame + caption analyzer
 │   ├── render_ffmpeg.sh         # Mode 1A pure-FFmpeg 4x-supersampled Ken Burns renderer
 │   └── render_subtitles.swift   # macOS CoreGraphics proportional subtitle & brand-highlight renderer

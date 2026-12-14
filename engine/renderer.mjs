@@ -516,7 +516,7 @@ export async function renderProject(projectDir, opts = {}) {
     }
   }
 
-  if (opts.normalizeLufs && outFormat !== "gif" && fs.existsSync(videoPath)) {
+  if (opts.normalizeLufs !== false && outFormat !== "gif" && fs.existsSync(videoPath)) {
     const normTmp = path.join(tmpDir, `norm_${path.basename(videoPath)}`);
     normalizeAudioLufs(videoPath, normTmp, -14);
     fs.copyFileSync(normTmp, videoPath);

@@ -106,9 +106,9 @@ for img in "${IMAGES[@]}"; do
 
   if [[ -n "$KB_BIN" ]]; then
     if (( idx % 2 == 1 )); then
-      z0="1.0"; z1="1.12"
+      z0="1.0"; z1="1.18"
     else
-      z0="1.12"; z1="1.0"
+      z0="1.18"; z1="1.0"
     fi
     if [[ -n "$audio" ]]; then
       "$KB_BIN" "$img" "$WIDTH" "$HEIGHT" "$FPS" "$dur" "$z0" "$z1" | \
@@ -131,10 +131,14 @@ for img in "${IMAGES[@]}"; do
     # Fallback: Supersample 4x before zoompan when Swift/CoreGraphics is unavailable
     UP_W=$((WIDTH * 4))
     UP_H=$((HEIGHT * 4))
-    if (( idx % 2 == 1 )); then
-      zp="zoompan=z='1.0+0.12*(on/${frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
+    if (( idx % 4 == 1 )); then
+      zp="zoompan=z='1.0+0.18*(on/${frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
+    elif (( idx % 4 == 2 )); then
+      zp="zoompan=z='1.18-0.18*(on/${frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
+    elif (( idx % 4 == 3 )); then
+      zp="zoompan=z='1.10+0.08*(on/${frames})':x='(iw-iw/zoom)*(on/${frames})':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
     else
-      zp="zoompan=z='1.12-0.12*(on/${frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
+      zp="zoompan=z='1.10+0.08*(on/${frames})':x='(iw-iw/zoom)*(1-on/${frames})':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
     fi
 
     vf="scale=${UP_W}:${UP_H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${UP_W}:${UP_H},${zp},scale=${WIDTH}:${HEIGHT}:flags=lanczos,format=yuv420p"
@@ -186,7 +190,7 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
       cd "$PROJECT_DIR"
       ffmpeg -y -v error -i "$CURRENT_ABS" \
         -vf "subtitles=subtitles.srt:force_style='FontSize=14,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1.5,MarginV=70'" \
-        -c:v libx264 -pix_fmt yuv420p -c:a copy \
+        -c:v libx264 -pix_fmt yuv420p -af "loudnorm=I=-14:TP=-1.5:LRA=11" -c:a aac -b:a 192k -ar 44100 -ac 2 \
         "final.mp4"
     )
   elif command -v swift >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/render_subtitles.swift" ]]; then
@@ -214,7 +218,7 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
       ffmpeg -y -v error -i "$CURRENT_ABS" "${OVERLAY_ARGS[@]}" \
         -filter_complex "$FILTER_COMPLEX" \
         -map "[vfinal]" -map "0:a" \
-        -af "asetpts=PTS-STARTPTS" \
+        -af "asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11" \
         -c:v libx264 -profile:v main -level 4.0 -pix_fmt yuv420p -bf 0 \
         -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
         -c:a aac -b:a 192k -ar 44100 -ac 2 \
@@ -237,7 +241,9 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
       "$FINAL_OUT"
   fi
 else
-  cp "$CURRENT" "$FINAL_OUT"
+  ffmpeg -y -v error -i "$CURRENT" \
+    -c:v copy -af "loudnorm=I=-14:TP=-1.5:LRA=11" -c:a aac -b:a 192k -ar 44100 -ac 2 \
+    -movflags +faststart "$FINAL_OUT"
 fi
 
 rm -rf "$WORK_DIR"

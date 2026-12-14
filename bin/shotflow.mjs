@@ -15,6 +15,7 @@ import { compareStyleImages } from "../scripts/compare_style.mjs";
 import { extractStyleFromReference, generatePhotoRecreateHtml } from "../engine/photo_recreate.mjs";
 import { exportArtworkTrio, generateLookPreviews, generateStoryboardSheet } from "../engine/preview.mjs";
 import { exportRemotionProject, exportHyperFramesManifest } from "../engine/backends.mjs";
+import { assembleSemanticLayers, prepareLayersProject, renderParallaxProject } from "../engine/layers.mjs";
 import { probeWebGLStatus } from "../engine/gpu.mjs";
 import { findPiperBinary } from "../engine/tts.mjs";
 
@@ -34,6 +35,8 @@ Usage:
   shotflow preview-look <dir> [--looks midnight,studio,editorial,blueprint] [--out <dir>]
   shotflow storyboard <dir> [--out <dir>]
   shotflow artwork <html-file> [--duration 4] [--fps 24] [--out <dir>]
+  shotflow layers <image-or-dir> --out <dir> [--from-spec <spec.json>] [--layers 5] [--size 9:16|16:9|4:5|1:1] [--depth low|medium|high] [--camera orbit-lite|dolly-in|dolly-out|pan-left|pan-right|push-pull] [--particles dust|snow|bokeh|embers|fairy_motes|stars|rain|none] [--fps 60] [--duration 4] [--mask-dir <dir>] [--split-instances]
+  shotflow parallax <dir> [--fps 60] [--out-name parallax.mp4] [--audio <bgm.wav|mp3>]
   shotflow export-backend <dir> --backend remotion|hyperframes [--out <dir>]
   shotflow check <video.mp4> [--lufs] [--strict-lufs] [--json] [--contact-sheet <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
   shotflow doctor
@@ -170,7 +173,7 @@ async function main() {
         fps: { type: "string", default: "30" },
         voice: { type: "string" },
         "no-tts": { type: "boolean", default: false },
-        lufs: { type: "boolean", default: false },
+        lufs: { type: "boolean", default: true },
         "t0-cover": { type: "boolean", default: false },
       },
     });
@@ -373,6 +376,84 @@ async function main() {
       durationSec: Number(values.duration),
       fps: Number(values.fps),
       chromePath: findChrome(),
+    });
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (command === "layers") {
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        out: { type: "string", default: "./parallax_project" },
+        "from-spec": { type: "string" },
+        layers: { type: "string", default: "5" },
+        size: { type: "string", default: "9:16" },
+        depth: { type: "string", default: "medium" },
+        camera: { type: "string", default: "orbit-lite" },
+        particles: { type: "string", default: "dust" },
+        fps: { type: "string", default: "60" },
+        duration: { type: "string", default: "4" },
+        "mask-dir": { type: "string" },
+        "split-instances": { type: "boolean", default: false },
+      },
+    });
+    const inputPath = positionals[0];
+    if (!inputPath && !values["from-spec"]) {
+      throw new Error("Usage: shotflow layers <image-or-dir> --out <dir> [--from-spec <spec.json>] [--size 9:16] [--depth medium] [--fps 60]");
+    }
+    const res = values["from-spec"]
+      ? await assembleSemanticLayers(values["from-spec"], values.out, {
+          size: values.size,
+          depthIntensity: values.depth,
+          camera: values.camera,
+          particles: values.particles,
+          fps: Number(values.fps),
+          duration: Number(values.duration),
+        })
+      : await prepareLayersProject(inputPath, values.out, {
+          layers: Number(values.layers),
+          size: values.size,
+          depthIntensity: values.depth,
+          camera: values.camera,
+          particles: values.particles,
+          fps: Number(values.fps),
+          duration: Number(values.duration),
+          maskDir: values["mask-dir"],
+          splitInstances: values["split-instances"],
+        });
+    console.log(JSON.stringify({
+      outDir: res.outDir,
+      scenes: res.manifest.scenes.length,
+      fps: res.manifest.fps,
+      verifyReports: res.verifyReports.map((r) => ({
+        scene: r.scene,
+        passed: r.passed,
+        compositeMae: r.compositeMae,
+        warnings: r.warnings,
+      })),
+    }, null, 2));
+    return;
+  }
+
+  if (command === "parallax") {
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        fps: { type: "string" },
+        "out-name": { type: "string", default: "parallax.mp4" },
+        audio: { type: "string" },
+        rebuild: { type: "boolean", default: false },
+      },
+    });
+    const dir = positionals[0] || ".";
+    const res = await renderParallaxProject(dir, {
+      fps: values.fps ? Number(values.fps) : undefined,
+      outName: values["out-name"],
+      audio: values.audio,
+      rebuildHtml: values.rebuild,
     });
     console.log(JSON.stringify(res, null, 2));
     return;

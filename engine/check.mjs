@@ -38,7 +38,7 @@ export function measureLufs(mediaPath) {
 export function normalizeAudioLufs(inPath, outPath, targetLufs = -14) {
   execFileSync(
     "ffmpeg",
-    ["-y", "-v", "error", "-i", inPath, "-af", `loudnorm=I=${targetLufs}:TP=-1.5:LRA=11`, outPath],
+    ["-y", "-v", "error", "-i", inPath, "-c:v", "copy", "-af", `loudnorm=I=${targetLufs}:TP=-1.5:LRA=11`, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", outPath],
     { env: ENV_WITH_PATH }
   );
   return { outPath, targetLufs };

@@ -82,7 +82,16 @@ export function findTriggerTime(triggerWord, cues, narration, durationSec, fallb
 
   for (const c of cues) {
     const hay = (c.text || c.word || "").toLowerCase();
-    if (hay.includes(needle)) return c.startSec;
+    const pos = hay.indexOf(needle);
+    if (pos >= 0) {
+      // If edge-tts returned a single sentence-level cue, interpolate within [startSec, endSec]
+      const wordCount = hay.trim().split(/\s+/).length;
+      if (cues.length <= 1 && wordCount > 5 && typeof c.endSec === "number" && c.endSec > c.startSec && hay.length > 0) {
+        const frac = pos / hay.length;
+        return Number((c.startSec + frac * (c.endSec - c.startSec)).toFixed(3));
+      }
+      return c.startSec;
+    }
   }
 
   const idx = (narration || "").toLowerCase().indexOf(needle);
