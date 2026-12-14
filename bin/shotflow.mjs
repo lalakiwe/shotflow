@@ -13,7 +13,7 @@ import { detectBeats } from "../engine/beats.mjs";
 import { VARIATION_AXES, createVariationPlan, runCatalogBatch } from "../engine/variation.mjs";
 import { compareStyleImages } from "../scripts/compare_style.mjs";
 import { extractStyleFromReference, generatePhotoRecreateHtml } from "../engine/photo_recreate.mjs";
-import { exportArtworkTrio, generateLookPreviews, generateStoryboardSheet } from "../engine/preview.mjs";
+import { buildMode1CStyleGalleryHtml, exportArtworkTrio, generateLookPreviews, generateStoryboardSheet } from "../engine/preview.mjs";
 import { exportRemotionProject, exportHyperFramesManifest } from "../engine/backends.mjs";
 import { assembleSemanticLayers, prepareLayersProject, renderParallaxProject } from "../engine/layers.mjs";
 import { probeWebGLStatus } from "../engine/gpu.mjs";
@@ -38,6 +38,7 @@ Usage:
   shotflow layers <image-or-dir> --out <dir> [--from-spec <spec.json>] [--layers 5] [--size 9:16|16:9|4:5|1:1] [--depth low|medium|high] [--camera orbit-lite|dolly-in|dolly-out|pan-left|pan-right|push-pull] [--particles dust|snow|bokeh|embers|fairy_motes|stars|rain|none] [--fps 60] [--duration 4] [--mask-dir <dir>] [--split-instances]
   shotflow parallax <dir> [--fps 60] [--out-name parallax.mp4] [--audio <bgm.wav|mp3>]
   shotflow export-backend <dir> --backend remotion|hyperframes [--out <dir>]
+  shotflow style-gallery [--out <html-or-dir>] [--style <kit-id>] [--title <title>] [--duration 6]
   shotflow check <video.mp4> [--lufs] [--strict-lufs] [--json] [--contact-sheet <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
   shotflow doctor
   shotflow --help
@@ -474,6 +475,28 @@ async function main() {
       values.backend === "hyperframes"
         ? exportHyperFramesManifest(dir, outDir)
         : exportRemotionProject(dir, outDir);
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (command === "style-gallery") {
+    const { values } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        out: { type: "string", default: "mode1c_gallery/index.html" },
+        style: { type: "string", default: "pencil-watercolour" },
+        title: { type: "string" },
+        duration: { type: "string", default: "6" },
+      },
+    });
+    const outArg = values.out;
+    const htmlOut = outArg.endsWith(".html") ? outArg : path.join(outArg, "index.html");
+    const res = buildMode1CStyleGalleryHtml(htmlOut, {
+      defaultStyle: values.style,
+      title: values.title,
+      durationSec: Number(values.duration) || 6,
+    });
     console.log(JSON.stringify(res, null, 2));
     return;
   }

@@ -11,7 +11,7 @@ import { exportRemotionProject, exportHyperFramesManifest } from "../engine/back
 import { runCatalogBatch } from "../engine/variation.mjs";
 import { closedFormSpring, SHAPE_MORPH_TRANSITIONS, renderShapeMorph } from "../engine/motion.mjs";
 import { extractStyleFromReference } from "../engine/photo_recreate.mjs";
-import { generateLookPreviews, generateStoryboardSheet } from "../engine/preview.mjs";
+import { buildMode1CStyleGalleryHtml, generateLookPreviews, generateStoryboardSheet } from "../engine/preview.mjs";
 import { measureLufs, measureDuckingDb, checkTextOverArt } from "../engine/check.mjs";
 import { SELF_REFERENTIAL_HUDS, VISUAL_GAGS, auditCatalogFacts } from "../engine/variation.mjs";
 import { generatePhotoRecreateHtml } from "../engine/photo_recreate.mjs";
@@ -292,4 +292,31 @@ test("3D style profile mapping, curated 10 STYLES_3D, spring3D, and camera pose 
   assert.equal(spring3D(1), 1);
   const cam = computeBeatCameraPose(1.5, 5.0);
   assert.equal(cam.position.length, 3);
+});
+
+test("buildMode1CStyleGalleryHtml generates self-contained 35-style Mode 1C HTML and CLI documents style-gallery", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-1c-gallery-"));
+  try {
+    const outHtml = path.join(dir, "index.html");
+    const res = buildMode1CStyleGalleryHtml(outHtml, { defaultStyle: "riso" });
+    assert.equal(res.styleCount, 35);
+    assert.equal(res.defaultStyle, "riso");
+    assert.ok(fs.existsSync(outHtml));
+
+    const html = fs.readFileSync(outHtml, "utf8");
+    assert.match(html, /window\.renderAtTime/);
+    assert.match(html, /window\.__ready1c\s*=\s*true/);
+    assert.doesNotMatch(html, /\bexport\s+const\s+STYLE_KITS/);
+    for (const id of Object.keys(STYLE_KITS)) {
+      assert.ok(html.includes(id), `Expected style kit ${id} in generated HTML`);
+    }
+
+    const helpOut = execFileSync("node", ["bin/shotflow.mjs", "--help"], {
+      cwd: path.resolve("."),
+      encoding: "utf8",
+    });
+    assert.match(helpOut, /style-gallery/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
