@@ -814,15 +814,15 @@ export async function prepareLayersProject(inputPath, outDir, options = {}) {
         const blurC = document.createElement("canvas");
         blurC.width = w; blurC.height = h;
         const blurCtx = blurC.getContext("2d");
-        blurCtx.filter = "blur(5px)";
+        blurCtx.filter = "blur(14px)";
         blurCtx.drawImage(bgC, 0, 0);
         const bData = blurCtx.getImageData(0, 0, w, h).data;
         for (let idx = 0; idx < total; idx++) {
           if (hole[idx]) {
             const i4 = idx * 4;
-            bd[i4] = Math.round(bd[i4] * 0.35 + bData[i4] * 0.65);
-            bd[i4 + 1] = Math.round(bd[i4 + 1] * 0.35 + bData[i4 + 1] * 0.65);
-            bd[i4 + 2] = Math.round(bd[i4 + 2] * 0.35 + bData[i4 + 2] * 0.65);
+            bd[i4] = Math.round(bd[i4] * 0.2 + bData[i4] * 0.8);
+            bd[i4 + 1] = Math.round(bd[i4 + 1] * 0.2 + bData[i4 + 1] * 0.8);
+            bd[i4 + 2] = Math.round(bd[i4 + 2] * 0.2 + bData[i4 + 2] * 0.8);
           }
         }
         bgCtx.putImageData(bgImg, 0, 0);
@@ -875,15 +875,16 @@ export async function prepareLayersProject(inputPath, outDir, options = {}) {
             }, true),
           });
           if (layerCount >= 4) {
-            // L3: Emissive / high-luminance energy & rim-light plane (glowing filaments, lanterns, CRT, spirit fire)
+            // L3: Emissive / saturated energy & rim-light plane (excludes neutral-gray upper-sky objects like the moon)
             layerSpecs.push({
               id: "L3_mid_energy", role: "midground", zDepth: 0.52, parallax: 0.70, microMotion: "sway",
-              built: buildLayerCanvas((idx) => {
+              built: buildLayerCanvas((idx, u, v) => {
                 const i4 = idx * 4;
                 const maxC = Math.max(srcData[i4], srcData[i4 + 1], srcData[i4 + 2]) / 255;
                 const minC = Math.min(srcData[i4], srcData[i4 + 1], srcData[i4 + 2]) / 255;
                 const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
-                return smoothstep(0.56, 0.88, maxC * 0.78 + sat * 0.22) * (1 - alpha[idx]);
+                const upperSkyMask = v < 0.32 && sat < 0.22 ? 0 : 1;
+                return smoothstep(0.50, 0.84, maxC * 0.55 + sat * 0.45) * upperSkyMask * (1 - alpha[idx]);
               }, false),
             });
           }
