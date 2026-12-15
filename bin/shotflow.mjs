@@ -13,7 +13,7 @@ import { detectBeats } from "../engine/beats.mjs";
 import { VARIATION_AXES, createVariationPlan, runCatalogBatch } from "../engine/variation.mjs";
 import { compareStyleImages } from "../scripts/compare_style.mjs";
 import { extractStyleFromReference, generatePhotoRecreateHtml } from "../engine/photo_recreate.mjs";
-import { buildMode1CStyleGalleryHtml, exportArtworkTrio, generateLookPreviews, generateStoryboardSheet } from "../engine/preview.mjs";
+import { buildMode1CStyleGalleryHtml, exportArtworkTrio, exportMode1CVideo, generateLookPreviews, generateStoryboardSheet } from "../engine/preview.mjs";
 import { exportRemotionProject, exportHyperFramesManifest } from "../engine/backends.mjs";
 import { assembleSemanticLayers, prepareLayersProject, renderParallaxProject } from "../engine/layers.mjs";
 import { probeWebGLStatus } from "../engine/gpu.mjs";
@@ -38,7 +38,7 @@ Usage:
   shotflow layers <image-or-dir> --out <dir> [--from-spec <spec.json>] [--layers 5] [--size 9:16|16:9|4:5|1:1] [--depth low|medium|high] [--camera orbit-lite|dolly-in|dolly-out|pan-left|pan-right|push-pull] [--particles dust|snow|bokeh|embers|fairy_motes|stars|rain|none] [--fps 60] [--duration 4] [--mask-dir <dir>] [--split-instances]
   shotflow parallax <dir> [--fps 60] [--out-name parallax.mp4] [--audio <bgm.wav|mp3>]
   shotflow export-backend <dir> --backend remotion|hyperframes [--out <dir>]
-  shotflow style-gallery [--out <html-or-dir>] [--style <kit-id>] [--title <title>] [--duration 6]
+  shotflow style-gallery [--out <html-or-dir>] [--style <kit-id>] [--aspect 9:16|1:1|16:9] [--from-spec <beats.json>] [--title <title>] [--duration 6] [--render] [--voice <tts-voice>] [--music <style>] [--no-tts] [--fps 24]
   shotflow check <video.mp4> [--lufs] [--strict-lufs] [--json] [--contact-sheet <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
   shotflow doctor
   shotflow --help
@@ -486,16 +486,51 @@ async function main() {
       options: {
         out: { type: "string", default: "mode1c_gallery/index.html" },
         style: { type: "string", default: "pencil-watercolour" },
+        aspect: { type: "string", default: "9:16" },
+        "from-spec": { type: "string" },
         title: { type: "string" },
-        duration: { type: "string", default: "6" },
+        duration: { type: "string" },
+        render: { type: "boolean", default: false },
+        voice: { type: "string", default: "zh-TW-HsiaoChenNeural" },
+        music: { type: "string", default: "lofi" },
+        "no-tts": { type: "boolean", default: false },
+        fps: { type: "string", default: "24" },
       },
     });
+
+    let beats = null;
+    let specTitle = values.title;
+    if (values["from-spec"]) {
+      const raw = JSON.parse(fs.readFileSync(path.resolve(values["from-spec"]), "utf8"));
+      beats = Array.isArray(raw) ? raw : raw.beats;
+      if (!specTitle && !Array.isArray(raw) && raw.title) specTitle = raw.title;
+    }
+
+    if (values.render) {
+      const outDir = values.out.endsWith(".html") ? path.dirname(values.out) : values.out;
+      const res = await exportMode1CVideo(outDir, {
+        beats,
+        style: values.style,
+        aspect: values.aspect,
+        title: specTitle,
+        voice: values.voice,
+        musicStyle: values.music,
+        noTts: values["no-tts"],
+        fps: Number(values.fps) || 24,
+        chromePath: findChrome(),
+      });
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+
     const outArg = values.out;
     const htmlOut = outArg.endsWith(".html") ? outArg : path.join(outArg, "index.html");
     const res = buildMode1CStyleGalleryHtml(htmlOut, {
       defaultStyle: values.style,
-      title: values.title,
-      durationSec: Number(values.duration) || 6,
+      aspect: values.aspect,
+      title: specTitle,
+      beats,
+      durationSec: values.duration ? Number(values.duration) : undefined,
     });
     console.log(JSON.stringify(res, null, 2));
     return;

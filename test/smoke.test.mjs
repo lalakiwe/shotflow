@@ -294,17 +294,27 @@ test("3D style profile mapping, curated 10 STYLES_3D, spring3D, and camera pose 
   assert.equal(cam.position.length, 3);
 });
 
-test("buildMode1CStyleGalleryHtml generates self-contained 35-style Mode 1C HTML and CLI documents style-gallery", () => {
+test("buildMode1CStyleGalleryHtml generates self-contained 35-style Mode 1C HTML with custom beats, aspect, and CLI", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-1c-gallery-"));
   try {
     const outHtml = path.join(dir, "index.html");
-    const res = buildMode1CStyleGalleryHtml(outHtml, { defaultStyle: "riso" });
+    const customBeats = [
+      { id: "01", title: "Beat One", subtitle: "First narration", motif: "network", start: 0, end: 2.5 },
+      { id: "02", title: "Beat Two", subtitle: "Second narration", motif: "blade", start: 2.5, end: 5.0 },
+    ];
+    const res = buildMode1CStyleGalleryHtml(outHtml, { defaultStyle: "riso", aspect: "9:16", beats: customBeats });
     assert.equal(res.styleCount, 35);
     assert.equal(res.defaultStyle, "riso");
+    assert.equal(res.aspect, "9:16");
+    assert.equal(res.beatCount, 2);
+    assert.equal(res.durationSec, 5);
     assert.ok(fs.existsSync(outHtml));
 
     const html = fs.readFileSync(outHtml, "utf8");
     assert.match(html, /window\.renderAtTime/);
+    assert.match(html, /window\.setAspect/);
+    assert.match(html, /style-swatch/);
+    assert.match(html, /Beat One/);
     assert.match(html, /window\.__ready1c\s*=\s*true/);
     assert.doesNotMatch(html, /\bexport\s+const\s+STYLE_KITS/);
     for (const id of Object.keys(STYLE_KITS)) {
@@ -316,6 +326,7 @@ test("buildMode1CStyleGalleryHtml generates self-contained 35-style Mode 1C HTML
       encoding: "utf8",
     });
     assert.match(helpOut, /style-gallery/);
+    assert.match(helpOut, /--from-spec/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

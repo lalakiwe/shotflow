@@ -8,10 +8,12 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { buildSceneHtml } from "./renderer.mjs";
 import { STYLE_KITS } from "./styles/index.mjs";
+import { synthesizeSceneAudio } from "./tts.mjs";
+import { writeMusicWav } from "./music.mjs";
 
 const ENV_WITH_PATH = {
   ...process.env,
@@ -267,8 +269,11 @@ export async function exportArtworkTrio(htmlPath, outDir, opts = {}) {
 }
 
 /**
- * Build a self-contained Mode 1C interactive HTML with a 35-style STYLE_KITS switcher.
- * Works directly over file:// with zero external network or server dependencies.
+ * Build a self-contained Mode 1C interactive HTML with:
+ * - Categorized 2-column 35-style STYLE_KITS swatch sidebar + search
+ * - Aspect ratio switcher (9:16, 1:1, 16:9) + 9:16 social safe-zone overlay
+ * - Data-driven N-beat procedural renderer (supports custom beats.json or 3-beat showcase)
+ * - Deterministic ?render=1 / navigator.webdriver headless mode + window.renderAtTime(t, total)
  */
 export function buildMode1CStyleGalleryHtml(outPath, opts = {}) {
   const absOut = path.resolve(outPath);
@@ -276,16 +281,63 @@ export function buildMode1CStyleGalleryHtml(outPath, opts = {}) {
 
   const stylesPath = new URL("./styles/index.mjs", import.meta.url);
   const rawStylesCode = fs.readFileSync(stylesPath, "utf8");
-  // Strip ES module exports and escape </script> so it executes cleanly inline on file://
   const inlineStylesCode = rawStylesCode
     .replace(/\bexport\s+/g, "")
     .replace(/<\/script>/gi, "<\\/script>");
 
   const defaultStyle = opts.defaultStyle || "pencil-watercolour";
-  const title = opts.title || "ShotFlow Mode 1C — 35-Style Interactive Gallery";
-  const width = opts.width || 1080;
-  const height = opts.height || 1080;
-  const durationSec = opts.durationSec || 6.0;
+  const defaultAspect = ["9:16", "1:1", "16:9"].includes(opts.aspect) ? opts.aspect : "9:16";
+  const title = opts.title || "ShotFlow Mode 1C — 35-Style Interactive Studio";
+
+  const defaultBeats = [
+    {
+      id: "01",
+      tag: "BEAT 01",
+      title: "風格筆觸與材質層",
+      subtitle: "35 套程序化繪畫工具即時切換，從鉛筆水彩、孔版印刷到刺繡與藍圖。",
+      motif: "network",
+      start: 0.0,
+      end: 2.2
+    },
+    {
+      id: "02",
+      tag: "BEAT 02",
+      title: "三層構圖與動態演進",
+      subtitle: "背景氛圍、主體幾何與前景粒子微動態分層疊加，支援 9:16 / 1:1 / 16:9。",
+      motif: "arch",
+      start: 2.2,
+      end: 4.4
+    },
+    {
+      id: "03",
+      tag: "BEAT 03",
+      title: "音訊同步與無頭錄製",
+      subtitle: "搭配 --from-spec beats.json 與 --render，自動對齊旁白並輸出 -14 LUFS 成片。",
+      motif: "beacon",
+      start: 4.4,
+      end: 6.6
+    }
+  ];
+
+  const rawBeats = Array.isArray(opts.beats) && opts.beats.length > 0 ? opts.beats : defaultBeats;
+  let cursor = 0;
+  const normalizedBeats = rawBeats.map((b, i) => {
+    const start = typeof b.start === "number" ? b.start : Number(cursor.toFixed(3));
+    const dur = typeof b.end === "number" && b.end > start ? b.end - start : (typeof b.durationSec === "number" ? b.durationSec : 3.2);
+    const end = typeof b.end === "number" && b.end > start ? b.end : Number((start + dur).toFixed(3));
+    cursor = end;
+    return {
+      id: String(b.id || String(i + 1).padStart(2, "0")),
+      tag: String(b.tag || `BEAT ${String(i + 1).padStart(2, "0")}`),
+      title: String(b.title || b.headline || `Scene ${i + 1}`),
+      subtitle: String(b.subtitle || b.narration || ""),
+      motif: String(b.motif || ["network", "arch", "blade", "wave", "beacon"][i % 5]),
+      start,
+      end
+    };
+  });
+
+  const durationSec = opts.durationSec || normalizedBeats[normalizedBeats.length - 1]?.end || 6.6;
 
   const esc = (s) =>
     String(s ?? "")
@@ -295,29 +347,30 @@ export function buildMode1CStyleGalleryHtml(outPath, opts = {}) {
       .replace(/"/g, "&quot;");
 
   const html = `<!doctype html>
-<html lang="en">
+<html lang="zh-Hant">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>${esc(title)}</title>
 <style>
   :root {
-    --bg: #0b0f17;
-    --panel: #111827;
-    --border: rgba(148, 163, 184, 0.18);
-    --text: #e2e8f0;
-    --muted: #94a3b8;
-    --accent: #38bdf8;
+    --bg: #0f1117;
+    --panel: #161922;
+    --card: #1e2330;
+    --card-hover: #272d3d;
+    --border: rgba(245, 208, 123, 0.16);
+    --text: #f1ece1;
+    --muted: #9aa3b2;
+    --accent: #f5d07b;
+    --accent-2: #38bdf8;
   }
   * { box-sizing: border-box; }
   html, body {
-    margin: 0;
-    padding: 0;
-    width: 100%;
-    height: 100%;
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
     background: var(--bg);
     color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: "PingFang TC", "Noto Sans TC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     overflow: hidden;
   }
   .layout {
@@ -330,53 +383,153 @@ export function buildMode1CStyleGalleryHtml(outPath, opts = {}) {
     grid-template-columns: 1fr;
   }
   body.headless .sidebar,
-  body.headless .hud {
+  body.headless .hud,
+  body.headless .topbar,
+  body.headless .safe-zone-overlay {
     display: none !important;
   }
+  body.headless .stage-wrap {
+    padding: 0;
+    background: #000;
+  }
+  body.headless canvas#stage {
+    border-radius: 0;
+    box-shadow: none;
+    width: 100vw;
+    height: 100vh;
+    max-width: 100vw;
+    max-height: 100vh;
+    object-fit: contain;
+  }
+  .main-col {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+    background: radial-gradient(circle at center, #1b2232 0%, #0b0e14 100%);
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 18px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    background: rgba(15, 17, 23, 0.72);
+    backdrop-filter: blur(8px);
+    gap: 12px;
+    z-index: 4;
+  }
+  .topbar-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .pill-btn {
+    background: var(--card);
+    color: var(--text);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 7px;
+    padding: 5px 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.14s;
+  }
+  .pill-btn:hover { background: var(--card-hover); }
+  .pill-btn.active {
+    background: rgba(245, 208, 123, 0.18);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
   .stage-wrap {
+    position: relative;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px 20px 84px;
+    overflow: hidden;
+  }
+  .canvas-frame {
     position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: radial-gradient(circle at center, #172033 0%, #090d14 100%);
-    padding: 20px;
-    overflow: hidden;
+    max-width: 100%;
+    max-height: 100%;
   }
   canvas#stage {
     max-width: 100%;
-    max-height: 100%;
-    aspect-ratio: ${width} / ${height};
+    max-height: calc(100vh - 140px);
     border-radius: 14px;
-    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(245, 208, 123, 0.16);
     background: #fff;
+    display: block;
+  }
+  .safe-zone-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: 14px;
+    display: none;
+  }
+  .safe-zone-overlay.visible { display: block; }
+  .safe-zone-inner {
+    position: absolute;
+    top: 11%;
+    bottom: 18%;
+    left: 6%;
+    right: 13%;
+    border: 1.5px dashed rgba(56, 189, 248, 0.72);
+    border-radius: 8px;
+  }
+  .safe-zone-inner::after {
+    content: "9:16 SOCIAL SAFE ZONE";
+    position: absolute;
+    top: -18px;
+    left: 0;
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: rgba(56, 189, 248, 0.9);
   }
   .hud {
     position: absolute;
-    left: 28px;
-    right: 28px;
-    bottom: 24px;
+    left: 22px;
+    right: 22px;
+    bottom: 16px;
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     padding: 10px 14px;
     border-radius: 12px;
-    background: rgba(15, 23, 42, 0.86);
+    background: rgba(22, 25, 34, 0.88);
     border: 1px solid var(--border);
     backdrop-filter: blur(10px);
+    z-index: 4;
   }
   .hud button {
-    background: #1e293b;
+    background: var(--card);
     color: var(--text);
-    border: 1px solid var(--border);
+    border: 1px solid rgba(148, 163, 184, 0.22);
     border-radius: 8px;
     padding: 6px 12px;
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 600;
     cursor: pointer;
   }
   .hud button.primary {
     background: var(--accent);
-    color: #082f49;
+    color: #1c160c;
     border-color: transparent;
   }
   .hud input[type="range"] {
@@ -384,11 +537,17 @@ export function buildMode1CStyleGalleryHtml(outPath, opts = {}) {
     accent-color: var(--accent);
     cursor: pointer;
   }
+  .hud .beat-lbl {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--accent-2);
+    min-width: 72px;
+  }
   .hud .time-lbl {
     font-variant-numeric: tabular-nums;
     font-size: 12px;
     color: var(--muted);
-    min-width: 78px;
+    min-width: 88px;
     text-align: right;
   }
   .sidebar {
@@ -400,75 +559,121 @@ export function buildMode1CStyleGalleryHtml(outPath, opts = {}) {
     overflow: hidden;
   }
   .sidebar-head {
-    padding: 16px;
-    border-bottom: 1px solid var(--border);
+    padding: 14px 14px 10px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.14);
   }
-  .sidebar-head h1 {
-    margin: 0 0 4px;
-    font-size: 15px;
+  .sidebar-title-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+  .sidebar-title-row h1 {
+    margin: 0;
+    font-size: 14px;
     font-weight: 700;
-    letter-spacing: 0.01em;
+    color: var(--accent);
   }
-  .sidebar-head p {
-    margin: 0 0 12px;
-    font-size: 12px;
+  .sidebar-title-row span {
+    font-size: 11px;
     color: var(--muted);
+    font-family: monospace;
   }
   .search-box {
     width: 100%;
-    padding: 8px 10px;
+    padding: 7px 10px;
     border-radius: 8px;
-    border: 1px solid var(--border);
-    background: #0b1220;
+    border: 1px solid rgba(245, 208, 123, 0.22);
+    background: #0d1017;
     color: var(--text);
-    font-size: 13px;
+    font-size: 12.5px;
     outline: none;
   }
-  .search-box:focus {
-    border-color: var(--accent);
-  }
+  .search-box:focus { border-color: var(--accent); }
   .style-list {
     flex: 1;
     overflow-y: auto;
-    padding: 10px;
+    padding: 10px 12px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .cat-group {
     display: flex;
     flex-direction: column;
     gap: 6px;
   }
-  .style-item {
+  .cat-title {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .style-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .style-card {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 3px;
-    width: 100%;
-    text-align: left;
-    padding: 9px 11px;
-    border-radius: 9px;
-    border: 1px solid transparent;
-    background: rgba(30, 41, 59, 0.45);
+    gap: 5px;
+    padding: 6px;
+    border-radius: 10px;
+    border: 1px solid rgba(245, 208, 123, 0.14);
+    background: var(--card);
     color: var(--text);
     cursor: pointer;
-    transition: background 0.14s, border-color 0.14s;
+    text-align: left;
+    transition: border-color 0.14s, background 0.14s, transform 0.1s;
   }
-  .style-item:hover {
-    background: rgba(51, 65, 85, 0.7);
+  .style-card:hover {
+    background: var(--card-hover);
+    border-color: rgba(245, 208, 123, 0.45);
   }
-  .style-item.active {
-    background: rgba(56, 189, 248, 0.16);
+  .style-card.active {
+    background: rgba(245, 208, 123, 0.14);
     border-color: var(--accent);
+    box-shadow: 0 0 0 1px rgba(245, 208, 123, 0.3);
   }
-  .style-item .name {
-    font-size: 13px;
-    font-weight: 600;
+  .style-swatch {
+    width: 100%;
+    height: 30px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    position: relative;
+    overflow: hidden;
   }
-  .style-item .meta {
+  .style-swatch-dot {
+    position: absolute;
+    right: 6px;
+    bottom: 5px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.35);
+  }
+  .style-card-name {
     font-size: 11px;
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .style-card-id {
+    font-size: 9.5px;
     color: var(--muted);
+    font-family: monospace;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   @media (max-width: 860px) {
     .layout {
       grid-template-columns: 1fr;
-      grid-template-rows: 1fr 260px;
+      grid-template-rows: 1fr 290px;
     }
     .sidebar {
       border-left: none;
@@ -479,20 +684,39 @@ export function buildMode1CStyleGalleryHtml(outPath, opts = {}) {
 </head>
 <body>
 <div class="layout">
-  <div class="stage-wrap">
-    <canvas id="stage" width="${width}" height="${height}"></canvas>
+  <div class="main-col">
+    <div class="topbar">
+      <div class="topbar-title">${esc(title)}</div>
+      <div class="topbar-actions">
+        <button class="pill-btn" data-aspect="9:16">9:16</button>
+        <button class="pill-btn" data-aspect="1:1">1:1</button>
+        <button class="pill-btn" data-aspect="16:9">16:9</button>
+        <button class="pill-btn" id="safeZoneBtn">Safe Zone</button>
+      </div>
+    </div>
+    <div class="stage-wrap">
+      <div class="canvas-frame">
+        <canvas id="stage"></canvas>
+        <div id="safeZoneOverlay" class="safe-zone-overlay">
+          <div class="safe-zone-inner"></div>
+        </div>
+      </div>
+    </div>
     <div class="hud">
       <button id="playBtn" class="primary">Pause</button>
       <button id="restartBtn">Restart</button>
+      <span id="beatLbl" class="beat-lbl">Beat 1 / ${normalizedBeats.length}</span>
       <input id="scrubber" type="range" min="0" max="${durationSec}" step="0.02" value="0" />
       <span id="timeLbl" class="time-lbl">0.00s / ${durationSec.toFixed(2)}s</span>
     </div>
   </div>
   <aside class="sidebar">
     <div class="sidebar-head">
-      <h1>${esc(title)}</h1>
-      <p id="styleCountLbl">35 Procedural Style Kits · Mode 1C</p>
-      <input id="searchBox" class="search-box" type="search" placeholder="Search 35 styles (e.g. riso, sumi-e, pixel)..." />
+      <div class="sidebar-title-row">
+        <h1>35 種視覺風格</h1>
+        <span id="styleCountLbl">35 / 35</span>
+      </div>
+      <input id="searchBox" class="search-box" type="search" placeholder="搜尋風格 (例: riso, sumi-e, embroidery)..." />
     </div>
     <div id="styleList" class="style-list"></div>
   </aside>
@@ -503,23 +727,83 @@ ${inlineStylesCode}
 </script>
 <script>
 (() => {
-  if (navigator.webdriver) {
+  const URL_PARAMS = new URLSearchParams(window.location.search);
+  const IS_HEADLESS = URL_PARAMS.get("render") === "1" || navigator.webdriver;
+  if (IS_HEADLESS) {
     document.body.classList.add("headless");
   }
 
-  const W = ${width};
-  const H = ${height};
-  const TOTAL_DUR = ${durationSec};
+  const ASPECTS = {
+    "9:16": { w: 720, h: 1280 },
+    "1:1":  { w: 1080, h: 1080 },
+    "16:9": { w: 1280, h: 720 }
+  };
+
+  let activeAspect = ASPECTS[URL_PARAMS.get("aspect")] ? URL_PARAMS.get("aspect") : ${JSON.stringify(defaultAspect)};
+  let W = ASPECTS[activeAspect].w;
+  let H = ASPECTS[activeAspect].h;
+
+  const BEATS = ${JSON.stringify(normalizedBeats)};
+  const TOTAL_DUR = ${Number(durationSec.toFixed(3))};
+  const MORPH_SEC = 0.45;
+
   const canvas = document.getElementById("stage");
   const ctx = canvas.getContext("2d");
 
-  const DARK_STYLES = new Set([
-    "chalkboard",
-    "scratchboard",
-    "cyanotype-blueprint",
-    "pixel",
-    "low-poly-3d"
-  ]);
+  function applyCanvasSize() {
+    W = ASPECTS[activeAspect].w;
+    H = ASPECTS[activeAspect].h;
+    canvas.width = W;
+    canvas.height = H;
+    canvas.style.aspectRatio = W + " / " + H;
+    document.querySelectorAll("[data-aspect]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.aspect === activeAspect);
+    });
+  }
+
+  const STYLE_META = {
+    "crosshatch": { cat: "ink", bg1: "#F6ECD9", bg2: "#E8D7BC", accent: "#3B2F2F" },
+    "sketchbook": { cat: "ink", bg1: "#FAF6EE", bg2: "#EFE8D8", accent: "#4B5563" },
+    "pencil-watercolour": { cat: "ink", bg1: "#FBF7EF", bg2: "#F0E6D2", accent: "#0F766E" },
+    "ink-line-wash": { cat: "ink", bg1: "#F7F1E3", bg2: "#E9DFCA", accent: "#1E293B" },
+    "folk-tale-storybook": { cat: "ink", bg1: "#F4E8D1", bg2: "#E5D0AD", accent: "#B45309" },
+    "storybook": { cat: "ink", bg1: "#FFF8EC", bg2: "#F3E4CC", accent: "#BE123C" },
+    "sumi-e": { cat: "ink", bg1: "#F4EFE6", bg2: "#E7DFD0", accent: "#18181B" },
+    "ballpoint": { cat: "ink", bg1: "#F7F8FA", bg2: "#EBEEF4", accent: "#1E3A8A" },
+    "coloured-pencil": { cat: "ink", bg1: "#FAF5EA", bg2: "#EFE6D5", accent: "#D97706" },
+    "crayon": { cat: "ink", bg1: "#FFF9EE", bg2: "#F4EBD9", accent: "#EA580C" },
+    "charcoal-erasure": { cat: "ink", bg1: "#44403C", bg2: "#292524", accent: "#E7E5E4", dark: true },
+    "chalkboard": { cat: "ink", bg1: "#23352C", bg2: "#18261F", accent: "#F8F6EE", dark: true },
+    "stipple": { cat: "ink", bg1: "#FAF6ED", bg2: "#EDE4D3", accent: "#27272A" },
+    "single-line-engraving": { cat: "ink", bg1: "#F5EFE2", bg2: "#E8DEC9", accent: "#2A2420" },
+    "scratchboard": { cat: "ink", bg1: "#141416", bg2: "#0B0B0D", accent: "#F6EFE2", dark: true },
+    "riso": { cat: "craft", bg1: "#F6EFE2", bg2: "#EBE0CB", accent: "#E11D48" },
+    "woodcut-ukiyo-e": { cat: "craft", bg1: "#F3EAD5", bg2: "#E4D4B5", accent: "#1D4ED8" },
+    "newsprint-halftone": { cat: "craft", bg1: "#E6DFCE", bg2: "#D7CEBA", accent: "#111827" },
+    "cut-paper-collage": { cat: "craft", bg1: "#EFE7D6", bg2: "#DFD3BC", accent: "#047857" },
+    "paper-craft": { cat: "craft", bg1: "#F2ECE1", bg2: "#E2D9C8", accent: "#D97706" },
+    "embroidery": { cat: "craft", bg1: "#F4ECDD", bg2: "#E4D4B9", accent: "#B91C1C" },
+    "vintage-scrapbook": { cat: "craft", bg1: "#DFCFB2", bg2: "#CBB692", accent: "#78350F" },
+    "cyanotype-blueprint": { cat: "craft", bg1: "#163D6B", bg2: "#0E294B", accent: "#E8F4FF", dark: true },
+    "toy-brick": { cat: "craft", bg1: "#EDF2F7", bg2: "#DCE5EF", accent: "#DC2626" },
+    "painted-oil": { cat: "paint3d", bg1: "#D9CEB8", bg2: "#BBAE95", accent: "#7C2D12" },
+    "mid-century-gouache": { cat: "paint3d", bg1: "#F5ECD8", bg2: "#E6D9BE", accent: "#0D9488" },
+    "broken-colour": { cat: "paint3d", bg1: "#EAE4D5", bg2: "#D7CEBA", accent: "#4F46E5" },
+    "dream-glaze": { cat: "paint3d", bg1: "#2D2340", bg2: "#513A5E", accent: "#FDE8FF", dark: true },
+    "marker-comic": { cat: "paint3d", bg1: "#FFFFFF", bg2: "#F2F0EC", accent: "#EF4444" },
+    "rubber-hose": { cat: "paint3d", bg1: "#ECE3CE", bg2: "#D8CCB2", accent: "#18181B" },
+    "flat-vector": { cat: "paint3d", bg1: "#F8FAFC", bg2: "#E2E8F0", accent: "#2563EB" },
+    "math": { cat: "paint3d", bg1: "#0F111A", bg2: "#090B10", accent: "#58C4DD", dark: true },
+    "pixel": { cat: "paint3d", bg1: "#1B1E2E", bg2: "#121420", accent: "#38BDF8", dark: true },
+    "isometric": { cat: "paint3d", bg1: "#FAFBFD", bg2: "#EDF1F7", accent: "#0284C7" },
+    "low-poly-3d": { cat: "paint3d", bg1: "#162238", bg2: "#0E1524", accent: "#F472B6", dark: true }
+  };
+
+  const CATEGORIES = [
+    { id: "ink", title: "INK · 筆繪與墨線" },
+    { id: "craft", title: "CRAFT · 手作與版畫" },
+    { id: "paint3d", title: "PAINT & 3D · 色彩與立體" }
+  ];
 
   const PALETTES = {
     light: {
@@ -527,22 +811,21 @@ ${inlineStylesCode}
       primary: "#0f766e",
       secondary: "#d97706",
       accent: "#be123c",
-      soft: "rgba(15, 118, 110, 0.22)",
-      soft2: "rgba(217, 119, 6, 0.22)"
+      pillBg: "rgba(255, 252, 245, 0.78)"
     },
     dark: {
       ink: "#f8fafc",
       primary: "#38bdf8",
       secondary: "#fbbf24",
       accent: "#f472b6",
-      soft: "rgba(56, 189, 248, 0.25)",
-      soft2: "rgba(251, 191, 36, 0.25)"
+      pillBg: "rgba(15, 23, 42, 0.74)"
     }
   };
 
-  const urlParams = new URLSearchParams(window.location.search);
-  const requestedStyle = urlParams.get("style");
-  let activeStyleId = STYLE_KITS[requestedStyle] ? requestedStyle : (STYLE_KITS[${JSON.stringify(defaultStyle)}] ? ${JSON.stringify(defaultStyle)} : Object.keys(STYLE_KITS)[0]);
+  const requestedStyle = URL_PARAMS.get("style");
+  let activeStyleId = STYLE_KITS[requestedStyle]
+    ? requestedStyle
+    : (STYLE_KITS[${JSON.stringify(defaultStyle)}] ? ${JSON.stringify(defaultStyle)} : Object.keys(STYLE_KITS)[0]);
 
   function slicePolyline(points, progress) {
     const p = clamp(progress, 0, 1);
@@ -574,7 +857,7 @@ ${inlineStylesCode}
     } else if (typeof kit.crayonLine === "function") {
       kit.crayonLine(ctx, pts, color, 1, boil);
     } else if (typeof kit.brushStroke === "function") {
-      kit.brushStroke(ctx, pts, color, 1, lw * 1.5);
+      kit.brushStroke(ctx, pts, color, 1, lw * 1.4);
     } else {
       ctx.strokeStyle = color;
       ctx.lineWidth = lw;
@@ -588,7 +871,7 @@ ${inlineStylesCode}
     ctx.restore();
   }
 
-  function drawAdaptiveWash(kit, x, y, rx, ry, color, alpha, seed) {
+  function drawAdaptiveWash(kit, x, y, rx, ry, color, alpha) {
     ctx.save();
     if (typeof kit.washBlob === "function") {
       ctx.globalAlpha = alpha;
@@ -597,10 +880,10 @@ ${inlineStylesCode}
       ctx.globalAlpha = alpha;
       kit.halftoneRect(ctx, x - rx, y - ry, rx * 2, ry * 2, color, 8, 0.26, 1.5, 1.0);
     } else if (typeof kit.pixelRect === "function") {
-      ctx.globalAlpha = Math.min(1, alpha + 0.2);
+      ctx.globalAlpha = Math.min(1, alpha + 0.18);
       kit.pixelRect(ctx, x - rx * 0.7, y - ry * 0.7, rx * 1.4, ry * 1.4, color, 10);
     } else if (typeof kit.polyTriangle === "function") {
-      ctx.globalAlpha = Math.min(1, alpha + 0.25);
+      ctx.globalAlpha = Math.min(1, alpha + 0.22);
       kit.polyTriangle(ctx, [x, y - ry], [x + rx, y + ry * 0.7], [x - rx, y + ry * 0.7], color, 1);
     } else {
       ctx.globalAlpha = alpha;
@@ -612,14 +895,133 @@ ${inlineStylesCode}
     ctx.restore();
   }
 
-  function drawScene(t, dur) {
-    const kit = getStyleKit(activeStyleId);
-    const isDark = DARK_STYLES.has(kit.id);
-    const pal = isDark ? PALETTES.dark : PALETTES.light;
-    const progress = clamp(t / dur, 0, 1);
-    const boil = Math.floor(t * 8) % 3;
+  function wrapLines(text, maxWidth, font) {
+    if (!text) return [];
+    ctx.save();
+    ctx.font = font;
+    const chars = Array.from(text);
+    const lines = [];
+    let cur = "";
+    for (const ch of chars) {
+      const next = cur + ch;
+      if (ctx.measureText(next).width > maxWidth && cur.length > 0) {
+        lines.push(cur);
+        cur = ch;
+      } else {
+        cur = next;
+      }
+    }
+    if (cur) lines.push(cur);
+    ctx.restore();
+    return lines;
+  }
 
-    ctx.clearRect(0, 0, W, H);
+  function drawMotif(kit, motif, pal, p, t, boil, cx, cy, unit) {
+    const e = easeOutExpo(p);
+    if (e <= 0.01) return;
+
+    // Secondary micro-motion drift
+    const floatY = Math.sin(t * 2.1) * unit * 0.025;
+    const pulse = 1 + Math.sin(t * 3.0) * 0.035;
+
+    if (motif === "network") {
+      const nodes = [
+        [cx, cy - unit * 0.34 + floatY],
+        [cx - unit * 0.34, cy + unit * 0.05 - floatY],
+        [cx + unit * 0.34, cy + unit * 0.05 + floatY],
+        [cx - unit * 0.2, cy + unit * 0.36],
+        [cx + unit * 0.2, cy + unit * 0.36]
+      ];
+      drawAdaptiveWash(kit, cx, cy, unit * 0.48 * e, unit * 0.42 * e, pal.primary, 0.16 * e);
+      const edges = [[0,1],[0,2],[1,2],[1,3],[2,4],[3,4],[0,3],[0,4]];
+      for (let i = 0; i < edges.length; i++) {
+        const [a, b] = edges[i];
+        const segP = clamp((e - i * 0.05) / 0.55, 0, 1);
+        if (segP > 0) {
+          drawAdaptiveStroke(kit, slicePolyline([nodes[a], nodes[b]], segP), pal.ink, 3.5, boil + i);
+        }
+      }
+      for (let i = 0; i < nodes.length; i++) {
+        const [nx, ny] = nodes[i];
+        const r = (i === 0 ? unit * 0.1 : unit * 0.065) * springOut(e) * (i === 0 ? pulse : 1);
+        drawAdaptiveWash(kit, nx, ny, r, r, i === 0 ? pal.accent : pal.secondary, 0.34 * e);
+        const ring = [];
+        for (let k = 0; k <= 16; k++) {
+          const ang = (k / 16) * Math.PI * 2;
+          ring.push([nx + Math.cos(ang) * r, ny + Math.sin(ang) * r]);
+        }
+        drawAdaptiveStroke(kit, slicePolyline(ring, e), pal.ink, 3, boil + 20 + i);
+      }
+    } else if (motif === "blade") {
+      drawAdaptiveWash(kit, cx, cy, unit * 0.52 * e, unit * 0.46 * e, pal.accent, 0.16 * e);
+      const slash = slicePolyline([
+        [cx - unit * 0.44, cy + unit * 0.36],
+        [cx - unit * 0.08, cy - unit * 0.02 + floatY],
+        [cx + unit * 0.44, cy - unit * 0.42]
+      ], e);
+      drawAdaptiveStroke(kit, slash, pal.accent, 6, boil + 10);
+      const arc = [];
+      for (let i = 0; i <= 18; i++) {
+        const a = -0.7 + (i / 18) * 2.4;
+        arc.push([cx + Math.cos(a) * unit * 0.36 * pulse, cy + Math.sin(a) * unit * 0.36 * pulse]);
+      }
+      drawAdaptiveStroke(kit, slicePolyline(arc, e), pal.primary, 4, boil + 30);
+      const crest = slicePolyline([
+        [cx - unit * 0.25, cy - unit * 0.25],
+        [cx, cy - unit * 0.42],
+        [cx + unit * 0.25, cy - unit * 0.25],
+        [cx, cy + unit * 0.25],
+        [cx - unit * 0.25, cy - unit * 0.25]
+      ], e);
+      drawAdaptiveStroke(kit, crest, pal.ink, 3.5, boil + 50);
+    } else if (motif === "wave") {
+      drawAdaptiveWash(kit, cx, cy + unit * 0.1, unit * 0.55 * e, unit * 0.34 * e, pal.primary, 0.18 * e);
+      for (let w = 0; w < 3; w++) {
+        const pts = [];
+        const baseY = cy - unit * 0.14 + w * unit * 0.18;
+        for (let i = 0; i <= 12; i++) {
+          const px = cx - unit * 0.45 + (i / 12) * unit * 0.9;
+          const py = baseY + Math.sin(i * 0.75 + t * 2.4 + w) * unit * 0.06;
+          pts.push([px, py]);
+        }
+        drawAdaptiveStroke(kit, slicePolyline(pts, e), w === 1 ? pal.accent : pal.ink, 4, boil + w * 12);
+      }
+    } else {
+      // "arch" or "beacon"
+      drawAdaptiveWash(kit, cx, cy - unit * 0.06, unit * 0.45 * e, unit * 0.48 * e, pal.secondary, 0.18 * e);
+      const arch = slicePolyline([
+        [cx - unit * 0.28, cy + unit * 0.38],
+        [cx - unit * 0.28, cy - unit * 0.06],
+        [cx - unit * 0.16, cy - unit * 0.28],
+        [cx, cy - unit * 0.36],
+        [cx + unit * 0.16, cy - unit * 0.28],
+        [cx + unit * 0.28, cy - unit * 0.06],
+        [cx + unit * 0.28, cy + unit * 0.38]
+      ], e);
+      drawAdaptiveStroke(kit, arch, pal.ink, 5, boil + 15);
+      const sunR = unit * 0.14 * springOut(e) * pulse;
+      const sunPts = [];
+      for (let i = 0; i <= 18; i++) {
+        const a = (i / 18) * Math.PI * 2;
+        sunPts.push([cx + Math.cos(a) * sunR, cy - unit * 0.12 + floatY + Math.sin(a) * sunR]);
+      }
+      drawAdaptiveStroke(kit, slicePolyline(sunPts, e), pal.accent, 4, boil + 35);
+      if (typeof kit.hatchBox === "function") {
+        ctx.save();
+        ctx.globalAlpha = 0.42 * e;
+        kit.hatchBox(ctx, cx - unit * 0.22, cy + unit * 0.04, unit * 0.44, unit * 0.28, 14, boil, pal.primary);
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawBeatFrame(kit, beat, localT, dur, t, boil) {
+    const meta = STYLE_META[kit.id] || {};
+    const isDark = Boolean(meta.dark);
+    const pal = isDark ? PALETTES.dark : PALETTES.light;
+    const p = clamp(localT / Math.max(0.2, dur), 0, 1);
+
+    // Layer 1: Background + atmospheric horizon
     if (typeof kit.drawBackground === "function") {
       kit.drawBackground(ctx, W, H);
     } else {
@@ -627,128 +1029,200 @@ ${inlineStylesCode}
       ctx.fillRect(0, 0, W, H);
     }
 
-    // Beat 1 (0.0 - 0.35): Atmospheric washes & horizon
-    const b1 = easeOutExpo(clamp(progress / 0.35, 0, 1));
-    if (b1 > 0.01) {
-      drawAdaptiveWash(kit, W * 0.5, H * 0.34, 240 * b1, 170 * b1, pal.primary, 0.22 * b1, 11 + boil);
-      drawAdaptiveWash(kit, W * 0.34, H * 0.62, 210 * b1, 130 * b1, pal.secondary, 0.24 * b1, 23 + boil);
-      drawAdaptiveWash(kit, W * 0.68, H * 0.64, 190 * b1, 120 * b1, pal.accent, 0.18 * b1, 37 + boil);
+    const unit = Math.min(W, H) * 0.56;
+    const cx = W * 0.5;
+    const cy = H * (W < H ? 0.43 : 0.46);
 
-      const horizon = slicePolyline([
-        [W * 0.1, H * 0.68],
-        [W * 0.32, H * 0.64],
-        [W * 0.52, H * 0.67],
-        [W * 0.74, H * 0.63],
-        [W * 0.9, H * 0.68]
-      ], b1);
-      drawAdaptiveStroke(kit, horizon, pal.ink, 4, 101 + boil);
+    const b1 = clamp(p / 0.35, 0, 1);
+    drawAdaptiveWash(kit, cx - unit * 0.35, cy - unit * 0.22, unit * 0.45 * b1, unit * 0.32 * b1, pal.primary, 0.14 * b1);
+    drawAdaptiveWash(kit, cx + unit * 0.35, cy + unit * 0.24, unit * 0.42 * b1, unit * 0.28 * b1, pal.secondary, 0.14 * b1);
+
+    const horizonY = cy + unit * 0.42;
+    const horizon = slicePolyline([
+      [W * 0.08, horizonY],
+      [W * 0.3, horizonY - unit * 0.05],
+      [W * 0.52, horizonY + unit * 0.02],
+      [W * 0.74, horizonY - unit * 0.04],
+      [W * 0.92, horizonY]
+    ], easeOutExpo(b1));
+    drawAdaptiveStroke(kit, horizon, pal.ink, 3, boil + 3);
+
+    // Layer 2: Hero Motif
+    const b2 = clamp((p - 0.12) / 0.65, 0, 1);
+    drawMotif(kit, beat.motif, pal, b2, t, boil, cx, cy, unit);
+
+    // Ambient drifting motes (secondary micro-motion)
+    ctx.save();
+    for (let i = 0; i < 10; i++) {
+      const mx = W * (0.1 + hash2(i, 1, 7) * 0.8) + Math.sin(t * 1.4 + i) * 14;
+      const my = H * (0.14 + hash2(i, 2, 13) * 0.62) + Math.cos(t * 1.1 + i * 2) * 12;
+      ctx.globalAlpha = 0.25 + 0.2 * Math.sin(t * 2 + i);
+      ctx.fillStyle = i % 2 === 0 ? pal.accent : pal.primary;
+      ctx.beginPath();
+      ctx.arc(mx, my, 2.5 + (i % 3), 0, Math.PI * 2);
+      ctx.fill();
     }
+    ctx.restore();
 
-    // Beat 2 (0.28 - 0.72): Architectural / organic focal forms
-    const b2 = easeOutExpo(clamp((progress - 0.28) / 0.44, 0, 1));
-    if (b2 > 0.01) {
-      const archPts = slicePolyline([
-        [W * 0.34, H * 0.66],
-        [W * 0.34, H * 0.38],
-        [W * 0.42, H * 0.25],
-        [W * 0.5, H * 0.21],
-        [W * 0.58, H * 0.25],
-        [W * 0.66, H * 0.38],
-        [W * 0.66, H * 0.66]
-      ], b2);
-      drawAdaptiveStroke(kit, archPts, pal.ink, 5, 202 + boil);
-
-      // Sun / Orbital crest
-      const sunR = 72 * springOut(b2);
-      const sunPts = [];
-      const steps = 20;
-      for (let i = 0; i <= steps; i++) {
-        const a = (i / steps) * Math.PI * 2;
-        sunPts.push([W * 0.5 + Math.cos(a) * sunR, H * 0.36 + Math.sin(a) * sunR]);
-      }
-      drawAdaptiveStroke(kit, slicePolyline(sunPts, b2), pal.accent, 4, 303 + boil);
-
-      // Hatching / detail accents if supported
-      if (typeof kit.hatchBox === "function") {
-        ctx.save();
-        ctx.globalAlpha = 0.45 * b2;
-        kit.hatchBox(ctx, W * 0.37, H * 0.46, W * 0.26, H * 0.18, 14, boil, pal.primary);
-        ctx.restore();
-      }
-    }
-
-    // Beat 3 (0.65 - 1.0): Foreground flourish & typography badge
-    const b3 = easeOutExpo(clamp((progress - 0.65) / 0.35, 0, 1));
+    // Layer 3: Typography & Beat Header inside safe zone
+    const b3 = easeOutExpo(clamp((p - 0.08) / 0.35, 0, 1));
     if (b3 > 0.01) {
-      const wave = slicePolyline([
-        [W * 0.14, H * 0.77],
-        [W * 0.28, H * 0.73],
-        [W * 0.46, H * 0.79],
-        [W * 0.64, H * 0.74],
-        [W * 0.86, H * 0.77]
-      ], b3);
-      drawAdaptiveStroke(kit, wave, pal.primary, 4, 505 + boil);
-
-      // Subtle style stamp inside the canvas
       ctx.save();
       ctx.globalAlpha = b3;
-      ctx.fillStyle = pal.ink;
-      ctx.font = "700 28px -apple-system, BlinkMacSystemFont, sans-serif";
+      const padX = W * 0.09;
+      const topY = H * (W < H ? 0.11 : 0.1);
+
+      // Top style + beat badge
+      ctx.fillStyle = pal.accent;
+      ctx.font = "700 " + Math.round(W * 0.028) + "px -apple-system, BlinkMacSystemFont, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(kit.label.toUpperCase(), W * 0.5, H * 0.11);
-      ctx.font = "500 16px -apple-system, BlinkMacSystemFont, sans-serif";
-      ctx.globalAlpha = 0.72 * b3;
-      ctx.fillText("MODE 1C · " + kit.id + " · " + (kit.mediumOrder || []).join(" → "), W * 0.5, H * 0.145);
+      ctx.fillText(beat.tag + " · " + kit.label, W * 0.5, topY);
+
+      // Bottom narration card
+      const titleFont = "700 " + Math.round(Math.min(W, H) * 0.05) + "px 'PingFang TC', 'Noto Sans TC', sans-serif";
+      const subFont = "500 " + Math.round(Math.min(W, H) * 0.032) + "px 'PingFang TC', 'Noto Sans TC', sans-serif";
+      const maxTextW = W - padX * 2.4;
+      const subLines = wrapLines(beat.subtitle, maxTextW, subFont).slice(0, 3);
+      const cardH = Math.round(Math.min(W, H) * (0.11 + subLines.length * 0.048));
+      const cardY = H - cardH - H * (W < H ? 0.14 : 0.09);
+
+      ctx.fillStyle = pal.pillBg;
+      ctx.beginPath();
+      ctx.roundRect(padX, cardY, W - padX * 2, cardH, 14);
+      ctx.fill();
+      ctx.strokeStyle = isDark ? "rgba(248,250,252,0.18)" : "rgba(30,41,59,0.14)";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = pal.ink;
+      ctx.font = titleFont;
+      ctx.textAlign = "center";
+      ctx.fillText(beat.title, W * 0.5, cardY + Math.round(Math.min(W, H) * 0.062));
+
+      ctx.font = subFont;
+      ctx.globalAlpha = 0.85 * b3;
+      subLines.forEach((line, idx) => {
+        ctx.fillText(line, W * 0.5, cardY + Math.round(Math.min(W, H) * (0.112 + idx * 0.046)));
+      });
       ctx.restore();
     }
   }
 
-  let currentTime = TOTAL_DUR;
-  let playing = !navigator.webdriver;
+  function findBeatAt(t) {
+    for (let i = 0; i < BEATS.length; i++) {
+      if (t <= BEATS[i].end || i === BEATS.length - 1) {
+        return { index: i, beat: BEATS[i], local: Math.max(0, t - BEATS[i].start), dur: Math.max(0.2, BEATS[i].end - BEATS[i].start) };
+      }
+    }
+    return { index: 0, beat: BEATS[0], local: 0, dur: 1 };
+  }
+
+  function drawScene(t) {
+    const kit = getStyleKit(activeStyleId);
+    const boil = Math.floor(t * 8) % 3;
+    const state = findBeatAt(t);
+    ctx.clearRect(0, 0, W, H);
+    drawBeatFrame(kit, state.beat, state.local, state.dur, t, boil);
+
+    if (state.index > 0 && state.local < MORPH_SEC) {
+      const alpha = 1 - clamp(state.local / MORPH_SEC, 0, 1);
+      if (alpha > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.35;
+        const prev = BEATS[state.index - 1];
+        drawBeatFrame(kit, prev, prev.end - prev.start, prev.end - prev.start, t, boil);
+        ctx.restore();
+      }
+    }
+    return state;
+  }
+
+  let currentTime = IS_HEADLESS ? 0 : 0;
+  let playing = !IS_HEADLESS;
   let lastTs = 0;
 
   const playBtn = document.getElementById("playBtn");
   const restartBtn = document.getElementById("restartBtn");
   const scrubber = document.getElementById("scrubber");
   const timeLbl = document.getElementById("timeLbl");
+  const beatLbl = document.getElementById("beatLbl");
   const styleListEl = document.getElementById("styleList");
   const searchBox = document.getElementById("searchBox");
   const styleCountLbl = document.getElementById("styleCountLbl");
+  const safeZoneBtn = document.getElementById("safeZoneBtn");
+  const safeZoneOverlay = document.getElementById("safeZoneOverlay");
 
-  function syncHud() {
+  function syncHud(state) {
     scrubber.value = currentTime.toFixed(2);
     timeLbl.textContent = currentTime.toFixed(2) + "s / " + TOTAL_DUR.toFixed(2) + "s";
     playBtn.textContent = playing ? "Pause" : "Play";
+    if (state) {
+      beatLbl.textContent = "Beat " + (state.index + 1) + " / " + BEATS.length;
+    }
   }
 
   function renderStyleList(filterText = "") {
     const q = filterText.trim().toLowerCase();
-    const kits = Object.values(STYLE_KITS).filter((k) => {
+    const allKits = Object.values(STYLE_KITS);
+    const filtered = allKits.filter((k) => {
       if (!q) return true;
       return k.id.toLowerCase().includes(q) || k.label.toLowerCase().includes(q);
     });
-    styleCountLbl.textContent = kits.length + " / " + Object.keys(STYLE_KITS).length + " Style Kits · Mode 1C";
+    styleCountLbl.textContent = filtered.length + " / " + allKits.length;
     styleListEl.innerHTML = "";
-    for (const k of kits) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "style-item" + (k.id === activeStyleId ? " active" : "");
-      btn.dataset.styleId = k.id;
-      btn.innerHTML = '<span class="name"></span><span class="meta"></span>';
-      btn.querySelector(".name").textContent = k.label;
-      btn.querySelector(".meta").textContent = k.id + " · " + (k.mediumOrder || []).join(" · ");
-      btn.onclick = () => {
-        activeStyleId = k.id;
-        currentTime = 0;
-        playing = true;
-        renderStyleList(searchBox.value);
-        drawScene(TOTAL_DUR * 0.92, TOTAL_DUR);
-        syncHud();
-      };
-      styleListEl.appendChild(btn);
+
+    for (const cat of CATEGORIES) {
+      const items = filtered.filter((k) => (STYLE_META[k.id]?.cat || "ink") === cat.id);
+      if (items.length === 0) continue;
+      const group = document.createElement("div");
+      group.className = "cat-group";
+      const h = document.createElement("div");
+      h.className = "cat-title";
+      h.textContent = cat.title + " (" + items.length + ")";
+      const grid = document.createElement("div");
+      grid.className = "style-grid";
+
+      for (const k of items) {
+        const meta = STYLE_META[k.id] || { bg1: "#f1f5f9", bg2: "#cbd5e1", accent: "#0f172a" };
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "style-card" + (k.id === activeStyleId ? " active" : "");
+        btn.dataset.styleId = k.id;
+        btn.innerHTML =
+          '<div class="style-swatch"><span class="style-swatch-dot"></span></div>' +
+          '<div class="style-card-name"></div>' +
+          '<div class="style-card-id"></div>';
+        btn.querySelector(".style-swatch").style.background = "linear-gradient(135deg, " + meta.bg1 + ", " + meta.bg2 + ")";
+        btn.querySelector(".style-swatch-dot").style.background = meta.accent;
+        btn.querySelector(".style-card-name").textContent = k.label;
+        btn.querySelector(".style-card-id").textContent = k.id;
+        btn.onclick = () => {
+          activeStyleId = k.id;
+          renderStyleList(searchBox.value);
+          const st = drawScene(currentTime);
+          syncHud(st);
+        };
+        grid.appendChild(btn);
+      }
+
+      group.appendChild(h);
+      group.appendChild(grid);
+      styleListEl.appendChild(group);
     }
   }
 
+  document.querySelectorAll("[data-aspect]").forEach((btn) => {
+    btn.onclick = () => {
+      activeAspect = btn.dataset.aspect;
+      applyCanvasSize();
+      const st = drawScene(currentTime);
+      syncHud(st);
+    };
+  });
+  safeZoneBtn.onclick = () => {
+    safeZoneBtn.classList.toggle("active");
+    safeZoneOverlay.classList.toggle("visible");
+  };
   playBtn.onclick = () => {
     playing = !playing;
     if (playing && currentTime >= TOTAL_DUR) currentTime = 0;
@@ -757,30 +1231,41 @@ ${inlineStylesCode}
   restartBtn.onclick = () => {
     currentTime = 0;
     playing = true;
-    syncHud();
+    const st = drawScene(currentTime);
+    syncHud(st);
   };
   scrubber.oninput = () => {
     playing = false;
     currentTime = parseFloat(scrubber.value) || 0;
-    drawScene(currentTime, TOTAL_DUR);
-    syncHud();
+    const st = drawScene(currentTime);
+    syncHud(st);
   };
   searchBox.oninput = () => renderStyleList(searchBox.value);
 
   window.renderAtTime = (t, total = TOTAL_DUR) => {
     playing = false;
     currentTime = clamp(t, 0, total);
-    drawScene(currentTime, total);
-    syncHud();
+    const st = drawScene(currentTime);
+    syncHud(st);
   };
   window.setStyleKit = (id) => {
     if (!STYLE_KITS[id]) return false;
     activeStyleId = id;
     renderStyleList(searchBox.value);
-    drawScene(currentTime || TOTAL_DUR, TOTAL_DUR);
+    const st = drawScene(currentTime);
+    syncHud(st);
+    return true;
+  };
+  window.setAspect = (ratio) => {
+    if (!ASPECTS[ratio]) return false;
+    activeAspect = ratio;
+    applyCanvasSize();
+    const st = drawScene(currentTime);
+    syncHud(st);
     return true;
   };
   window.STYLE_KITS = STYLE_KITS;
+  window.BEATS = BEATS;
 
   function tick(ts) {
     if (!lastTs) lastTs = ts;
@@ -789,18 +1274,18 @@ ${inlineStylesCode}
     if (playing) {
       currentTime += dt;
       if (currentTime > TOTAL_DUR) currentTime = 0;
-      drawScene(currentTime, TOTAL_DUR);
-      syncHud();
+      const st = drawScene(currentTime);
+      syncHud(st);
     }
     requestAnimationFrame(tick);
   }
 
+  applyCanvasSize();
   renderStyleList("");
-  drawScene(TOTAL_DUR, TOTAL_DUR);
-  syncHud();
+  const initState = drawScene(IS_HEADLESS ? TOTAL_DUR * 0.92 : 0);
+  syncHud(initState);
   window.__ready1c = true;
-  if (!navigator.webdriver) {
-    currentTime = 0;
+  if (!IS_HEADLESS) {
     requestAnimationFrame(tick);
   }
 })();
@@ -812,6 +1297,166 @@ ${inlineStylesCode}
   return {
     htmlPath: absOut,
     defaultStyle,
+    aspect: defaultAspect,
+    beatCount: normalizedBeats.length,
+    durationSec: Number(durationSec.toFixed(2)),
     styleCount: Object.keys(STYLE_KITS).length
+  };
+}
+
+/**
+ * End-to-end Mode 1C pipeline:
+ * 1. Load beats spec (--from-spec)
+ * 2. Synthesize TTS per beat & compute audio-first zero-overlap timestamps
+ * 3. Build Mode 1C index.html + narration_master.wav + BGM wav
+ * 4. Headless Playwright render (?render=1) piped to FFmpeg with -14 LUFS loudness normalization -> out/final.mp4 + out/cover.png + out/sheet.jpg
+ */
+export async function exportMode1CVideo(outDir, opts = {}) {
+  const absDir = path.resolve(outDir);
+  const audioDir = path.join(absDir, "audio");
+  const outSub = path.join(absDir, "out");
+  fs.mkdirSync(audioDir, { recursive: true });
+  fs.mkdirSync(outSub, { recursive: true });
+
+  const rawBeats = Array.isArray(opts.beats) && opts.beats.length > 0
+    ? opts.beats
+    : [
+        { id: "01", title: "ShotFlow Mode 1C", subtitle: "三十五種手繪與印刷風格，一鍵套用即時預覽。", motif: "network" },
+        { id: "02", title: "音訊同步時間軸", subtitle: "自動依旁白長度切分段落，確保畫面與聲音零重疊。", motif: "arch" },
+        { id: "03", title: "本地無頭輸出", subtitle: "透過 Playwright 與 FFmpeg 產出高畫質短影音。", motif: "beacon" }
+      ];
+
+  const style = opts.style || "pencil-watercolour";
+  const aspect = ["9:16", "1:1", "16:9"].includes(opts.aspect) ? opts.aspect : "9:16";
+  const fps = opts.fps || 24;
+  const musicStyle = opts.musicStyle || "lofi";
+  const voice = opts.voice || "zh-TW-HsiaoChenNeural";
+
+  // 1. TTS synthesis + audio-first timing
+  const leadIn = 0.2;
+  const tailPad = 0.45;
+  let cursor = 0;
+  const syncedBeats = [];
+  const audioTracks = [];
+
+  for (let i = 0; i < rawBeats.length; i++) {
+    const b = rawBeats[i];
+    const id = String(b.id || `b${String(i + 1).padStart(2, "0")}`);
+    const text = String(b.narration || b.subtitle || b.title || "");
+    const ttsRes = synthesizeSceneAudio(
+      { id, narration: text, durationSec: b.durationSec || 3.2 },
+      audioDir,
+      { noTts: Boolean(opts.noTts), voice, pace: opts.pace || 1.0 }
+    );
+    const start = Number(cursor.toFixed(3));
+    const delayMs = Math.round((cursor + leadIn) * 1000);
+    const segDur = Math.max(1.8, ttsRes.durationSec + tailPad);
+    const end = Number((cursor + segDur).toFixed(3));
+    cursor = end;
+
+    if (ttsRes.audioPath && fs.existsSync(ttsRes.audioPath)) {
+      audioTracks.push({ path: ttsRes.audioPath, delayMs });
+    }
+    syncedBeats.push({
+      id,
+      tag: b.tag || `BEAT ${String(i + 1).padStart(2, "0")}`,
+      title: String(b.title || b.headline || `Beat ${i + 1}`),
+      subtitle: text,
+      motif: b.motif || ["network", "arch", "blade", "wave", "beacon"][i % 5],
+      start,
+      end
+    });
+  }
+
+  const totalSec = Number(cursor.toFixed(2));
+
+  // 2. Build Mode 1C HTML with synced beats
+  const htmlPath = path.join(absDir, "index.html");
+  buildMode1CStyleGalleryHtml(htmlPath, {
+    defaultStyle: style,
+    aspect,
+    title: opts.title || "ShotFlow Mode 1C",
+    beats: syncedBeats,
+    durationSec: totalSec
+  });
+
+  // 3. Mix narration + procedural BGM
+  const narrationMaster = path.join(audioDir, "narration_master.wav");
+  if (audioTracks.length > 0) {
+    const ffArgs = ["-y", "-v", "error"];
+    for (const tr of audioTracks) ffArgs.push("-i", tr.path);
+    const delays = audioTracks.map((tr, idx) => `[${idx}:a]adelay=${tr.delayMs}|${tr.delayMs}[a${idx}]`).join("; ");
+    const inputs = audioTracks.map((_, idx) => `[a${idx}]`).join("");
+    ffArgs.push(
+      "-filter_complex", `${delays}; ${inputs}amix=inputs=${audioTracks.length}:normalize=0,apad=whole_dur=${totalSec}[outa]`,
+      "-map", "[outa]", "-ar", "48000", "-ac", "2", narrationMaster
+    );
+    execFileSync("ffmpeg", ffArgs, { env: ENV_WITH_PATH });
+  } else {
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", String(totalSec), narrationMaster], { env: ENV_WITH_PATH });
+  }
+
+  const bgmPath = path.join(audioDir, "bgm.wav");
+  writeMusicWav(bgmPath, { style: musicStyle, durationSec: totalSec, seed: 42 });
+
+  // 4. Playwright headless render piped to FFmpeg
+  const dims = aspect === "1:1" ? { width: 1080, height: 1080 } : aspect === "16:9" ? { width: 1280, height: 720 } : { width: 720, height: 1280 };
+  const coverPath = path.join(outSub, "cover.png");
+  const finalMp4 = path.join(outSub, "final.mp4");
+  const sheetPath = path.join(outSub, "sheet.jpg");
+
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
+  try {
+    const page = await browser.newPage({ viewport: dims });
+    await page.goto(`file://${htmlPath}?render=1&style=${encodeURIComponent(style)}&aspect=${encodeURIComponent(aspect)}`, { waitUntil: "load" });
+    await page.evaluate((t) => window.renderAtTime(t), Math.min(2.0, totalSec * 0.25));
+    await page.screenshot({ path: coverPath, type: "png" });
+
+    const totalFrames = Math.max(2, Math.ceil(totalSec * fps));
+    const ff = spawn("ffmpeg", [
+      "-y", "-v", "error",
+      "-f", "image2pipe", "-vcodec", "png", "-r", String(fps), "-i", "-",
+      "-i", narrationMaster,
+      "-i", bgmPath,
+      "-filter_complex", "[2:a]volume=0.22[bgm];[1:a][bgm]amix=inputs=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[aout]",
+      "-map", "0:v", "-map", "[aout]",
+      "-c:v", "libx264", "-profile:v", "main", "-pix_fmt", "yuv420p", "-g", String(fps),
+      "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+      "-movflags", "+faststart", "-shortest", finalMp4
+    ], { env: ENV_WITH_PATH, stdio: ["pipe", "inherit", "inherit"] });
+
+    for (let f = 0; f < totalFrames; f++) {
+      const t = (f / fps);
+      await page.evaluate((curT) => window.renderAtTime(curT), t);
+      const buf = await page.screenshot({ type: "png" });
+      if (!ff.stdin.write(buf)) {
+        await new Promise((r) => ff.stdin.once("drain", r));
+      }
+    }
+    ff.stdin.end();
+    await new Promise((resolve, reject) => {
+      ff.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited with code ${code}`))));
+    });
+  } finally {
+    await browser.close();
+  }
+
+  execFileSync("ffmpeg", [
+    "-y", "-v", "error", "-i", finalMp4,
+    "-vf", `fps=${(9 / Math.max(1, totalSec)).toFixed(4)},scale=320:-1,tile=3x3`,
+    "-frames:v", "1", sheetPath
+  ], { env: ENV_WITH_PATH });
+
+  return {
+    outDir: absDir,
+    htmlPath,
+    finalMp4,
+    coverPath,
+    sheetPath,
+    style,
+    aspect,
+    totalSec,
+    beatCount: syncedBeats.length
   };
 }
