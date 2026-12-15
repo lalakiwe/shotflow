@@ -380,7 +380,8 @@ export function buildMode1CStyleGalleryHtml(outPath, opts = {}) {
     height: 100%;
   }
   body.headless .layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr !important;
+    grid-template-rows: 1fr !important;
   }
   body.headless .sidebar,
   body.headless .hud,
