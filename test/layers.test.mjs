@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   buildLayersManifest,
   buildParallaxHtml,
+  CAMERA_PRESETS,
   DEPTH_PRESETS,
   inpaintHoleDirectional,
   keyWhiteExteriorToRgba,
@@ -110,6 +111,10 @@ test("buildLayersManifest and buildParallaxHtml produce deterministic 60fps outp
   assert.ok(html.includes("window.__parallaxReady"));
   assert.ok(html.includes("orbit-lite"));
   assert.ok(html.includes("embers"));
+  assert.ok(CAMERA_PRESETS.includes("auto-choreo"));
+  assert.ok(html.includes("offA") && html.includes("offB"));
+  assert.ok(html.includes("auto-choreo"));
+  assert.equal(DEPTH_PRESETS.low.bgBlurPx, 0);
 });
 
 test("keyWhiteExteriorToRgba removes connected white border while preserving interior white", () => {

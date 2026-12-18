@@ -7,12 +7,12 @@ import { SIZES } from "./presets.mjs";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SEGMENT_SWIFT = path.resolve(__dirname, "../scripts/segment_plates.swift");
 
-export const CAMERA_PRESETS = ["dolly-in", "dolly-out", "pan-left", "pan-right", "orbit-lite", "push-pull"];
+export const CAMERA_PRESETS = ["auto-choreo", "dolly-in", "dolly-out", "pan-left", "pan-right", "orbit-lite", "push-pull"];
 export const PARTICLE_PRESETS = ["none", "dust", "snow", "bokeh", "embers", "fairy_motes", "stars", "rain"];
 export const DEPTH_PRESETS = {
-  low: { ampX: 20, ampY: 8, dollyZ: 0.05, yawDeg: 0.8, pitchDeg: 0.3, baseZoom: 1.10, bgBlurPx: 0.6 },
-  medium: { ampX: 34, ampY: 12, dollyZ: 0.09, yawDeg: 1.35, pitchDeg: 0.55, baseZoom: 1.14, bgBlurPx: 1.0 },
-  high: { ampX: 38, ampY: 14, dollyZ: 0.14, yawDeg: 1.65, pitchDeg: 0.7, baseZoom: 1.20, bgBlurPx: 1.6 },
+  low: { ampX: 20, ampY: 8, dollyZ: 0.05, yawDeg: 0.8, pitchDeg: 0.3, baseZoom: 1.10, bgBlurPx: 0 },
+  medium: { ampX: 34, ampY: 12, dollyZ: 0.09, yawDeg: 1.35, pitchDeg: 0.55, baseZoom: 1.14, bgBlurPx: 0.4 },
+  high: { ampX: 38, ampY: 14, dollyZ: 0.14, yawDeg: 1.65, pitchDeg: 0.7, baseZoom: 1.20, bgBlurPx: 0.8 },
 };
 
 async function loadPlaywright() {
@@ -394,6 +394,15 @@ const INLINE_ASSETS = ${JSON.stringify(inlineAssets)};
 
 const canvas = document.getElementById("stage");
 const ctx = canvas.getContext("2d");
+// Offscreen double buffers prevent multi-layer semi-transparent crossfade ghosting
+const offA = document.createElement("canvas");
+offA.width = MANIFEST.width;
+offA.height = MANIFEST.height;
+const ctxA = offA.getContext("2d");
+const offB = document.createElement("canvas");
+offB.width = MANIFEST.width;
+offB.height = MANIFEST.height;
+const ctxB = offB.getContext("2d");
 const loadedImages = new Map();
 
 function hash2(x, y) {
@@ -429,19 +438,19 @@ function loadAllImages() {
   })));
 }
 
-function drawCoverLayer(img, dx, dy, scale, opacity = 1, rotDeg = 0, blurPx = 0) {
+function drawCoverLayer(targetCtx, img, dx, dy, scale, opacity = 1, rotDeg = 0, blurPx = 0) {
   const iw = img.naturalWidth || MANIFEST.width;
   const ih = img.naturalHeight || MANIFEST.height;
   const baseScale = Math.max(MANIFEST.width / iw, MANIFEST.height / ih);
   const drawW = iw * baseScale * scale;
   const drawH = ih * baseScale * scale;
-  ctx.save();
-  ctx.globalAlpha = opacity;
-  if (blurPx > 0) ctx.filter = "blur(" + blurPx + "px)";
-  ctx.translate(MANIFEST.width * 0.5 + dx, MANIFEST.height * 0.5 + dy);
-  if (rotDeg !== 0) ctx.rotate((rotDeg * Math.PI) / 180);
-  ctx.drawImage(img, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
-  ctx.restore();
+  targetCtx.save();
+  targetCtx.globalAlpha = opacity;
+  if (blurPx > 0) targetCtx.filter = "blur(" + blurPx + "px)";
+  targetCtx.translate(MANIFEST.width * 0.5 + dx, MANIFEST.height * 0.5 + dy);
+  if (rotDeg !== 0) targetCtx.rotate((rotDeg * Math.PI) / 180);
+  targetCtx.drawImage(img, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+  targetCtx.restore();
 }
 
 function renderParticles(t, kind, camX = 0, camY = 0, seed = 101) {
@@ -506,7 +515,11 @@ window.renderAtTime = function renderAtTime(t) {
   if (!hit) return;
   const { scene, localT, duration, index } = hit;
 
-  function drawSingleScene(sc, lt, dur, idx, alphaMul = 1) {
+  function drawSingleScene(targetCtx, sc, lt, dur, idx) {
+    targetCtx.clearRect(0, 0, MANIFEST.width, MANIFEST.height);
+    targetCtx.fillStyle = "#0b0b0e";
+    targetCtx.fillRect(0, 0, MANIFEST.width, MANIFEST.height);
+
     const p = Math.max(0, Math.min(1, lt / Math.max(0.01, dur)));
     const theta = 2 * Math.PI * p;
     const ease = easeInOutSine(p);
@@ -515,8 +528,11 @@ window.renderAtTime = function renderAtTime(t) {
     const ampX = Number(camCfg.ampX ?? 34);
     const ampY = Number(camCfg.ampY ?? 12);
     const baseZoom = Number(camCfg.baseZoom ?? 1.14);
-    const bgBlurPx = Number(camCfg.bgBlurPx ?? 1.0);
-    const preset = sc.camera || camCfg.preset || "orbit-lite";
+    const bgBlurPx = Number(camCfg.bgBlurPx ?? 0.4);
+    const rawPreset = sc.camera || camCfg.preset || "orbit-lite";
+    const preset = rawPreset === "auto-choreo"
+      ? (idx % 2 === 0 ? "dolly-in" : (idx % 4 === 1 ? "pan-right" : "pan-left"))
+      : rawPreset;
 
     const ordered = [...sc.layers].sort((a, b) => (b.zDepth ?? 0.5) - (a.zDepth ?? 0.5));
     let camX = 0, camY = 0, camZoom = 0, yawShift = 0;
@@ -548,7 +564,7 @@ window.renderAtTime = function renderAtTime(t) {
       let dx = camX * parallax + yawShift * 6 * (1 - z);
       let dy = camY * parallax;
       let rotDeg = Number(layer.rotDeg || 0) * Math.sin(theta);
-      let opacity = Number(layer.opacity ?? 1) * alphaMul;
+      let opacity = Number(layer.opacity ?? 1);
 
       if (layer.microMotion === "breathe") {
         dy += Math.sin(theta + idx) * Number(layer.bobY ?? 3.5);
@@ -561,7 +577,7 @@ window.renderAtTime = function renderAtTime(t) {
       }
 
       const blur = layer.role === "background" ? bgBlurPx : 0;
-      drawCoverLayer(img, dx, dy, layerScale, opacity, rotDeg, blur);
+      drawCoverLayer(targetCtx, img, dx, dy, layerScale, opacity, rotDeg, blur);
     }
     return { camX, camY };
   }
@@ -570,15 +586,22 @@ window.renderAtTime = function renderAtTime(t) {
   ctx.fillStyle = "#0b0b0e";
   ctx.fillRect(0, 0, MANIFEST.width, MANIFEST.height);
 
-  const fadeDur = 0.25;
+  const fadeDur = 0.22;
   let camInfo = { camX: 0, camY: 0 };
   if (index > 0 && localT < fadeDur) {
     const prev = MANIFEST.scenes[index - 1];
-    const mix = localT / fadeDur;
-    drawSingleScene(prev, Number(prev.duration || 4), Number(prev.duration || 4), index - 1, 1);
-    camInfo = drawSingleScene(scene, localT, duration, index, mix);
+    const mix = easeInOutSine(localT / fadeDur);
+    drawSingleScene(ctxA, prev, Number(prev.duration || 4), Number(prev.duration || 4), index - 1);
+    camInfo = drawSingleScene(ctxB, scene, localT, duration, index);
+    ctx.save();
+    ctx.globalAlpha = 1 - mix;
+    ctx.drawImage(offA, 0, 0);
+    ctx.globalAlpha = mix;
+    ctx.drawImage(offB, 0, 0);
+    ctx.restore();
   } else {
-    camInfo = drawSingleScene(scene, localT, duration, index, 1);
+    camInfo = drawSingleScene(ctxB, scene, localT, duration, index);
+    ctx.drawImage(offB, 0, 0);
   }
 
   renderParticles(t, MANIFEST.atmosphere?.particles || "none", camInfo.camX, camInfo.camY, 101 + index);

@@ -101,6 +101,14 @@ export function findTriggerTime(triggerWord, cues, narration, durationSec, fallb
   return Number((durationSec * fallbackRatio).toFixed(3));
 }
 
+function fallbackVoiceFor(voice) {
+  const v = String(voice || "");
+  if (v.toLowerCase().startsWith("zh")) {
+    return v === "zh-TW-HsiaoYuNeural" ? "zh-TW-HsiaoChenNeural" : "zh-TW-HsiaoYuNeural";
+  }
+  return v === "en-US-GuyNeural" ? "en-US-AndrewNeural" : "en-US-GuyNeural";
+}
+
 export function synthesizeSceneAudio(scene, outDir, opts = {}) {
   const voice = opts.voice || "en-US-AndrewNeural";
   const pace = opts.pace || 1.0;
@@ -136,17 +144,33 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
   }
 
   const edgeTts = which("edge-tts");
-  if (edgeTts) {
+  let edgeTtsFailed = false;
+  if (edgeTts && opts.ttsEngine !== "say") {
     const ratePct = Math.round((pace - 1) * 100);
     const rateArg = `${ratePct >= 0 ? "+" : ""}${ratePct}%`;
-    execFileSync(
-      edgeTts,
-      ["--voice", voice, `--rate=${rateArg}`, "--text", text, "--write-media", mp3Path, "--write-subtitles", vttPath],
-      { env: ENV_WITH_PATH, stdio: "pipe" }
-    );
-    const durationSec = probeAudioDuration(mp3Path) + 0.45;
-    const cues = fs.existsSync(vttPath) ? parseVttCues(fs.readFileSync(vttPath, "utf8")) : estimateWordTimings(text, durationSec);
-    return { audioPath: mp3Path, durationSec, cues, engine: "edge-tts" };
+    const candidateVoices = [voice, fallbackVoiceFor(voice)];
+    for (const candidate of candidateVoices) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          execFileSync(
+            edgeTts,
+            ["--voice", candidate, `--rate=${rateArg}`, "--text", text, "--write-media", mp3Path, "--write-subtitles", vttPath],
+            { env: ENV_WITH_PATH, stdio: "pipe" }
+          );
+          if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 512) {
+            const durationSec = probeAudioDuration(mp3Path) + 0.45;
+            const cues = fs.existsSync(vttPath) ? parseVttCues(fs.readFileSync(vttPath, "utf8")) : estimateWordTimings(text, durationSec);
+            return { audioPath: mp3Path, durationSec, cues, engine: "edge-tts", voiceUsed: candidate };
+          }
+        } catch {
+          fs.rmSync(mp3Path, { force: true });
+          fs.rmSync(vttPath, { force: true });
+        }
+      }
+    }
+    edgeTtsFailed = true;
+    fs.rmSync(mp3Path, { force: true });
+    fs.rmSync(vttPath, { force: true });
   }
 
   const macSay = which("say");
@@ -159,7 +183,12 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
     });
     fs.rmSync(aiffPath, { force: true });
     const durationSec = probeAudioDuration(mp3Path) + 0.45;
-    return { audioPath: mp3Path, durationSec, cues: estimateWordTimings(text, durationSec), engine: "macos-say" };
+    return {
+      audioPath: mp3Path,
+      durationSec,
+      cues: estimateWordTimings(text, durationSec),
+      engine: edgeTtsFailed ? "macos-say-fallback" : "macos-say",
+    };
   }
 
   throw new Error("No TTS engine found (edge-tts or macOS 'say'). Run './scripts/setup.sh --mode 5a' or pass --no-tts.");

@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 
 const ENV_WITH_PATH = {
@@ -68,6 +70,73 @@ export function checkTextOverArt(textBoxes = [], artBoxes = []) {
     }
   }
   return { passed: overlaps.length === 0, overlaps };
+}
+
+/**
+ * Generates a 3-column transition-triplet contact sheet for up to 6 cut timestamps:
+ * each row captures [t-0.15s | t+0.05s | t+0.25s] to catch crossfade ghosting or jump cuts.
+ */
+export function generateTransitionTriplets(videoPath, cutTimes = [], outPath, opts = {}) {
+  if (!fs.existsSync(videoPath)) throw new Error(`Video file not found: ${videoPath}`);
+  const cuts = cutTimes
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n >= 0)
+    .slice(0, opts.maxCuts || 6);
+  if (cuts.length === 0) return { tripletsPath: null, cutsInspected: 0 };
+
+  let durationSec = opts.durationSec;
+  if (!Number.isFinite(durationSec) || durationSec <= 0) {
+    const out = execFileSync(
+      "ffprobe",
+      ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", videoPath],
+      { encoding: "utf8", env: ENV_WITH_PATH }
+    ).trim();
+    durationSec = Math.max(0.1, Number.parseFloat(out) || 1);
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-triplets-"));
+  const safeEnd = Math.max(0, durationSec - 0.05);
+  try {
+    let idx = 0;
+    for (const cut of cuts) {
+      const times = [
+        Math.max(0, Math.min(safeEnd, cut - 0.15)),
+        Math.max(0, Math.min(safeEnd, cut + 0.05)),
+        Math.max(0, Math.min(safeEnd, cut + 0.25)),
+      ];
+      for (const t of times) {
+        idx++;
+        const framePath = path.join(tmpDir, `t_${String(idx).padStart(3, "0")}.png`);
+        execFileSync(
+          "ffmpeg",
+          ["-y", "-v", "error", "-ss", t.toFixed(3), "-i", videoPath, "-frames:v", "1", "-vf", "scale=320:-2", framePath],
+          { env: ENV_WITH_PATH }
+        );
+      }
+    }
+    fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
+    execFileSync(
+      "ffmpeg",
+      [
+        "-y",
+        "-v",
+        "error",
+        "-framerate",
+        "1",
+        "-i",
+        path.join(tmpDir, "t_%03d.png"),
+        "-vf",
+        `tile=3x${cuts.length}`,
+        "-frames:v",
+        "1",
+        outPath,
+      ],
+      { env: ENV_WITH_PATH }
+    );
+    return { tripletsPath: outPath, cutsInspected: cuts.length };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 export function checkVideo(videoPath, opts = {}) {
@@ -146,6 +215,13 @@ export function checkVideo(videoPath, opts = {}) {
     );
   }
 
+  // Optional transition-triplet contact sheet for ghosting/cut inspection
+  let tripletsPath = null;
+  if (opts.tripletsPath && Array.isArray(opts.cutTimes) && opts.cutTimes.length > 0) {
+    const tripRes = generateTransitionTriplets(videoPath, opts.cutTimes, opts.tripletsPath, { durationSec });
+    tripletsPath = tripRes.tripletsPath;
+  }
+
   const audioTooQuiet = aStream && meanVolumeDb !== null && meanVolumeDb < -45;
   const aiPeople = Boolean(opts.aiGeneratedPeople);
   const aiDisclosed = Boolean(opts.aiDisclosed);
@@ -188,6 +264,57 @@ export function checkVideo(videoPath, opts = {}) {
     (duckingAudit ? duckingAudit.passed : true) &&
     (lufs && opts.strictLufs ? lufs.withinTolerance : true);
 
+  const actionableIssues = [];
+  if (blackSegments.length > 0) {
+    actionableIssues.push({
+      code: "BLACK_FRAMES",
+      severity: "error",
+      fix: "Eliminate black frame gaps at listed timestamps before final render.",
+    });
+  }
+  if (freezeSegments.length > 0) {
+    actionableIssues.push({
+      code: "FREEZE_FRAMES",
+      severity: "warn",
+      fix: "Add micro-motion or shorten static holds > 3s.",
+    });
+  }
+  if (audioTooQuiet) {
+    actionableIssues.push({
+      code: "AUDIO_TOO_QUIET",
+      severity: "error",
+      fix: "Normalize narration/mix to -14 LUFS.",
+    });
+  }
+  if (lufs && !lufs.withinTolerance) {
+    actionableIssues.push({
+      code: "LUFS_OUT_OF_RANGE",
+      severity: "warn",
+      fix: "Run loudnorm=I=-14:TP=-1.5:LRA=11 during final mux.",
+    });
+  }
+  if (complianceIssues.length > 0) {
+    actionableIssues.push({
+      code: "COMPLIANCE",
+      severity: "error",
+      fix: complianceIssues.join("; "),
+    });
+  }
+  if (beatAudit && !beatAudit.aligned) {
+    actionableIssues.push({
+      code: "BEAT_MISALIGNED",
+      severity: "warn",
+      fix: "Snap cut timestamps within 0.35s of detected beats.",
+    });
+  }
+  if (duckingAudit && !duckingAudit.passed) {
+    actionableIssues.push({
+      code: "INSUFFICIENT_DUCKING",
+      severity: "warn",
+      fix: "Lower BGM gain so voice-to-BGM separation is >= 6 dB.",
+    });
+  }
+
   return {
     video: {
       path: videoPath,
@@ -214,7 +341,9 @@ export function checkVideo(videoPath, opts = {}) {
       blackSegments,
       freezeSegments,
     },
+    actionableIssues,
     contactSheetPath,
+    tripletsPath,
     passed,
   };
 }

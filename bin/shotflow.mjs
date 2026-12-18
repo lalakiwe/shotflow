@@ -18,6 +18,7 @@ import { exportRemotionProject, exportHyperFramesManifest } from "../engine/back
 import { assembleSemanticLayers, prepareLayersProject, renderParallaxProject } from "../engine/layers.mjs";
 import { probeWebGLStatus } from "../engine/gpu.mjs";
 import { findPiperBinary } from "../engine/tts.mjs";
+import { findBlenderBinary, initBlenderProject, renderBlenderProject } from "../engine/blender.mjs";
 
 const USAGE = `ShotFlow Native Engine (v1.3.0)
 
@@ -39,7 +40,9 @@ Usage:
   shotflow parallax <dir> [--fps 60] [--out-name parallax.mp4] [--audio <bgm.wav|mp3>]
   shotflow export-backend <dir> --backend remotion|hyperframes [--out <dir>]
   shotflow style-gallery [--out <html-or-dir>] [--style <kit-id>] [--aspect 9:16|1:1|16:9] [--from-spec <beats.json>] [--title <title>] [--duration 6] [--render] [--voice <tts-voice>] [--music <style>] [--no-tts] [--fps 24]
-  shotflow check <video.mp4> [--lufs] [--strict-lufs] [--json] [--contact-sheet <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
+  shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--music <style>] [--no-tts]
+  shotflow blender render <dir> [--draft|--final] [--export-glb]
+  shotflow check <video.mp4> [--lufs] [--strict-lufs] [--json] [--contact-sheet <out.jpg>] [--triplets <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
   shotflow doctor
   shotflow --help
 `;
@@ -74,6 +77,7 @@ function findChrome() {
 async function runDoctor() {
   const chrome = findChrome();
   const gpu = probeWebGLStatus(chrome);
+  const blender = findBlenderBinary();
   const checks = [
     ["node", process.version, true],
     ["ffmpeg", which("ffmpeg") || "MISSING", Boolean(which("ffmpeg"))],
@@ -81,6 +85,7 @@ async function runDoctor() {
     ["edge-tts", which("edge-tts") || "MISSING (macOS 'say' fallback)", Boolean(which("edge-tts"))],
     ["piper", findPiperBinary() || "MISSING (optional offline neural TTS)", Boolean(findPiperBinary())],
     ["yt-dlp", which("yt-dlp") || "MISSING (optional: Track C URLs)", Boolean(which("yt-dlp"))],
+    ["blender", blender.found ? `${blender.version} (${blender.gpuBackend})` : "MISSING (optional: Mode 1D Blender 3D)", blender.found],
     ["chrome", chrome || "MISSING (install Chrome or Playwright Chromium)", Boolean(chrome)],
     ["webgl", gpu.renderer || "UNKNOWN", gpu.hardwareAccelerated],
   ];
@@ -536,6 +541,67 @@ async function main() {
     return;
   }
 
+  if (command === "blender") {
+    const sub = rest[0];
+    const subArgs = rest.slice(1);
+    if (sub === "init") {
+      const { values, positionals } = parseArgs({
+        args: subArgs,
+        allowPositionals: true,
+        options: {
+          "from-spec": { type: "string" },
+          size: { type: "string", default: "9:16" },
+          fps: { type: "string", default: "30" },
+          title: { type: "string" },
+          voice: { type: "string", default: "en-US-AndrewNeural" },
+          pace: { type: "string", default: "1.0" },
+          music: { type: "string", default: "lofi" },
+          "no-tts": { type: "boolean", default: false },
+        },
+      });
+      const dir = positionals[0] || "blender_scene";
+      let beats = null;
+      let specTitle = values.title;
+      if (values["from-spec"]) {
+        const raw = JSON.parse(fs.readFileSync(path.resolve(values["from-spec"]), "utf8"));
+        beats = Array.isArray(raw) ? raw : raw.beats;
+        if (!specTitle && !Array.isArray(raw) && raw.title) specTitle = raw.title;
+      }
+      const res = initBlenderProject(dir, {
+        beats,
+        size: values.size,
+        fps: Number(values.fps) || 30,
+        title: specTitle,
+        voice: values.voice,
+        pace: Number(values.pace) || 1.0,
+        musicStyle: values.music,
+        noTts: values["no-tts"],
+      });
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+    if (sub === "render") {
+      const { values, positionals } = parseArgs({
+        args: subArgs,
+        allowPositionals: true,
+        options: {
+          draft: { type: "boolean", default: false },
+          final: { type: "boolean", default: false },
+          "export-glb": { type: "boolean", default: false },
+        },
+      });
+      const dir = positionals[0] || ".";
+      const mode = values.final ? "final" : "draft";
+      const res = renderBlenderProject(dir, {
+        mode,
+        exportGlb: values["export-glb"],
+      });
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+    throw new Error("Usage: shotflow blender <init|render> <dir> [options]");
+  }
+
   if (command === "check") {
     const { values, positionals } = parseArgs({
       args: rest,
@@ -543,6 +609,7 @@ async function main() {
       options: {
         json: { type: "boolean", default: false },
         "contact-sheet": { type: "string" },
+        triplets: { type: "string" },
         "ai-people": { type: "boolean", default: false },
         "ai-disclosed": { type: "boolean", default: false },
         beats: { type: "string" },
@@ -558,6 +625,7 @@ async function main() {
 
     const report = checkVideo(path.resolve(videoPath), {
       contactSheetPath: values["contact-sheet"] ? path.resolve(values["contact-sheet"]) : null,
+      tripletsPath: values.triplets ? path.resolve(values.triplets) : null,
       aiGeneratedPeople: values["ai-people"],
       aiDisclosed: values["ai-disclosed"],
       beats: beatsData?.beats || null,

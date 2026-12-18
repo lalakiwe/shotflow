@@ -12,7 +12,7 @@ import { runCatalogBatch } from "../engine/variation.mjs";
 import { closedFormSpring, SHAPE_MORPH_TRANSITIONS, renderShapeMorph } from "../engine/motion.mjs";
 import { extractStyleFromReference } from "../engine/photo_recreate.mjs";
 import { buildMode1CStyleGalleryHtml, generateLookPreviews, generateStoryboardSheet } from "../engine/preview.mjs";
-import { measureLufs, measureDuckingDb, checkTextOverArt } from "../engine/check.mjs";
+import { checkVideo, measureLufs, measureDuckingDb, checkTextOverArt } from "../engine/check.mjs";
 import { SELF_REFERENTIAL_HUDS, VISUAL_GAGS, auditCatalogFacts } from "../engine/variation.mjs";
 import { generatePhotoRecreateHtml } from "../engine/photo_recreate.mjs";
 import { buildSceneHtml } from "../engine/renderer.mjs";
@@ -299,7 +299,7 @@ test("buildMode1CStyleGalleryHtml generates self-contained 35-style Mode 1C HTML
   try {
     const outHtml = path.join(dir, "index.html");
     const customBeats = [
-      { id: "01", title: "Beat One", subtitle: "First narration", motif: "network", start: 0, end: 2.5 },
+      { id: "01", title: "Beat One", subtitle: "First narration", shotCaptions: ["Shot 1A", "Shot 1B"], motif: "network", start: 0, end: 2.5 },
       { id: "02", title: "Beat Two", subtitle: "Second narration", motif: "blade", start: 2.5, end: 5.0 },
     ];
     const res = buildMode1CStyleGalleryHtml(outHtml, { defaultStyle: "riso", aspect: "9:16", beats: customBeats });
@@ -315,11 +315,28 @@ test("buildMode1CStyleGalleryHtml generates self-contained 35-style Mode 1C HTML
     assert.match(html, /window\.setAspect/);
     assert.match(html, /style-swatch/);
     assert.match(html, /Beat One/);
+    assert.match(html, /Shot 1A/);
+    assert.match(html, /noLeadPunc/);
     assert.match(html, /window\.__ready1c\s*=\s*true/);
     assert.doesNotMatch(html, /\bexport\s+const\s+STYLE_KITS/);
     for (const id of Object.keys(STYLE_KITS)) {
       assert.ok(html.includes(id), `Expected style kit ${id} in generated HTML`);
     }
+
+    // Synthetic MP4 transition-triplets + actionableIssues QC check
+    const sampleMp4 = path.join(dir, "sample.mp4");
+    const tripletsJpg = path.join(dir, "triplets.jpg");
+    execFileSync("ffmpeg", [
+      "-y", "-v", "error",
+      "-f", "lavfi", "-i", "color=c=navy:s=160x120:d=2:r=10",
+      "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+      "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+      sampleMp4,
+    ]);
+    const qc = checkVideo(sampleMp4, { cutTimes: [1.0], tripletsPath: tripletsJpg });
+    assert.ok(fs.existsSync(tripletsJpg));
+    assert.equal(qc.tripletsPath, tripletsJpg);
+    assert.ok(Array.isArray(qc.actionableIssues));
 
     const helpOut = execFileSync("node", ["bin/shotflow.mjs", "--help"], {
       cwd: path.resolve("."),
@@ -327,6 +344,7 @@ test("buildMode1CStyleGalleryHtml generates self-contained 35-style Mode 1C HTML
     });
     assert.match(helpOut, /style-gallery/);
     assert.match(helpOut, /--from-spec/);
+    assert.match(helpOut, /--triplets/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

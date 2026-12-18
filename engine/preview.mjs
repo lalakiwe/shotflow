@@ -332,6 +332,7 @@ export function buildMode1CStyleGalleryHtml(outPath, opts = {}) {
       title: String(b.title || b.headline || `Scene ${i + 1}`),
       subtitle: String(b.subtitle || b.narration || ""),
       motif: String(b.motif || ["network", "arch", "blade", "wave", "beacon"][i % 5]),
+      shotCaptions: Array.isArray(b.shotCaptions) ? b.shotCaptions.map(String) : null,
       start,
       end
     };
@@ -900,12 +901,13 @@ ${inlineStylesCode}
     if (!text) return [];
     ctx.save();
     ctx.font = font;
+    const noLeadPunc = /^[。，！？、.!?,;:：；」』）)]/;
     const chars = Array.from(text);
     const lines = [];
     let cur = "";
     for (const ch of chars) {
       const next = cur + ch;
-      if (ctx.measureText(next).width > maxWidth && cur.length > 0) {
+      if (ctx.measureText(next).width > maxWidth && cur.length > 0 && !noLeadPunc.test(ch)) {
         lines.push(cur);
         cur = ch;
       } else {
@@ -1083,7 +1085,11 @@ ${inlineStylesCode}
       const titleFont = "700 " + Math.round(Math.min(W, H) * 0.05) + "px 'PingFang TC', 'Noto Sans TC', sans-serif";
       const subFont = "500 " + Math.round(Math.min(W, H) * 0.032) + "px 'PingFang TC', 'Noto Sans TC', sans-serif";
       const maxTextW = W - padX * 2.4;
-      const subLines = wrapLines(beat.subtitle, maxTextW, subFont).slice(0, 3);
+      const capIdx = Array.isArray(beat.shotCaptions) && beat.shotCaptions.length > 0
+        ? Math.min(beat.shotCaptions.length - 1, Math.floor(p * beat.shotCaptions.length))
+        : -1;
+      const displaySub = capIdx >= 0 ? beat.shotCaptions[capIdx] : beat.subtitle;
+      const subLines = wrapLines(displaySub, maxTextW, subFont).slice(0, 3);
       const cardH = Math.round(Math.min(W, H) * (0.11 + subLines.length * 0.048));
       const cardY = H - cardH - H * (W < H ? 0.14 : 0.09);
 
