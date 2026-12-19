@@ -99,14 +99,28 @@ def configure_cycles_gpu(scene, preferred_backend="METAL"):
     scene.cycles.use_denoising = True
     try:
         prefs = bpy.context.preferences.addons["cycles"].preferences
+        if hasattr(prefs, "refresh_devices"):
+            prefs.refresh_devices()
+        else:
+            prefs.get_devices()
         prefs.compute_device_type = preferred_backend
-        prefs.get_devices()
-        enabled_any = False
+        if hasattr(prefs, "refresh_devices"):
+            prefs.refresh_devices()
+        else:
+            prefs.get_devices()
+        gpu_found = False
         for dev in prefs.devices:
-            if dev.type in (preferred_backend, "OPTIX", "CUDA", "METAL"):
+            if dev.type == preferred_backend:
                 dev.use = True
-                enabled_any = True
-        if enabled_any:
+                gpu_found = True
+            else:
+                dev.use = False
+        if not gpu_found:
+            for dev in prefs.devices:
+                if dev.type in ("OPTIX", "CUDA", "METAL"):
+                    dev.use = True
+                    gpu_found = True
+        if gpu_found:
             scene.cycles.device = "GPU"
     except Exception:
         scene.cycles.device = "CPU"
@@ -119,6 +133,9 @@ def configure_render(scene, timeline, mode):
 
     scene.render.resolution_x = width
     scene.render.resolution_y = height
+    scene.render.use_file_extension = False
+    if hasattr(scene.render.image_settings, "media_type"):
+        scene.render.image_settings.media_type = "VIDEO"
     scene.render.image_settings.file_format = "FFMPEG"
     scene.render.ffmpeg.format = "MPEG4"
     scene.render.ffmpeg.codec = "H264"
@@ -128,8 +145,7 @@ def configure_render(scene, timeline, mode):
     if mode == "draft":
         scene.render.resolution_percentage = 50
         scene.render.fps = 12
-        eevee_engines = ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE")
-        for eng in eevee_engines:
+        for eng in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"):
             try:
                 scene.render.engine = eng
                 break
@@ -142,7 +158,12 @@ def configure_render(scene, timeline, mode):
         scene.render.fps = final_fps
         backend = timeline.get("gpuBackend", "METAL")
         configure_cycles_gpu(scene, backend)
-        scene.cycles.samples = 64
+        scene.cycles.samples = 48
+        scene.cycles.use_adaptive_sampling = True
+        scene.cycles.adaptive_threshold = 0.03
+        scene.cycles.max_bounces = 6
+        scene.cycles.diffuse_bounces = 3
+        scene.cycles.glossy_bounces = 3
 
     frame_scale = scene.render.fps / max(1, final_fps)
     total_sec = float(timeline.get("totalSec", 6.0))
@@ -542,6 +563,18 @@ export function renderBlenderProject(dir, opts = {}) {
   if (glbPath) bArgs.push("--export-glb", glbPath);
   execFileSync(blender.path, bArgs, { cwd: absDir, env: ENV_WITH_PATH, stdio: "inherit" });
 
+  // Safety fallback if Blender appended a frame-range suffix (e.g. draft_raw0001-0300.mp4)
+  let resolvedRawVideo = rawVideo;
+  if (!fs.existsSync(resolvedRawVideo)) {
+    const matches = fs
+      .readdirSync(outSub)
+      .filter((f) => f.startsWith(`${mode}_raw`) && f.endsWith(".mp4"))
+      .sort();
+    if (matches.length > 0) {
+      resolvedRawVideo = path.join(outSub, matches[matches.length - 1]);
+    }
+  }
+
   const narrationMaster = path.join(absDir, "audio", "narration_master.wav");
   const bgmPath = path.join(absDir, "audio", "bgm.wav");
   const timeline = JSON.parse(fs.readFileSync(timelinePath, "utf8"));
@@ -555,7 +588,7 @@ export function renderBlenderProject(dir, opts = {}) {
         "-v",
         "error",
         "-i",
-        rawVideo,
+        resolvedRawVideo,
         "-i",
         narrationMaster,
         "-i",
@@ -584,7 +617,7 @@ export function renderBlenderProject(dir, opts = {}) {
       { env: ENV_WITH_PATH }
     );
   } else {
-    fs.copyFileSync(rawVideo, videoPath);
+    fs.copyFileSync(resolvedRawVideo, videoPath);
   }
 
   const coverTime = Math.min(2.0, Math.max(0.2, (timeline.totalSec || 4) * 0.25));
