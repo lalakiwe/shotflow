@@ -60,6 +60,7 @@ IFS=$'\n' IMAGES=($(printf '%s\n' "${IMAGES[@]}" | sort))
 unset IFS
 
 WORK_DIR="$PROJECT_DIR/.shotflow_tmp"
+trap 'rm -rf "$WORK_DIR"' EXIT
 rm -rf "$WORK_DIR"
 mkdir -p "$WORK_DIR"
 
@@ -246,5 +247,4 @@ else
     -movflags +faststart "$FINAL_OUT"
 fi
 
-rm -rf "$WORK_DIR"
 echo "Done! Output saved to: $FINAL_OUT"

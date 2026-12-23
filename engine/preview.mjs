@@ -221,8 +221,6 @@ export async function exportArtworkTrio(htmlPath, outDir, opts = {}) {
   const fps = opts.fps || 24;
   fs.mkdirSync(outDir, { recursive: true });
 
-  const { chromium } = await import("playwright-core");
-  const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
   const framesDir = path.join(outDir, ".trio_frames");
   fs.rmSync(framesDir, { recursive: true, force: true });
   fs.mkdirSync(framesDir, { recursive: true });
@@ -232,38 +230,43 @@ export async function exportArtworkTrio(htmlPath, outDir, opts = {}) {
   const timelapsePath = path.join(outDir, "timelapse.mp4");
 
   try {
-    const page = await browser.newPage({ viewport: { width, height } });
-    await page.goto(`file://${absHtml}`, { waitUntil: "load" });
-    const totalFrames = Math.max(2, Math.round(durationSec * fps));
+    const { chromium } = await import("playwright-core");
+    const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
+    try {
+      const page = await browser.newPage({ viewport: { width, height } });
+      await page.goto(`file://${absHtml}`, { waitUntil: "load" });
+      const totalFrames = Math.max(2, Math.round(durationSec * fps));
 
-    for (let f = 0; f < totalFrames; f++) {
-      const t = (f / (totalFrames - 1)) * durationSec;
-      await page.evaluate(
-        ([curT, dur]) => {
-          if (typeof window.renderAtTime === "function") window.renderAtTime(curT, dur);
-        },
-        [t, durationSec]
-      );
-      const frameFile = path.join(framesDir, `f_${String(f).padStart(5, "0")}.png`);
-      await page.screenshot({ path: frameFile, type: "png" });
-      if (f === totalFrames - 1) {
-        fs.copyFileSync(frameFile, stillPath);
-        await page.evaluate(() => {
-          document.body.style.background = "transparent";
-        });
-        await page.screenshot({ path: spotPath, type: "png", omitBackground: true });
+      for (let f = 0; f < totalFrames; f++) {
+        const t = (f / (totalFrames - 1)) * durationSec;
+        await page.evaluate(
+          ([curT, dur]) => {
+            if (typeof window.renderAtTime === "function") window.renderAtTime(curT, dur);
+          },
+          [t, durationSec]
+        );
+        const frameFile = path.join(framesDir, `f_${String(f).padStart(5, "0")}.png`);
+        await page.screenshot({ path: frameFile, type: "png" });
+        if (f === totalFrames - 1) {
+          fs.copyFileSync(frameFile, stillPath);
+          await page.evaluate(() => {
+            document.body.style.background = "transparent";
+          });
+          await page.screenshot({ path: spotPath, type: "png", omitBackground: true });
+        }
       }
+    } finally {
+      await browser.close();
     }
-  } finally {
-    await browser.close();
-  }
 
-  execFileSync(
-    "ffmpeg",
-    ["-y", "-v", "error", "-framerate", String(fps), "-i", path.join(framesDir, "f_%05d.png"), "-c:v", "libx264", "-pix_fmt", "yuv420p", timelapsePath],
-    { env: ENV_WITH_PATH }
-  );
-  fs.rmSync(framesDir, { recursive: true, force: true });
+    execFileSync(
+      "ffmpeg",
+      ["-y", "-v", "error", "-framerate", String(fps), "-i", path.join(framesDir, "f_%05d.png"), "-c:v", "libx264", "-pix_fmt", "yuv420p", timelapsePath],
+      { env: ENV_WITH_PATH }
+    );
+  } finally {
+    fs.rmSync(framesDir, { recursive: true, force: true });
+  }
 
   return { stillPath, spotPath, timelapsePath, durationSec, fps };
 }
@@ -1414,6 +1417,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
 
   const { chromium } = await import("playwright-core");
   const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
+  let ff = null;
   try {
     const page = await browser.newPage({ viewport: dims });
     await page.goto(`file://${htmlPath}?render=1&style=${encodeURIComponent(style)}&aspect=${encodeURIComponent(aspect)}`, { waitUntil: "load" });
@@ -1421,7 +1425,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
     await page.screenshot({ path: coverPath, type: "png" });
 
     const totalFrames = Math.max(2, Math.ceil(totalSec * fps));
-    const ff = spawn("ffmpeg", [
+    ff = spawn("ffmpeg", [
       "-y", "-v", "error",
       "-f", "image2pipe", "-vcodec", "png", "-r", String(fps), "-i", "-",
       "-i", narrationMaster,
@@ -1432,20 +1436,55 @@ export async function exportMode1CVideo(outDir, opts = {}) {
       "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
       "-movflags", "+faststart", "-shortest", finalMp4
     ], { env: ENV_WITH_PATH, stdio: ["pipe", "inherit", "inherit"] });
+    ff.stdin.on("error", () => {});
+
+    let ffClosed = false;
+    const ffDone = new Promise((resolve, reject) => {
+      ff.on("error", (err) => {
+        ffClosed = true;
+        reject(err);
+      });
+      ff.on("close", (code, sig) => {
+        ffClosed = true;
+        if (code === 0) resolve();
+        else reject(new Error(`ffmpeg exited (${code ?? sig})`));
+      });
+    });
+    ffDone.catch(() => {});
 
     for (let f = 0; f < totalFrames; f++) {
+      if (ff.exitCode !== null || ff.killed || ffClosed) {
+        await ffDone;
+        break;
+      }
       const t = (f / fps);
       await page.evaluate((curT) => window.renderAtTime(curT), t);
       const buf = await page.screenshot({ type: "png" });
+      if (ff.exitCode !== null || ff.killed || ffClosed) {
+        await ffDone;
+        break;
+      }
       if (!ff.stdin.write(buf)) {
-        await new Promise((r) => ff.stdin.once("drain", r));
+        await new Promise((r) => {
+          const done = () => {
+            ff.stdin.off("drain", done);
+            ff.off("close", done);
+            ff.off("error", done);
+            r();
+          };
+          ff.stdin.once("drain", done);
+          ff.once("close", done);
+          ff.once("error", done);
+        });
       }
     }
-    ff.stdin.end();
-    await new Promise((resolve, reject) => {
-      ff.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited with code ${code}`))));
-    });
+    if (!ffClosed && !ff.stdin.destroyed) ff.stdin.end();
+    await ffDone;
   } finally {
+    if (ff && ff.exitCode === null) {
+      ff.stdin.destroy();
+      ff.kill("SIGKILL");
+    }
     await browser.close();
   }
 

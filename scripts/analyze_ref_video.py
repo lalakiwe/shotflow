@@ -173,52 +173,58 @@ def main() -> None:
     check_bin("ffprobe")
 
     max_frames = max(1, min(args.max_frames, HARD_MAX_FRAMES))
+    auto_temp = args.out_dir is None
     work_dir = Path(args.out_dir).resolve() if args.out_dir else Path(tempfile.mkdtemp(prefix="shotflow_ref_"))
-    work_dir.mkdir(parents=True, exist_ok=True)
-    frames_dir = work_dir / "frames"
-    frames_dir.mkdir(exist_ok=True)
+    try:
+        work_dir.mkdir(parents=True, exist_ok=True)
+        frames_dir = work_dir / "frames"
+        frames_dir.mkdir(exist_ok=True)
 
-    meta: dict = {}
-    subs: list[tuple[str, str]] = []
-    if is_url(args.source):
-        video_path, meta, subs = download_video(args.source, work_dir)
-    else:
-        p = Path(args.source).expanduser().resolve()
-        if not p.is_file():
-            sys.exit(f"Error: Local video file not found: {p}")
-        video_path = str(p)
-        for ext in (".srt", ".vtt"):
-            sidecar = p.with_suffix(ext)
-            if sidecar.is_file():
-                subs = parse_vtt_or_srt(str(sidecar))
-                break
+        meta: dict = {}
+        subs: list[tuple[str, str]] = []
+        if is_url(args.source):
+            video_path, meta, subs = download_video(args.source, work_dir)
+        else:
+            p = Path(args.source).expanduser().resolve()
+            if not p.is_file():
+                sys.exit(f"Error: Local video file not found: {p}")
+            video_path = str(p)
+            for ext in (".srt", ".vtt"):
+                sidecar = p.with_suffix(ext)
+                if sidecar.is_file():
+                    subs = parse_vtt_or_srt(str(sidecar))
+                    break
 
-    total_dur = probe_duration(video_path)
-    start_sec = parse_timestamp(args.start) if args.start else 0.0
-    end_sec = parse_timestamp(args.end) if args.end else total_dur
-    end_sec = min(end_sec, total_dur)
-    clip_dur = max(1.0, end_sec - start_sec)
+        total_dur = probe_duration(video_path)
+        start_sec = parse_timestamp(args.start) if args.start else 0.0
+        end_sec = parse_timestamp(args.end) if args.end else total_dur
+        end_sec = min(end_sec, total_dur)
+        clip_dur = max(1.0, end_sec - start_sec)
 
-    # Auto-scale FPS within hard caps
-    fps = min(HARD_MAX_FPS, max_frames / clip_dur)
-    interval = 1.0 / fps
+        # Auto-scale FPS within hard caps
+        fps = min(HARD_MAX_FPS, max_frames / clip_dur)
+        interval = 1.0 / fps
 
-    ff_cmd = ["ffmpeg", "-y", "-v", "error"]
-    if start_sec > 0:
-        ff_cmd += ["-ss", f"{start_sec:.2f}"]
-    ff_cmd += ["-i", video_path]
-    if args.end:
-        ff_cmd += ["-t", f"{clip_dur:.2f}"]
-    ff_cmd += [
-        "-vf",
-        f"fps={fps:.4f},scale={args.width}:-2",
-        "-frames:v",
-        str(max_frames),
-        "-q:v",
-        "4",
-        str(frames_dir / "frame_%03d.jpg"),
-    ]
-    subprocess.run(ff_cmd, check=True)
+        ff_cmd = ["ffmpeg", "-y", "-v", "error"]
+        if start_sec > 0:
+            ff_cmd += ["-ss", f"{start_sec:.2f}"]
+        ff_cmd += ["-i", video_path]
+        if args.end:
+            ff_cmd += ["-t", f"{clip_dur:.2f}"]
+        ff_cmd += [
+            "-vf",
+            f"fps={fps:.4f},scale={args.width}:-2",
+            "-frames:v",
+            str(max_frames),
+            "-q:v",
+            "4",
+            str(frames_dir / "frame_%03d.jpg"),
+        ]
+        subprocess.run(ff_cmd, check=True)
+    except BaseException:
+        if auto_temp:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        raise
 
     frames = sorted(frames_dir.glob("frame_*.jpg"))
     title = meta.get("title") or Path(video_path).name

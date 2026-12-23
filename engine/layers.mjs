@@ -1124,56 +1124,58 @@ export async function renderParallaxProject(projectDir, options = {}) {
   fs.mkdirSync(framesDir, { recursive: true });
   fs.mkdirSync(outDir, { recursive: true });
 
-  const { chromium } = await loadPlaywright();
-  const executablePath = options.chromePath || findChrome();
-  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
-  const page = await browser.newPage({
-    viewport: { width: manifest.width, height: manifest.height },
-    deviceScaleFactor: 1,
-  });
-
   try {
-    await page.goto(`file://${htmlPath}`, { waitUntil: "networkidle" });
-    await page.waitForFunction(() => window.__parallaxReady === true, { timeout: 20000 });
+    const { chromium } = await loadPlaywright();
+    const executablePath = options.chromePath || findChrome();
+    const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    try {
+      const page = await browser.newPage({
+        viewport: { width: manifest.width, height: manifest.height },
+        deviceScaleFactor: 1,
+      });
+      await page.goto(`file://${htmlPath}`, { waitUntil: "networkidle" });
+      await page.waitForFunction(() => window.__parallaxReady === true, { timeout: 20000 });
 
-    for (let f = 0; f < totalFrames; f++) {
-      const t = f / fps;
-      await page.evaluate((timeSec) => window.renderAtTime(timeSec), t);
-      const frameFile = path.join(framesDir, `frame_${String(f).padStart(5, "0")}.png`);
-      await page.screenshot({ path: frameFile });
+      for (let f = 0; f < totalFrames; f++) {
+        const t = f / fps;
+        await page.evaluate((timeSec) => window.renderAtTime(timeSec), t);
+        const frameFile = path.join(framesDir, `frame_${String(f).padStart(5, "0")}.png`);
+        await page.screenshot({ path: frameFile });
+      }
+    } finally {
+      await browser.close();
     }
+
+    const outMp4 = path.join(outDir, options.outName || "parallax.mp4");
+    const hasAudio = options.audio && fs.existsSync(path.resolve(options.audio));
+    const ffArgs = [
+      "-y",
+      "-v", "error",
+      "-framerate", String(fps),
+      "-i", path.join(framesDir, "frame_%05d.png"),
+    ];
+    if (hasAudio) {
+      ffArgs.push("-stream_loop", "-1", "-i", path.resolve(options.audio));
+    } else {
+      ffArgs.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100");
+    }
+    ffArgs.push(
+      "-c:v", "libx264",
+      "-pix_fmt", "yuv420p",
+      "-r", String(fps),
+      "-bf", "0",
+      ...(hasAudio ? ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] : []),
+      "-c:a", "aac", "-b:a", "192k",
+      "-shortest",
+      "-movflags", "+faststart",
+      outMp4
+    );
+    execFileSync("ffmpeg", ffArgs, { stdio: "inherit" });
+
+    return { outMp4, fps, totalFrames, duration: totalDur };
   } finally {
-    await browser.close();
+    fs.rmSync(framesDir, { recursive: true, force: true });
   }
-
-  const outMp4 = path.join(outDir, options.outName || "parallax.mp4");
-  const hasAudio = options.audio && fs.existsSync(path.resolve(options.audio));
-  const ffArgs = [
-    "-y",
-    "-v", "error",
-    "-framerate", String(fps),
-    "-i", path.join(framesDir, "frame_%05d.png"),
-  ];
-  if (hasAudio) {
-    ffArgs.push("-stream_loop", "-1", "-i", path.resolve(options.audio));
-  } else {
-    ffArgs.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100");
-  }
-  ffArgs.push(
-    "-c:v", "libx264",
-    "-pix_fmt", "yuv420p",
-    "-r", String(fps),
-    "-bf", "0",
-    ...(hasAudio ? ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] : []),
-    "-c:a", "aac", "-b:a", "192k",
-    "-shortest",
-    "-movflags", "+faststart",
-    outMp4
-  );
-  execFileSync("ffmpeg", ffArgs, { stdio: "inherit" });
-
-  fs.rmSync(framesDir, { recursive: true, force: true });
-  return { outMp4, fps, totalFrames, duration: totalDur };
 }
 
 function fileToDataUrl(filePath) {

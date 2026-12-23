@@ -329,160 +329,142 @@ export async function renderProject(projectDir, opts = {}) {
   fs.mkdirSync(outDir, { recursive: true });
   fs.mkdirSync(tmpDir, { recursive: true });
 
-  // 1. Synthesize narration + word timings per scene & check character budget
-  const budgetWarnings = [];
-  const sceneTimings = scenes.map((scene) => {
-    if (scene.narration && (scene.targetDurationSec || scene.durationSec)) {
-      const b = enforceCharacterBudget(scene.narration, scene.targetDurationSec || scene.durationSec, config.charsPerSec || 15);
-      if (b.truncated) budgetWarnings.push(`${scene.id}: narration ${b.originalLength} chars exceeds budget (${b.maxChars} chars)`);
-    }
-    const tts = synthesizeSceneAudio(scene, tmpDir, {
-      voice: opts.voice || config.voice,
-      pace: config.pace || 1.0,
-      noTts: opts.noTts || outFormat === "gif",
-    });
-    return { scene, ...tts };
-  });
-
-  // 2. Write SRT subtitles
-  const srtPath = path.join(outDir, "subtitles.srt");
-  fs.writeFileSync(srtPath, buildSrt(sceneTimings), "utf8");
-
-  // 3. Render frames per scene via headless Chromium + check layout overflow
-  const { chromium } = await loadPlaywright();
-  const browser = await chromium.launch({
-    headless: true,
-    executablePath: opts.chromePath || undefined,
-  });
-
-  const overflowWarnings = [];
-  const concatLines = [];
-  const coverPath = path.join(outDir, "cover.png");
-  const frameExt = transparent ? "png" : "jpg";
-  const clipExt = transparent && outFormat === "mov" ? "mov" : "mp4";
-
   try {
-    const page = await browser.newPage({ viewport: { width: sizeCfg.width, height: sizeCfg.height } });
+    // 1. Synthesize narration + word timings per scene & check character budget
+    const budgetWarnings = [];
+    const sceneTimings = scenes.map((scene) => {
+      if (scene.narration && (scene.targetDurationSec || scene.durationSec)) {
+        const b = enforceCharacterBudget(scene.narration, scene.targetDurationSec || scene.durationSec, config.charsPerSec || 15);
+        if (b.truncated) budgetWarnings.push(`${scene.id}: narration ${b.originalLength} chars exceeds budget (${b.maxChars} chars)`);
+      }
+      const tts = synthesizeSceneAudio(scene, tmpDir, {
+        voice: opts.voice || config.voice,
+        pace: config.pace || 1.0,
+        noTts: opts.noTts || outFormat === "gif",
+      });
+      return { scene, ...tts };
+    });
 
-    for (let sIdx = 0; sIdx < sceneTimings.length; sIdx++) {
-      const { scene, durationSec, cues, audioPath } = sceneTimings[sIdx];
-      const framesDir = path.join(tmpDir, `frames_${scene.id}`);
-      fs.mkdirSync(framesDir, { recursive: true });
-      const totalFrames = Math.max(1, Math.round(durationSec * fps));
+    // 2. Write SRT subtitles
+    const srtPath = path.join(outDir, "subtitles.srt");
+    fs.writeFileSync(srtPath, buildSrt(sceneTimings), "utf8");
 
-      for (let f = 0; f < totalFrames; f++) {
-        const currentSec = f / fps;
-        const html = await buildSceneHtml(scene, look, sizeCfg, currentSec, durationSec, cues, projectDir, {
-          transparent,
-          googleFonts: config.googleFonts || [],
-        });
-        await page.setContent(html, { waitUntil: "load" });
+    // 3. Render frames per scene via headless Chromium + check layout overflow
+    const { chromium } = await loadPlaywright();
+    const browser = await chromium.launch({
+      headless: true,
+      executablePath: opts.chromePath || undefined,
+    });
 
-        if (f === totalFrames - 1) {
-          const overflow = await page.evaluate(() => {
-            const stage = document.querySelector(".stage");
-            return stage ? stage.scrollHeight > stage.clientHeight + 2 || stage.scrollWidth > stage.clientWidth + 2 : false;
+    const overflowWarnings = [];
+    const concatLines = [];
+    const coverPath = path.join(outDir, "cover.png");
+    const frameExt = transparent ? "png" : "jpg";
+    const clipExt = transparent && outFormat === "mov" ? "mov" : "mp4";
+
+    try {
+      const page = await browser.newPage({ viewport: { width: sizeCfg.width, height: sizeCfg.height } });
+
+      for (let sIdx = 0; sIdx < sceneTimings.length; sIdx++) {
+        const { scene, durationSec, cues, audioPath } = sceneTimings[sIdx];
+        const framesDir = path.join(tmpDir, `frames_${scene.id}`);
+        fs.mkdirSync(framesDir, { recursive: true });
+        const totalFrames = Math.max(1, Math.round(durationSec * fps));
+
+        for (let f = 0; f < totalFrames; f++) {
+          const currentSec = f / fps;
+          const html = await buildSceneHtml(scene, look, sizeCfg, currentSec, durationSec, cues, projectDir, {
+            transparent,
+            googleFonts: config.googleFonts || [],
           });
-          if (overflow) overflowWarnings.push(`${scene.id}: content overflowed safe stage bounds`);
+          await page.setContent(html, { waitUntil: "load" });
+
+          if (f === totalFrames - 1) {
+            const overflow = await page.evaluate(() => {
+              const stage = document.querySelector(".stage");
+              return stage ? stage.scrollHeight > stage.clientHeight + 2 || stage.scrollWidth > stage.clientWidth + 2 : false;
+            });
+            if (overflow) overflowWarnings.push(`${scene.id}: content overflowed safe stage bounds`);
+          }
+
+          const framePath = path.join(framesDir, `f_${String(f).padStart(5, "0")}.${frameExt}`);
+          if (transparent) {
+            await page.screenshot({ path: framePath, type: "png", omitBackground: true });
+          } else {
+            await page.screenshot({ path: framePath, type: "jpeg", quality: 92 });
+          }
+
+          const coverTargetFrame = opts.t0Cover ? 0 : Math.min(totalFrames - 1, Math.round(fps * 0.8));
+          if (sIdx === 0 && f === coverTargetFrame) {
+            await page.screenshot({ path: coverPath, type: "png", omitBackground: transparent });
+          }
         }
 
-        const framePath = path.join(framesDir, `f_${String(f).padStart(5, "0")}.${frameExt}`);
-        if (transparent) {
-          await page.screenshot({ path: framePath, type: "png", omitBackground: true });
-        } else {
-          await page.screenshot({ path: framePath, type: "jpeg", quality: 92 });
+        // Optional procedural transition SFX at scene start
+        let sceneAudio = audioPath;
+        if (scene.sfx && outFormat !== "gif") {
+          const sfxPath = generateProceduralSfx(scene.sfx, path.join(tmpDir, `sfx_${scene.id}.mp3`));
+          if (sceneAudio) {
+            const mixed = path.join(tmpDir, `mixed_${scene.id}.mp3`);
+            execFileSync(
+              "ffmpeg",
+              [
+                "-y",
+                "-v",
+                "error",
+                "-i",
+                sceneAudio,
+                "-i",
+                sfxPath,
+                "-filter_complex",
+                "[0:a][1:a]amix=inputs=2:duration=first[aout]",
+                "-map",
+                "[aout]",
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "192k",
+                mixed,
+              ],
+              { env: ENV_WITH_PATH }
+            );
+            sceneAudio = mixed;
+          } else {
+            sceneAudio = sfxPath;
+          }
         }
 
-        const coverTargetFrame = opts.t0Cover ? 0 : Math.min(totalFrames - 1, Math.round(fps * 0.8));
-        if (sIdx === 0 && f === coverTargetFrame) {
-          await page.screenshot({ path: coverPath, type: "png", omitBackground: transparent });
-        }
-      }
+        const clipPath = path.join(tmpDir, `${scene.id}.${clipExt}`);
+        const ffArgs = ["-y", "-v", "error", "-framerate", String(fps), "-i", path.join(framesDir, `f_%05d.${frameExt}`)];
+        const videoCodec =
+          transparent && outFormat === "mov"
+            ? ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"]
+            : ["-c:v", "libx264", "-pix_fmt", "yuv420p"];
 
-      // Optional procedural transition SFX at scene start
-      let sceneAudio = audioPath;
-      if (scene.sfx && outFormat !== "gif") {
-        const sfxPath = generateProceduralSfx(scene.sfx, path.join(tmpDir, `sfx_${scene.id}.mp3`));
         if (sceneAudio) {
-          const mixed = path.join(tmpDir, `mixed_${scene.id}.mp3`);
-          execFileSync(
-            "ffmpeg",
-            [
-              "-y",
-              "-v",
-              "error",
-              "-i",
-              sceneAudio,
-              "-i",
-              sfxPath,
-              "-filter_complex",
-              "[0:a][1:a]amix=inputs=2:duration=first[aout]",
-              "-map",
-              "[aout]",
-              "-c:a",
-              "libmp3lame",
-              "-b:a",
-              "192k",
-              mixed,
-            ],
-            { env: ENV_WITH_PATH }
-          );
-          sceneAudio = mixed;
+          ffArgs.push("-i", sceneAudio, ...videoCodec, "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-af", "apad", "-shortest", clipPath);
         } else {
-          sceneAudio = sfxPath;
+          ffArgs.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", ...videoCodec, "-c:a", "aac", "-b:a", "192k", "-shortest", clipPath);
         }
+        execFileSync("ffmpeg", ffArgs, { env: ENV_WITH_PATH });
+        concatLines.push(`file '${clipPath}'`);
       }
-
-      const clipPath = path.join(tmpDir, `${scene.id}.${clipExt}`);
-      const ffArgs = ["-y", "-v", "error", "-framerate", String(fps), "-i", path.join(framesDir, `f_%05d.${frameExt}`)];
-      const videoCodec =
-        transparent && outFormat === "mov"
-          ? ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"]
-          : ["-c:v", "libx264", "-pix_fmt", "yuv420p"];
-
-      if (sceneAudio) {
-        ffArgs.push("-i", sceneAudio, ...videoCodec, "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-af", "apad", "-shortest", clipPath);
-      } else {
-        ffArgs.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", ...videoCodec, "-c:a", "aac", "-b:a", "192k", "-shortest", clipPath);
-      }
-      execFileSync("ffmpeg", ffArgs, { env: ENV_WITH_PATH });
-      concatLines.push(`file '${clipPath}'`);
+    } finally {
+      await browser.close();
     }
-  } finally {
-    await browser.close();
-  }
 
-  // 4. Concat all scenes
-  const concatFile = path.join(tmpDir, "concat.txt");
-  fs.writeFileSync(concatFile, concatLines.join("\n") + "\n");
-  const mergedPath = path.join(tmpDir, `merged.${clipExt}`);
-  execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", concatFile, "-c", "copy", mergedPath], {
-    env: ENV_WITH_PATH,
-  });
+    // 4. Concat all scenes
+    const concatFile = path.join(tmpDir, "concat.txt");
+    fs.writeFileSync(concatFile, concatLines.join("\n") + "\n");
+    const mergedPath = path.join(tmpDir, `merged.${clipExt}`);
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", concatFile, "-c", "copy", mergedPath], {
+      env: ENV_WITH_PATH,
+    });
 
-  // 5. Final export (MP4 / Transparent MOV / High-quality GIF)
-  let videoPath;
-  if (outFormat === "gif") {
-    videoPath = path.join(outDir, "final.gif");
-    execFileSync(
-      "ffmpeg",
-      [
-        "-y",
-        "-v",
-        "error",
-        "-i",
-        mergedPath,
-        "-vf",
-        `fps=${Math.min(15, fps)},scale=720:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`,
-        videoPath,
-      ],
-      { env: ENV_WITH_PATH }
-    );
-  } else {
-    videoPath = path.join(outDir, `final.${clipExt}`);
-    const bgmPath = path.join(projectDir, "assets", "bgm.mp3");
-    if (fs.existsSync(bgmPath)) {
-      const vol = config.bgmVolume ?? 0.16;
+    // 5. Final export (MP4 / Transparent MOV / High-quality GIF)
+    let videoPath;
+    if (outFormat === "gif") {
+      videoPath = path.join(outDir, "final.gif");
       execFileSync(
         "ffmpeg",
         [
@@ -491,37 +473,58 @@ export async function renderProject(projectDir, opts = {}) {
           "error",
           "-i",
           mergedPath,
-          "-stream_loop",
-          "-1",
-          "-i",
-          bgmPath,
-          "-filter_complex",
-          `[1:a]volume=${vol}[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]`,
-          "-map",
-          "0:v",
-          "-map",
-          "[aout]",
-          "-c:v",
-          "copy",
-          "-c:a",
-          "aac",
-          "-b:a",
-          "192k",
-          "-shortest",
+          "-vf",
+          `fps=${Math.min(15, fps)},scale=720:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`,
           videoPath,
         ],
         { env: ENV_WITH_PATH }
       );
     } else {
-      fs.copyFileSync(mergedPath, videoPath);
+      videoPath = path.join(outDir, `final.${clipExt}`);
+      const bgmPath = path.join(projectDir, "assets", "bgm.mp3");
+      if (fs.existsSync(bgmPath)) {
+        const vol = config.bgmVolume ?? 0.16;
+        execFileSync(
+          "ffmpeg",
+          [
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            mergedPath,
+            "-stream_loop",
+            "-1",
+            "-i",
+            bgmPath,
+            "-filter_complex",
+            `[1:a]volume=${vol}[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]`,
+            "-map",
+            "0:v",
+            "-map",
+            "[aout]",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-shortest",
+            videoPath,
+          ],
+          { env: ENV_WITH_PATH }
+        );
+      } else {
+        fs.copyFileSync(mergedPath, videoPath);
+      }
     }
-  }
 
-  if (opts.normalizeLufs !== false && outFormat !== "gif" && fs.existsSync(videoPath)) {
-    const normTmp = path.join(tmpDir, `norm_${path.basename(videoPath)}`);
-    normalizeAudioLufs(videoPath, normTmp, -14);
-    fs.copyFileSync(normTmp, videoPath);
+    if (opts.normalizeLufs !== false && outFormat !== "gif" && fs.existsSync(videoPath)) {
+      const normTmp = path.join(tmpDir, `norm_${path.basename(videoPath)}`);
+      normalizeAudioLufs(videoPath, normTmp, -14);
+      fs.copyFileSync(normTmp, videoPath);
+    }
+    return { videoPath, srtPath, coverPath, overflowWarnings: [...overflowWarnings, ...budgetWarnings], budgetWarnings };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-  fs.rmSync(tmpDir, { recursive: true, force: true });
-  return { videoPath, srtPath, coverPath, overflowWarnings: [...overflowWarnings, ...budgetWarnings], budgetWarnings };
 }

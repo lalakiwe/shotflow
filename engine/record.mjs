@@ -37,83 +37,86 @@ export async function recordSite(url, outDir, opts = {}) {
   const durationMs = (opts.durationSec || 6) * 1000;
   const steps = Array.isArray(opts.steps) ? opts.steps : [];
 
-  const browser = await chromium.launch({
-    headless: true,
-    executablePath: opts.chromePath || undefined,
-  });
-
-  let webmPath = null;
   try {
-    const context = await browser.newContext({
-      viewport: { width, height },
-      recordVideo: { dir: rawDir, size: { width, height } },
-    });
-    const page = await context.newPage();
-    await page.goto(url, { waitUntil: "networkidle", timeout: 30000 });
-
-    // Inject subtle visual cursor ring for demo clarity
-    await page.addStyleTag({
-      content: `
-        #shotflow-cursor {
-          position: fixed; z-index: 2147483647; pointer-events: none;
-          width: 24px; height: 24px; border-radius: 50%;
-          border: 3px solid #38bdf8; background: rgba(56,189,248,0.22);
-          transform: translate(-50%, -50%); transition: left 0.25s ease, top 0.25s ease;
-          left: -40px; top: -40px;
-        }
-      `,
-    });
-    await page.evaluate(() => {
-      const el = document.createElement("div");
-      el.id = "shotflow-cursor";
-      document.body.appendChild(el);
+    const browser = await chromium.launch({
+      headless: true,
+      executablePath: opts.chromePath || undefined,
     });
 
-    if (steps.length > 0) {
-      for (const step of steps) {
-        if (step.action === "wait") {
-          await page.waitForTimeout(step.ms || 600);
-        } else if (step.action === "scroll") {
-          await page.evaluate((y) => window.scrollBy({ top: y, behavior: "smooth" }), step.y || 400);
-          await page.waitForTimeout(600);
-        } else if (step.action === "click" && step.selector) {
-          const box = await page.locator(step.selector).first().boundingBox();
-          if (box) {
-            await page.evaluate(({ x, y }) => {
-              const c = document.getElementById("shotflow-cursor");
-              if (c) { c.style.left = `${x}px`; c.style.top = `${y}px`; }
-            }, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
-            await page.waitForTimeout(300);
+    let webmPath = null;
+    try {
+      const context = await browser.newContext({
+        viewport: { width, height },
+        recordVideo: { dir: rawDir, size: { width, height } },
+      });
+      const page = await context.newPage();
+      await page.goto(url, { waitUntil: "networkidle", timeout: 30000 });
+
+      // Inject subtle visual cursor ring for demo clarity
+      await page.addStyleTag({
+        content: `
+          #shotflow-cursor {
+            position: fixed; z-index: 2147483647; pointer-events: none;
+            width: 24px; height: 24px; border-radius: 50%;
+            border: 3px solid #38bdf8; background: rgba(56,189,248,0.22);
+            transform: translate(-50%, -50%); transition: left 0.25s ease, top 0.25s ease;
+            left: -40px; top: -40px;
           }
-          await page.locator(step.selector).first().click();
-          await page.waitForTimeout(500);
-        } else if (step.action === "fill" && step.selector) {
-          await page.locator(step.selector).first().fill(step.value || "");
-          await page.waitForTimeout(400);
+        `,
+      });
+      await page.evaluate(() => {
+        const el = document.createElement("div");
+        el.id = "shotflow-cursor";
+        document.body.appendChild(el);
+      });
+
+      if (steps.length > 0) {
+        for (const step of steps) {
+          if (step.action === "wait") {
+            await page.waitForTimeout(step.ms || 600);
+          } else if (step.action === "scroll") {
+            await page.evaluate((y) => window.scrollBy({ top: y, behavior: "smooth" }), step.y || 400);
+            await page.waitForTimeout(600);
+          } else if (step.action === "click" && step.selector) {
+            const box = await page.locator(step.selector).first().boundingBox();
+            if (box) {
+              await page.evaluate(({ x, y }) => {
+                const c = document.getElementById("shotflow-cursor");
+                if (c) { c.style.left = `${x}px`; c.style.top = `${y}px`; }
+              }, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+              await page.waitForTimeout(300);
+            }
+            await page.locator(step.selector).first().click();
+            await page.waitForTimeout(500);
+          } else if (step.action === "fill" && step.selector) {
+            await page.locator(step.selector).first().fill(step.value || "");
+            await page.waitForTimeout(400);
+          }
         }
+      } else {
+        // Default smooth scroll showcase
+        await page.waitForTimeout(Math.round(durationMs * 0.3));
+        await page.evaluate(() => window.scrollBy({ top: 450, behavior: "smooth" }));
+        await page.waitForTimeout(Math.round(durationMs * 0.4));
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: "smooth" }));
+        await page.waitForTimeout(Math.round(durationMs * 0.3));
       }
-    } else {
-      // Default smooth scroll showcase
-      await page.waitForTimeout(Math.round(durationMs * 0.3));
-      await page.evaluate(() => window.scrollBy({ top: 450, behavior: "smooth" }));
-      await page.waitForTimeout(Math.round(durationMs * 0.4));
-      await page.evaluate(() => window.scrollTo({ top: 0, behavior: "smooth" }));
-      await page.waitForTimeout(Math.round(durationMs * 0.3));
+
+      const video = page.video();
+      await context.close();
+      webmPath = await video.path();
+    } finally {
+      await browser.close();
     }
 
-    const video = page.video();
-    await context.close();
-    webmPath = await video.path();
+    const mp4Path = path.join(outDir, "recording.mp4");
+    execFileSync(
+      "ffmpeg",
+      ["-y", "-v", "error", "-i", webmPath, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30", mp4Path],
+      { env: ENV_WITH_PATH }
+    );
+    return { url, mp4Path, width, height };
   } finally {
-    await browser.close();
+    fs.rmSync(rawDir, { recursive: true, force: true });
   }
-
-  const mp4Path = path.join(outDir, "recording.mp4");
-  execFileSync(
-    "ffmpeg",
-    ["-y", "-v", "error", "-i", webmPath, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30", mp4Path],
-    { env: ENV_WITH_PATH }
-  );
-  fs.rmSync(rawDir, { recursive: true, force: true });
-  return { url, mp4Path, width, height };
 }
