@@ -206,7 +206,7 @@ export function checkVideo(videoPath, opts = {}) {
         "-i",
         videoPath,
         "-vf",
-        `fps=${tileFps.toFixed(4)},scale=360:-1,tile=4x3`,
+        `fps=${tileFps.toFixed(4)},scale=360:-2,tile=4x3`,
         "-frames:v",
         "1",
         contactSheetPath,

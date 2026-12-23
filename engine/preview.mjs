@@ -1491,7 +1491,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
 
   execFileSync("ffmpeg", [
     "-y", "-v", "error", "-i", finalMp4,
-    "-vf", `fps=${(9 / Math.max(1, totalSec)).toFixed(4)},scale=320:-1,tile=3x3`,
+    "-vf", `fps=${(9 / Math.max(1, totalSec)).toFixed(4)},scale=320:-2,tile=3x3`,
     "-frames:v", "1", sheetPath
   ], { env: ENV_WITH_PATH });
 

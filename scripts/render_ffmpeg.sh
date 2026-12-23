@@ -43,8 +43,12 @@ if [[ "${SHOTFLOW_RES:-}" == "360p" ]]; then
     4:5)  WIDTH=360; HEIGHT=450 ;;
   esac
 fi
-WIDTH="${SHOTFLOW_WIDTH:-$WIDTH}"
-HEIGHT="${SHOTFLOW_HEIGHT:-$HEIGHT}"
+RAW_W="${SHOTFLOW_WIDTH:-$WIDTH}"
+RAW_H="${SHOTFLOW_HEIGHT:-$HEIGHT}"
+WIDTH=$(( (RAW_W > 0 ? RAW_W : 1080) / 2 * 2 ))
+HEIGHT=$(( (RAW_H > 0 ? RAW_H : 1920) / 2 * 2 ))
+if (( WIDTH < 2 )); then WIDTH=2; fi
+if (( HEIGHT < 2 )); then HEIGHT=2; fi
 
 shopt -s nullglob
 IMAGES=("$PROJECT_DIR"/p[0-9][0-9].png "$PROJECT_DIR"/p[0-9][0-9].jpg "$PROJECT_DIR"/p[0-9][0-9].jpeg "$PROJECT_DIR"/p[0-9][0-9].webp)
@@ -178,7 +182,7 @@ if [[ -f "$PROJECT_DIR/bgm.mp3" ]]; then
   echo "Mixing background music (bgm.mp3)..."
   WITH_BGM="$WORK_DIR/with_bgm.mp4"
   ffmpeg -y -v error -i "$CURRENT" -stream_loop -1 -i "$PROJECT_DIR/bgm.mp3" \
-    -filter_complex "[1:a]volume=0.18[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
+    -filter_complex "[1:a]volume=0.18[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]" \
     -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest \
     "$WITH_BGM"
   CURRENT="$WITH_BGM"

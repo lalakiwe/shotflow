@@ -580,7 +580,9 @@ export function renderBlenderProject(dir, opts = {}) {
   const timeline = JSON.parse(fs.readFileSync(timelinePath, "utf8"));
   const cutTimes = (timeline.beats || []).slice(1).map((b) => b.startSec);
 
-  if (fs.existsSync(narrationMaster) && fs.existsSync(bgmPath)) {
+  const hasNarr = fs.existsSync(narrationMaster);
+  const hasBgm = fs.existsSync(bgmPath);
+  if (hasNarr && hasBgm) {
     execFileSync(
       "ffmpeg",
       [
@@ -601,6 +603,74 @@ export function renderBlenderProject(dir, opts = {}) {
         "[aout]",
         "-c:v",
         "copy",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-ar",
+        "44100",
+        "-ac",
+        "2",
+        "-movflags",
+        "+faststart",
+        "-shortest",
+        videoPath,
+      ],
+      { env: ENV_WITH_PATH }
+    );
+  } else if (hasNarr) {
+    execFileSync(
+      "ffmpeg",
+      [
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        resolvedRawVideo,
+        "-i",
+        narrationMaster,
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-c:v",
+        "copy",
+        "-af",
+        "loudnorm=I=-14:TP=-1.5:LRA=11",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-ar",
+        "44100",
+        "-ac",
+        "2",
+        "-movflags",
+        "+faststart",
+        "-shortest",
+        videoPath,
+      ],
+      { env: ENV_WITH_PATH }
+    );
+  } else if (hasBgm) {
+    execFileSync(
+      "ffmpeg",
+      [
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        resolvedRawVideo,
+        "-i",
+        bgmPath,
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-c:v",
+        "copy",
+        "-af",
+        "volume=0.22,loudnorm=I=-14:TP=-1.5:LRA=11",
         "-c:a",
         "aac",
         "-b:a",
