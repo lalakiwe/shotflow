@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { SIZES } from "./presets.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -693,6 +693,8 @@ export async function prepareLayersProject(inputPath, outDir, options = {}) {
     for (const item of parsed) {
       maskMap.set(item.stem, item);
     }
+  } else if (!options.maskDir) {
+    throw new Error("Automatic Vision segmentation requires macOS. On Linux/Docker, pass --mask-dir <dir> with precomputed PNG masks.");
   }
 
   const sizeKey = options.size || "9:16";
@@ -1133,7 +1135,7 @@ export async function renderParallaxProject(projectDir, options = {}) {
         viewport: { width: manifest.width, height: manifest.height },
         deviceScaleFactor: 1,
       });
-      await page.goto(`file://${htmlPath}`, { waitUntil: "networkidle" });
+      await page.goto(pathToFileURL(htmlPath).href, { waitUntil: "networkidle" });
       await page.waitForFunction(() => window.__parallaxReady === true, { timeout: 20000 });
 
       for (let f = 0; f < totalFrames; f++) {

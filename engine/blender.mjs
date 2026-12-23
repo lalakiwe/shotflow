@@ -561,7 +561,7 @@ export function renderBlenderProject(dir, opts = {}) {
 
   const bArgs = ["-b", "-P", scriptPath, "--", "--mode", mode, "--timeline", timelinePath, "--out", rawVideo];
   if (glbPath) bArgs.push("--export-glb", glbPath);
-  execFileSync(blender.path, bArgs, { cwd: absDir, env: ENV_WITH_PATH, stdio: "inherit" });
+  execFileSync(blender.path, bArgs, { cwd: absDir, env: ENV_WITH_PATH, stdio: "inherit", timeout: opts.timeoutMs ?? 600_000 });
 
   // Safety fallback if Blender appended a frame-range suffix (e.g. draft_raw0001-0300.mp4)
   let resolvedRawVideo = rawVideo;

@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { buildSceneHtml } from "./renderer.mjs";
 import { STYLE_KITS } from "./styles/index.mjs";
@@ -50,7 +51,7 @@ export async function generateLookPreviews(projectDir, outDir, opts = {}) {
       try {
         const page = await browser.newPage({ viewport: { width: sizeCfg.width, height: sizeCfg.height } });
         for (const item of items) {
-          await page.goto(`file://${item.htmlPath}`, { waitUntil: "load" });
+          await page.goto(pathToFileURL(item.htmlPath).href, { waitUntil: "load" });
           const pngPath = path.join(outDir, `look_${item.look}.png`);
           await page.screenshot({ path: pngPath, type: "png" });
           item.pngPath = pngPath;
@@ -234,7 +235,7 @@ export async function exportArtworkTrio(htmlPath, outDir, opts = {}) {
     const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
     try {
       const page = await browser.newPage({ viewport: { width, height } });
-      await page.goto(`file://${absHtml}`, { waitUntil: "load" });
+      await page.goto(pathToFileURL(absHtml).href, { waitUntil: "load" });
       const totalFrames = Math.max(2, Math.round(durationSec * fps));
 
       for (let f = 0; f < totalFrames; f++) {
@@ -1420,7 +1421,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
   let ff = null;
   try {
     const page = await browser.newPage({ viewport: dims });
-    await page.goto(`file://${htmlPath}?render=1&style=${encodeURIComponent(style)}&aspect=${encodeURIComponent(aspect)}`, { waitUntil: "load" });
+    await page.goto(`${pathToFileURL(htmlPath).href}?render=1&style=${encodeURIComponent(style)}&aspect=${encodeURIComponent(aspect)}`, { waitUntil: "load" });
     await page.evaluate((t) => window.renderAtTime(t), Math.min(2.0, totalSec * 0.25));
     await page.screenshot({ path: coverPath, type: "png" });
 

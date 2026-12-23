@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-REAL_HOME="$(eval echo "~$(id -un)" 2>/dev/null || echo "$HOME")"
+REAL_HOME="${HOME:-$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || echo "")}"
 export PATH="/opt/homebrew/bin:/usr/local/bin:${SHOTFLOW_VENV_DIR:-$HOME/.shotflow-venv}/bin:$REAL_HOME/.shotflow-venv/bin:$PATH"
 
 # ShotFlow Mode 5A Local Renderer (Pure FFmpeg)
@@ -56,8 +56,11 @@ if [[ ${#IMAGES[@]} -eq 0 ]]; then
 fi
 
 # Sort images naturally
-IFS=$'\n' IMAGES=($(printf '%s\n' "${IMAGES[@]}" | sort))
-unset IFS
+SORTED_IMAGES=()
+while IFS= read -r line; do
+  SORTED_IMAGES+=("$line")
+done < <(printf '%s\n' "${IMAGES[@]}" | sort)
+IMAGES=("${SORTED_IMAGES[@]}")
 
 WORK_DIR="$PROJECT_DIR/.shotflow_tmp"
 trap 'rm -rf "$WORK_DIR"' EXIT
@@ -75,7 +78,7 @@ echo "Rendering ${#IMAGES[@]} segments at ${WIDTH}x${HEIGHT} (${FPS}fps)..."
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KB_BIN=""
-if command -v swiftc >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/render_kenburns.swift" ]]; then
+if [[ "$(uname -s)" == "Darwin" ]] && command -v swiftc >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/render_kenburns.swift" ]]; then
   KB_BIN="$WORK_DIR/render_kenburns"
   swiftc -O "$SCRIPT_DIR/render_kenburns.swift" -o "$KB_BIN"
 fi
@@ -160,7 +163,8 @@ for img in "${IMAGES[@]}"; do
     fi
   fi
 
-  echo "file '$(cd "$(dirname "$clip")" && pwd)/$(basename "$clip")'" >> "$CONCAT_LIST"
+  abs_clip="$(cd "$(dirname "$clip")" && pwd)/$(basename "$clip")"
+  printf "file '%s'\n" "$(printf '%s' "$abs_clip" | sed "s/'/'\\\\''/g")" >> "$CONCAT_LIST"
   echo "  -> Built seg_${num}.mp4 (${dur}s)"
 done
 
@@ -194,7 +198,7 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
         -c:v libx264 -pix_fmt yuv420p -af "loudnorm=I=-14:TP=-1.5:LRA=11" -c:a aac -b:a 192k -ar 44100 -ac 2 \
         "final.mp4"
     )
-  elif command -v swift >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/render_subtitles.swift" ]]; then
+  elif [[ "$(uname -s)" == "Darwin" ]] && command -v swift >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/render_subtitles.swift" ]]; then
     echo "Burning in proportional subtitles via CoreGraphics overlay..."
     SUB_DIR="$WORK_DIR/subs"
     MANIFEST_JSON="$(swift "$SCRIPT_DIR/render_subtitles.swift" "$PROJECT_DIR/subtitles.srt" "$SUB_DIR" "$WIDTH" "$HEIGHT")"

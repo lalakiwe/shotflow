@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-REAL_HOME="$(eval echo "~$(id -un)" 2>/dev/null || echo "$HOME")"
+REAL_HOME="${HOME:-$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || echo "")}"
 VENV_DIR="${SHOTFLOW_VENV_DIR:-$HOME/.shotflow-venv}"
 [[ ! -d "$VENV_DIR" && -d "$REAL_HOME/.shotflow-venv" ]] && VENV_DIR="$REAL_HOME/.shotflow-venv"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$VENV_DIR/bin:$REAL_HOME/.shotflow-venv/bin:$PATH"

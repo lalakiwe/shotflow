@@ -447,7 +447,7 @@ export async function renderProject(projectDir, opts = {}) {
           ffArgs.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", ...videoCodec, "-c:a", "aac", "-b:a", "192k", "-shortest", clipPath);
         }
         execFileSync("ffmpeg", ffArgs, { env: ENV_WITH_PATH });
-        concatLines.push(`file '${clipPath}'`);
+        concatLines.push(`file '${clipPath.replaceAll("'", "'\\''")}'`);
       }
     } finally {
       await browser.close();
