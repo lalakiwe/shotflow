@@ -246,7 +246,8 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
   else
     echo "FFmpeg 'subtitles' filter (libass) not built in; embedding subtitles.srt as soft mov_text track..."
     ffmpeg -y -v error -i "$CURRENT_ABS" -i "$PROJECT_DIR/subtitles.srt" \
-      -c:v copy -c:a copy -c:s mov_text -metadata:s:s:0 language=eng \
+      -c:v copy -af "loudnorm=I=-14:TP=-1.5:LRA=11" -c:a aac -b:a 192k -ar 44100 -ac 2 \
+      -c:s mov_text -metadata:s:s:0 language=eng -movflags +faststart \
       "$FINAL_OUT"
   fi
 else

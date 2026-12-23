@@ -3,7 +3,6 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
-import { normalizeAudioLufs } from "./check.mjs";
 import { buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
 import {
   generateProceduralSfx,
@@ -54,6 +53,15 @@ function readProjectVariation(projectDir) {
   return null;
 }
 
+function resolveFeatureMediaTag(scene, projectDir) {
+  if (scene.layout !== "feature" || !scene.imagePath) return "";
+  const absImg = path.isAbsolute(scene.imagePath) ? scene.imagePath : path.join(projectDir, scene.imagePath);
+  if (!fs.existsSync(absImg)) return "";
+  const b64 = fs.readFileSync(absImg).toString("base64");
+  const ext = path.extname(absImg).slice(1) || "png";
+  return `<img class="feature-img" src="data:image/${ext};base64,${b64}" />`;
+}
+
 export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationSec, cues, projectDir, renderOpts = {}) {
   const { width, height, safePadding } = sizeCfg;
   const stage = createAdaptiveStage(renderOpts.sizeKey || (height > width ? "9:16" : "16:9"));
@@ -65,10 +73,11 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
   const headStyle = resolveReveal(0.05, currentSec);
   const subStyle = resolveReveal(0.35, currentSec);
 
-  const katexResult = scene.formula ? await renderKatex(scene.formula, true) : { html: "", css: "" };
-  const roughScript = scene.sketch ? loadRoughJsInlineScript() : "";
-  const fontAssets = loadCachedFontCss(renderOpts.googleFonts || []);
-  const heroIcon = scene.icon ? loadLucideIcon(scene.icon, 52, look.accent) : "";
+  const cache = renderOpts.assetCache;
+  const katexResult = cache?.katexResult ?? (scene.formula ? await renderKatex(scene.formula, true) : { html: "", css: "" });
+  const roughScript = cache?.roughScript ?? (scene.sketch ? loadRoughJsInlineScript() : "");
+  const fontAssets = cache?.fontAssets ?? loadCachedFontCss(renderOpts.googleFonts || []);
+  const heroIcon = cache?.heroIcon ?? (scene.icon ? loadLucideIcon(scene.icon, 52, look.accent) : "");
 
   let bodyHtml = "";
 
@@ -105,7 +114,7 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
     const cards = (scene.cards || []).map((c, i) => {
       const trig = findTriggerTime(c.triggerWord, cues, scene.narration, durationSec, 0.12 + i * 0.18);
       const r = resolveReveal(trig, currentSec);
-      const cardIcon = c.icon ? loadLucideIcon(c.icon, 30, look.accent) : "";
+      const cardIcon = cache?.cardIcons?.[i] ?? (c.icon ? loadLucideIcon(c.icon, 30, look.accent) : "");
       return `
         <div class="bento-card" style="opacity:${r.opacity};transform:translateY(${r.translateY}px) scale(${r.scale})">
           <div class="bento-head">${cardIcon ? `<span class="card-icon">${cardIcon}</span>` : ""}<div class="bento-title">${esc(c.title)}</div></div>
@@ -119,20 +128,15 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
       </div>
     `;
   } else if (scene.layout === "feature") {
-    let mediaTag = "";
-    if (scene.imagePath) {
-      const absImg = path.isAbsolute(scene.imagePath) ? scene.imagePath : path.join(projectDir, scene.imagePath);
-      if (fs.existsSync(absImg)) {
-        const b64 = fs.readFileSync(absImg).toString("base64");
-        const ext = path.extname(absImg).slice(1) || "png";
-        mediaTag = `<img class="feature-img" src="data:image/${ext};base64,${b64}" />`;
-      }
-    }
+    const mediaTag =
+      cache && Object.prototype.hasOwnProperty.call(cache, "featureMediaTag")
+        ? cache.featureMediaTag
+        : resolveFeatureMediaTag(scene, projectDir);
     const bullets = (scene.bullets || []).map((b, i) => {
       const obj = typeof b === "string" ? { text: b } : b;
       const trig = findTriggerTime(obj.triggerWord, cues, scene.narration, durationSec, 0.15 + i * 0.2);
       const r = resolveReveal(trig, currentSec);
-      const bIcon = obj.icon ? loadLucideIcon(obj.icon, 26, look.accent) : "";
+      const bIcon = cache?.bulletIcons?.[i] ?? (obj.icon ? loadLucideIcon(obj.icon, 26, look.accent) : "");
       return `<li style="opacity:${r.opacity};transform:translateY(${r.translateY}px)">${bIcon ? `<span class="card-icon">${bIcon}</span>` : ""}<span>${esc(obj.text)}</span></li>`;
     });
     bodyHtml = `
@@ -158,7 +162,7 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
   }
 
   const progressPct = Math.min(100, Math.max(0, (currentSec / Math.max(0.1, durationSec)) * 100)).toFixed(2);
-  const variation = renderOpts.variation || readProjectVariation(projectDir);
+  const variation = renderOpts.variation !== undefined ? renderOpts.variation : readProjectVariation(projectDir);
   const hudType = scene.hud || renderOpts.hud || variation?.hud || null;
   const gagType = scene.visualGag || renderOpts.visualGag || variation?.visualGag || null;
   const morphType = scene.transition || renderOpts.transition || variation?.transition || null;
@@ -342,10 +346,12 @@ export async function renderProject(projectDir, opts = {}) {
         pace: config.pace || 1.0,
         noTts: opts.noTts || outFormat === "gif",
       });
-      return { scene, ...tts };
+      const totalFrames = Math.max(1, Math.round(tts.durationSec * fps));
+      const snappedDurationSec = totalFrames / fps;
+      return { scene, ...tts, durationSec: snappedDurationSec, totalFrames };
     });
 
-    // 2. Write SRT subtitles
+    // 2. Write SRT subtitles (frame-locked to snapped scene durations)
     const srtPath = path.join(outDir, "subtitles.srt");
     fs.writeFileSync(srtPath, buildSrt(sceneTimings), "utf8");
 
@@ -361,21 +367,41 @@ export async function renderProject(projectDir, opts = {}) {
     const coverPath = path.join(outDir, "cover.png");
     const frameExt = transparent ? "png" : "jpg";
     const clipExt = transparent && outFormat === "mov" ? "mov" : "mp4";
+    const fontAssets = loadCachedFontCss(config.googleFonts || []);
+    const projectVariation = readProjectVariation(projectDir);
+    let roughScriptCache = null;
 
     try {
       const page = await browser.newPage({ viewport: { width: sizeCfg.width, height: sizeCfg.height } });
 
       for (let sIdx = 0; sIdx < sceneTimings.length; sIdx++) {
-        const { scene, durationSec, cues, audioPath } = sceneTimings[sIdx];
+        const { scene, durationSec, totalFrames, cues, audioPath } = sceneTimings[sIdx];
         const framesDir = path.join(tmpDir, `frames_${scene.id}`);
         fs.mkdirSync(framesDir, { recursive: true });
-        const totalFrames = Math.max(1, Math.round(durationSec * fps));
+
+        if (scene.sketch && roughScriptCache === null) {
+          roughScriptCache = loadRoughJsInlineScript();
+        }
+        const assetCache = {
+          katexResult: scene.formula ? await renderKatex(scene.formula, true) : { html: "", css: "" },
+          roughScript: scene.sketch ? roughScriptCache : "",
+          fontAssets,
+          heroIcon: scene.icon ? loadLucideIcon(scene.icon, 52, look.accent) : "",
+          cardIcons: (scene.cards || []).map((c) => (c.icon ? loadLucideIcon(c.icon, 30, look.accent) : "")),
+          bulletIcons: (scene.bullets || []).map((b) => {
+            const obj = typeof b === "string" ? { text: b } : b;
+            return obj.icon ? loadLucideIcon(obj.icon, 26, look.accent) : "";
+          }),
+          featureMediaTag: resolveFeatureMediaTag(scene, projectDir),
+        };
 
         for (let f = 0; f < totalFrames; f++) {
           const currentSec = f / fps;
           const html = await buildSceneHtml(scene, look, sizeCfg, currentSec, durationSec, cues, projectDir, {
             transparent,
             googleFonts: config.googleFonts || [],
+            variation: projectVariation,
+            assetCache,
           });
           await page.setContent(html, { waitUntil: "load" });
 
@@ -482,8 +508,13 @@ export async function renderProject(projectDir, opts = {}) {
     } else {
       videoPath = path.join(outDir, `final.${clipExt}`);
       const bgmPath = path.join(projectDir, "assets", "bgm.mp3");
+      const shouldNormalize = opts.normalizeLufs !== false;
       if (fs.existsSync(bgmPath)) {
         const vol = config.bgmVolume ?? 0.16;
+        const audioFilter = shouldNormalize
+          ? `[1:a]volume=${vol}[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`
+          : `[1:a]volume=${vol}[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]`;
+        const audioRateArgs = shouldNormalize ? ["-ar", "44100", "-ac", "2"] : [];
         execFileSync(
           "ffmpeg",
           [
@@ -497,7 +528,7 @@ export async function renderProject(projectDir, opts = {}) {
             "-i",
             bgmPath,
             "-filter_complex",
-            `[1:a]volume=${vol}[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]`,
+            audioFilter,
             "-map",
             "0:v",
             "-map",
@@ -508,7 +539,37 @@ export async function renderProject(projectDir, opts = {}) {
             "aac",
             "-b:a",
             "192k",
+            ...audioRateArgs,
+            "-movflags",
+            "+faststart",
             "-shortest",
+            videoPath,
+          ],
+          { env: ENV_WITH_PATH }
+        );
+      } else if (shouldNormalize) {
+        execFileSync(
+          "ffmpeg",
+          [
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            mergedPath,
+            "-c:v",
+            "copy",
+            "-af",
+            "loudnorm=I=-14:TP=-1.5:LRA=11",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-movflags",
+            "+faststart",
             videoPath,
           ],
           { env: ENV_WITH_PATH }
@@ -518,11 +579,6 @@ export async function renderProject(projectDir, opts = {}) {
       }
     }
 
-    if (opts.normalizeLufs !== false && outFormat !== "gif" && fs.existsSync(videoPath)) {
-      const normTmp = path.join(tmpDir, `norm_${path.basename(videoPath)}`);
-      normalizeAudioLufs(videoPath, normTmp, -14);
-      fs.copyFileSync(normTmp, videoPath);
-    }
     return { videoPath, srtPath, coverPath, overflowWarnings: [...overflowWarnings, ...budgetWarnings], budgetWarnings };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

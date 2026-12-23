@@ -60,7 +60,12 @@ export function parseVttCues(vttText) {
  * (e.g., --no-tts dry render or macOS `say` fallback).
  */
 export function estimateWordTimings(text, durationSec) {
-  const tokens = (text || "").trim().split(/\s+/).filter(Boolean);
+  const trimmed = (text || "").trim();
+  if (!trimmed) return [];
+  let tokens = trimmed.split(/\s+/).filter(Boolean);
+  if (tokens.length <= 1 && /[\u4e00-\u9fff\u3040-\u30ff]/.test(trimmed)) {
+    tokens = Array.from(trimmed).filter((ch) => !/\s/.test(ch));
+  }
   if (tokens.length === 0) return [];
   const totalChars = tokens.reduce((acc, t) => acc + t.length, 0) || 1;
   let cursor = 0.15;
@@ -134,6 +139,7 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
       input: text + "\n",
       env: ENV_WITH_PATH,
       stdio: ["pipe", "pipe", "pipe"],
+      timeout: 30_000,
     });
     execFileSync("ffmpeg", ["-y", "-v", "error", "-i", wavPath, "-c:a", "libmp3lame", "-b:a", "192k", mp3Path], {
       env: ENV_WITH_PATH,
@@ -145,6 +151,7 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
 
   const edgeTts = which("edge-tts");
   let edgeTtsFailed = false;
+  let lastEdgeError = "";
   if (edgeTts && opts.ttsEngine !== "say") {
     const ratePct = Math.round((pace - 1) * 100);
     const rateArg = `${ratePct >= 0 ? "+" : ""}${ratePct}%`;
@@ -155,14 +162,16 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
           execFileSync(
             edgeTts,
             ["--voice", candidate, `--rate=${rateArg}`, "--text", text, "--write-media", mp3Path, "--write-subtitles", vttPath],
-            { env: ENV_WITH_PATH, stdio: "pipe" }
+            { env: ENV_WITH_PATH, stdio: "pipe", timeout: 30_000 }
           );
           if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 512) {
             const durationSec = probeAudioDuration(mp3Path) + 0.45;
             const cues = fs.existsSync(vttPath) ? parseVttCues(fs.readFileSync(vttPath, "utf8")) : estimateWordTimings(text, durationSec);
             return { audioPath: mp3Path, durationSec, cues, engine: "edge-tts", voiceUsed: candidate };
           }
-        } catch {
+          lastEdgeError = "edge-tts produced empty or truncated audio";
+        } catch (err) {
+          lastEdgeError = err?.stderr?.toString()?.trim() || err?.message || String(err);
           fs.rmSync(mp3Path, { force: true });
           fs.rmSync(vttPath, { force: true });
         }
@@ -177,7 +186,12 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
   if (macSay && process.platform === "darwin") {
     const aiffPath = path.join(outDir, `${scene.id}.aiff`);
     const sayVoice = voice.toLowerCase().startsWith("zh") ? "Meijia" : "Samantha";
-    execFileSync(macSay, ["-v", sayVoice, "-o", aiffPath, text], { env: ENV_WITH_PATH, stdio: "pipe" });
+    const sayRate = String(Math.round(180 * pace));
+    execFileSync(macSay, ["-v", sayVoice, "-r", sayRate, "-o", aiffPath, text], {
+      env: ENV_WITH_PATH,
+      stdio: "pipe",
+      timeout: 30_000,
+    });
     execFileSync("ffmpeg", ["-y", "-v", "error", "-i", aiffPath, "-c:a", "libmp3lame", "-b:a", "192k", mp3Path], {
       env: ENV_WITH_PATH,
     });
@@ -191,7 +205,8 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
     };
   }
 
-  throw new Error("No TTS engine found (edge-tts or macOS 'say'). Run './scripts/setup.sh --mode 5a' or pass --no-tts.");
+  const detail = lastEdgeError ? ` Last edge-tts error: ${lastEdgeError}` : "";
+  throw new Error(`No TTS engine found (edge-tts or macOS 'say'). Run './scripts/setup.sh --mode 5a' or pass --no-tts.${detail}`);
 }
 
 function fmtSrtTime(sec) {
