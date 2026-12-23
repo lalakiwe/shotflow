@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
 import { buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
@@ -11,19 +12,6 @@ import {
   loadRoughJsInlineScript,
   renderKatex,
 } from "./assets.mjs";
-
-const ENV_WITH_PATH = {
-  ...process.env,
-  PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.HOME}/.shotflow-venv/bin:${process.env.PATH || ""}`,
-};
-
-async function loadPlaywright() {
-  try {
-    return await import("playwright-core");
-  } catch {
-    throw new Error("Missing 'playwright-core'. Run './scripts/setup.sh --mode 5b' (or 'npm install') first.");
-  }
-}
 
 function esc(str = "") {
   return String(str)

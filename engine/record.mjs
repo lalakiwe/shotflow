@@ -1,19 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-
-const ENV_WITH_PATH = {
-  ...process.env,
-  PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.HOME}/.shotflow-venv/bin:${process.env.PATH || ""}`,
-};
-
-async function loadPlaywright() {
-  try {
-    return await import("playwright-core");
-  } catch {
-    throw new Error("Missing 'playwright-core'. Run './scripts/setup.sh --mode 5b' (or 'npm install') first.");
-  }
-}
+import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
 
 /**
  * Records a live web app walkthrough with an animated cursor overlay via Playwright,

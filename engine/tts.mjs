@@ -1,19 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-
-const ENV_WITH_PATH = {
-  ...process.env,
-  PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.HOME}/.shotflow-venv/bin:${process.env.PATH || ""}`,
-};
-
-function which(cmd) {
-  try {
-    return execFileSync("which", [cmd], { encoding: "utf8", env: ENV_WITH_PATH }).trim();
-  } catch {
-    return null;
-  }
-}
+import { ENV_WITH_PATH, which } from "./env.mjs";
 
 export function probeAudioDuration(audioPath) {
   const out = execFileSync(

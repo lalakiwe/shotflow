@@ -2,11 +2,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import { ENV_WITH_PATH } from "./env.mjs";
 
-const ENV_WITH_PATH = {
-  ...process.env,
-  PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.HOME}/.shotflow-venv/bin:${process.env.PATH || ""}`,
-};
+const MAX_FFMPEG_BUFFER = 32 * 1024 * 1024;
+
+function formatProbeError(label, run) {
+  if (run.error) return `${label}: ${run.error.message}`;
+  const detail = (run.stderr || "").trim().split(/\r?\n/).slice(-3).join(" | ");
+  return `${label}: exit ${run.status ?? run.signal}${detail ? ` (${detail})` : ""}`;
+}
 
 function parseMatches(stderr, regex) {
   const out = [];
@@ -17,13 +21,38 @@ function parseMatches(stderr, regex) {
   return out;
 }
 
+function parseFreezeSegments(stderr, durationSec) {
+  const segments = [];
+  let openStart = null;
+  for (const line of stderr.split(/\r?\n/)) {
+    const startMatch = line.match(/freeze_start:\s*([\d.]+)/);
+    if (startMatch) {
+      openStart = startMatch[1];
+      continue;
+    }
+    const durMatch = line.match(/freeze_duration:\s*([\d.]+)/);
+    if (durMatch && openStart !== null) {
+      segments.push({ start: openStart, duration: durMatch[1] });
+      openStart = null;
+    }
+  }
+  if (openStart !== null && Number.isFinite(durationSec)) {
+    const dur = Number(Math.max(0, durationSec - Number(openStart)).toFixed(3));
+    segments.push({ start: openStart, duration: String(dur) });
+  }
+  return segments;
+}
+
 export function measureLufs(mediaPath) {
   if (!fs.existsSync(mediaPath)) throw new Error(`Media file not found: ${mediaPath}`);
   const run = spawnSync(
     "ffmpeg",
-    ["-i", mediaPath, "-af", "ebur128=peak=true", "-f", "null", "-"],
-    { encoding: "utf8", env: ENV_WITH_PATH }
+    ["-i", mediaPath, "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"],
+    { encoding: "utf8", env: ENV_WITH_PATH, maxBuffer: MAX_FFMPEG_BUFFER }
   );
+  if (run.error || run.status !== 0) {
+    throw new Error(formatProbeError(`ffmpeg ebur128 probe failed for ${mediaPath}`, run));
+  }
   const log = run.stderr || "";
   const iMatches = [...log.matchAll(/I:\s*([-\d.]+)\s*LUFS/g)];
   const tpMatches = [...log.matchAll(/Peak:\s*([-\d.]+)\s*dBFS/g)];
@@ -48,7 +77,14 @@ export function normalizeAudioLufs(inPath, outPath, targetLufs = -14) {
 
 export function measureDuckingDb(voicePath, bgmPath) {
   const probeMean = (p) => {
-    const r = spawnSync("ffmpeg", ["-i", p, "-af", "volumedetect", "-f", "null", "-"], { encoding: "utf8", env: ENV_WITH_PATH });
+    const r = spawnSync(
+      "ffmpeg",
+      ["-i", p, "-vn", "-af", "volumedetect", "-f", "null", "-"],
+      { encoding: "utf8", env: ENV_WITH_PATH, maxBuffer: MAX_FFMPEG_BUFFER }
+    );
+    if (r.error || r.status !== 0) {
+      throw new Error(formatProbeError(`ffmpeg volumedetect probe failed for ${p}`, r));
+    }
     const m = (r.stderr || "").match(/mean_volume:\s*([-\d.]+)\s*dB/);
     return m ? Number(m[1]) : null;
   };
@@ -157,21 +193,23 @@ export function checkVideo(videoPath, opts = {}) {
   const fps = den ? Number((num / den).toFixed(2)) : 30;
   const durationSec = Number(Number.parseFloat(probe.format?.duration || "0").toFixed(2));
 
+  const probeErrors = [];
+
   // Black frame + freeze frame detection
   const vfRun = spawnSync(
     "ffmpeg",
     ["-i", videoPath, "-vf", "blackdetect=d=0.4:pix_th=0.10,freezedetect=n=0.003:d=3.0", "-f", "null", "-"],
-    { encoding: "utf8", env: ENV_WITH_PATH }
+    { encoding: "utf8", env: ENV_WITH_PATH, maxBuffer: MAX_FFMPEG_BUFFER }
   );
+  if (vfRun.error || vfRun.status !== 0) {
+    probeErrors.push(formatProbeError("video_detect", vfRun));
+  }
   const vfLog = vfRun.stderr || "";
   const blackSegments = parseMatches(
     vfLog,
     /black_start:(?<start>[\d.]+)\s+black_end:(?<end>[\d.]+)\s+black_duration:(?<duration>[\d.]+)/g
   );
-  const freezeSegments = parseMatches(
-    vfLog,
-    /freeze_start:\s*(?<start>[\d.]+)[\s\S]*?freeze_duration:\s*(?<duration>[\d.]+)/g
-  );
+  const freezeSegments = parseFreezeSegments(vfLog, durationSec);
 
   // Audio loudness + optional EBU R128 -14 LUFS check
   let meanVolumeDb = null;
@@ -180,16 +218,23 @@ export function checkVideo(videoPath, opts = {}) {
   if (aStream) {
     const afRun = spawnSync(
       "ffmpeg",
-      ["-i", videoPath, "-af", "volumedetect", "-f", "null", "-"],
-      { encoding: "utf8", env: ENV_WITH_PATH }
+      ["-i", videoPath, "-vn", "-af", "volumedetect", "-f", "null", "-"],
+      { encoding: "utf8", env: ENV_WITH_PATH, maxBuffer: MAX_FFMPEG_BUFFER }
     );
+    if (afRun.error || afRun.status !== 0) {
+      probeErrors.push(formatProbeError("volumedetect", afRun));
+    }
     const afLog = afRun.stderr || "";
     const meanMatch = afLog.match(/mean_volume:\s*([-\d.]+)\s*dB/);
     const maxMatch = afLog.match(/max_volume:\s*([-\d.]+)\s*dB/);
     if (meanMatch) meanVolumeDb = Number(meanMatch[1]);
     if (maxMatch) maxVolumeDb = Number(maxMatch[1]);
     if (opts.checkLufs) {
-      lufs = measureLufs(videoPath);
+      try {
+        lufs = measureLufs(videoPath);
+      } catch (err) {
+        probeErrors.push(err.message);
+      }
     }
   }
 
@@ -232,8 +277,12 @@ export function checkVideo(videoPath, opts = {}) {
 
   let duckingAudit = null;
   if (opts.voicePath && opts.bgmPath) {
-    const measured = measureDuckingDb(opts.voicePath, opts.bgmPath);
-    if (measured !== null) duckingAudit = { duckingDb: measured, passed: measured >= 6.0 };
+    try {
+      const measured = measureDuckingDb(opts.voicePath, opts.bgmPath);
+      if (measured !== null) duckingAudit = { duckingDb: measured, passed: measured >= 6.0 };
+    } catch (err) {
+      probeErrors.push(err.message);
+    }
   } else if (typeof opts.duckingDb === "number") {
     duckingAudit = { duckingDb: opts.duckingDb, passed: opts.duckingDb >= 6.0 };
   }
@@ -256,6 +305,7 @@ export function checkVideo(videoPath, opts = {}) {
   const passed =
     Boolean(vStream) &&
     durationSec > 0 &&
+    probeErrors.length === 0 &&
     blackSegments.length === 0 &&
     freezeSegments.length === 0 &&
     !audioTooQuiet &&
@@ -265,6 +315,13 @@ export function checkVideo(videoPath, opts = {}) {
     (lufs && opts.strictLufs ? lufs.withinTolerance : true);
 
   const actionableIssues = [];
+  if (probeErrors.length > 0) {
+    actionableIssues.push({
+      code: "PROBE_ERROR",
+      severity: "error",
+      fix: `Fix failing FFmpeg QC probe(s): ${probeErrors.join("; ")}`,
+    });
+  }
   if (blackSegments.length > 0) {
     actionableIssues.push({
       code: "BLACK_FRAMES",
@@ -341,6 +398,7 @@ export function checkVideo(videoPath, opts = {}) {
       blackSegments,
       freezeSegments,
     },
+    probeErrors,
     actionableIssues,
     contactSheetPath,
     tripletsPath,

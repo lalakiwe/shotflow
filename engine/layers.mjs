@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { findChrome, loadPlaywright } from "./env.mjs";
 import { SIZES } from "./presets.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -14,24 +15,6 @@ export const DEPTH_PRESETS = {
   medium: { ampX: 34, ampY: 12, dollyZ: 0.09, yawDeg: 1.35, pitchDeg: 0.55, baseZoom: 1.14, bgBlurPx: 0.4 },
   high: { ampX: 38, ampY: 14, dollyZ: 0.14, yawDeg: 1.65, pitchDeg: 0.7, baseZoom: 1.20, bgBlurPx: 0.8 },
 };
-
-async function loadPlaywright() {
-  try {
-    return await import("playwright-core");
-  } catch {
-    throw new Error("Missing 'playwright-core'. Run './scripts/setup.sh --mode 1b' (or 'npm install') first.");
-  }
-}
-
-function findChrome() {
-  const candidates = [
-    process.env.SHOTFLOW_CHROME,
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-  ].filter(Boolean);
-  return candidates.find((p) => fs.existsSync(p)) || undefined;
-}
 
 /**
  * Dilates a binary hole mask (0/1) by `radius` pixels.

@@ -1,13 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-
-async function loadPlaywright() {
-  try {
-    return await import("playwright-core");
-  } catch {
-    throw new Error("Missing 'playwright-core'. Run './scripts/setup.sh --mode 5b' (or 'npm install') first.");
-  }
-}
+import { loadPlaywright } from "./env.mjs";
 
 /**
  * Captures a live website's desktop screenshot, palette, fonts, title, and headings

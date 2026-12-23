@@ -13,19 +13,7 @@ import { SIZES } from "./presets.mjs";
 import { synthesizeSceneAudio } from "./tts.mjs";
 import { writeMusicWav } from "./music.mjs";
 import { checkVideo } from "./check.mjs";
-
-const ENV_WITH_PATH = {
-  ...process.env,
-  PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.HOME}/.shotflow-venv/bin:${process.env.PATH || ""}`,
-};
-
-function which(cmd) {
-  try {
-    return execFileSync("which", [cmd], { encoding: "utf8", env: ENV_WITH_PATH }).trim();
-  } catch {
-    return null;
-  }
-}
+import { ENV_WITH_PATH, which } from "./env.mjs";
 
 function preferredGpuBackend() {
   if (process.platform === "darwin") return "METAL";

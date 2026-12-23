@@ -2,7 +2,7 @@
 import { parseArgs } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { findChrome, which } from "../engine/env.mjs";
 import { FORMATS, LOOKS, SIZES, createStarterProject } from "../engine/presets.mjs";
 import { captureSite } from "../engine/capture.mjs";
 import { recordSite } from "../engine/record.mjs";
@@ -46,33 +46,6 @@ Usage:
   shotflow doctor
   shotflow --help
 `;
-
-function which(cmd) {
-  try {
-    return execFileSync("which", [cmd], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.HOME}/.shotflow-venv/bin:${process.env.PATH || ""}`,
-      },
-    }).trim();
-  } catch {
-    return null;
-  }
-}
-
-function findChrome() {
-  const candidates = [
-    process.env.SHOTFLOW_CHROME,
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-    which("google-chrome"),
-    which("chromium"),
-    which("chromium-browser"),
-  ].filter(Boolean);
-  return candidates.find((p) => fs.existsSync(p)) || null;
-}
 
 async function runDoctor() {
   const chrome = findChrome();
