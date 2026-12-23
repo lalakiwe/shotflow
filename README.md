@@ -2,7 +2,7 @@
 
 > **Language**: **English** | [繁體中文 (Traditional Chinese)](README.zh-TW.md)
 
-An AI short-video script, storyboard prompt, reference-video analyzer, and **standalone local MP4 rendering engine** (`SKILL.md` + native Node.js CLI) for producing Reels, Shorts, TikTok, and 16:9 Apple WWDC-style product keynote videos—supporting **100% local zero-watermark MP4 rendering (Modes 1A–1C)** and **[Google Flow](https://flow.google.com/) / Gemini Agent (Modes 2–5)**.
+An AI short-video script, storyboard prompt, reference-video analyzer, and **standalone local MP4 rendering engine** (`SKILL.md` + native Node.js CLI) for producing Reels, Shorts, TikTok, and 16:9 Apple WWDC-style product keynote videos—supporting **100% local zero-watermark MP4 rendering (Modes 1A–1D)** and **[Google Flow](https://flow.google.com/) / Gemini Agent (Modes 2–5)**.
 
 ## Features
 
@@ -10,14 +10,19 @@ An AI short-video script, storyboard prompt, reference-video analyzer, and **sta
   - **Track A — Creative Idea / Brief**: Turn a short concept into a full video script, turnaround sheets, and render prompts.
   - **Track B — Repo / Product Spec / PRD**: Reads your actual codebase, `README.md`, or PRD to extract verified features, real CLI/UI flows, a **Brand & Design System Anchor**, and an Apple WWDC-style keynote arc—with zero hallucinated specs.
   - **Track C — Reference Video Style & Pacing Analysis**: `scripts/analyze_ref_video.py` extracts auto-scaled timestamped frames (hard cap 100 frames / 2 fps) and captions from a local video (`.mp4`/`.mov`) or URL (YouTube, TikTok, Vimeo, Loom, X via `yt-dlp`) to capture editing cadence, framing, and hook structure.
-- **Seven Generation Modes (Local + Cloud)**:
+- **Eight Generation Modes (Local + Cloud)**:
   - **Mode 1A (Local Pure FFmpeg)**: Still keyframes + 4x-supersampled anti-jitter Ken Burns zoom/pan (`scripts/render_ffmpeg.sh`) + `edge-tts` / macOS `say` + proportional CoreGraphics subtitle overlay (`scripts/render_subtitles.swift`, with `SHOTFLOW_BRAND_TERMS` brand highlighting) → `final.mp4`.
   - **Mode 1B (ShotFlow Native Motion-Graphics Engine)**: Standalone Node.js engine (`bin/shotflow.mjs` + `engine/`) with word-synced TTS, HTML5/CSS/SVG WWDC & explainer layouts (`hero`, `feature`, `code`, `bento`, `cta`), website brand capture (`capture`), DOM overflow detection, FFmpeg muxing + BGM ducking, and automated QC (`check` + 4x3 contact sheet).
   - **Mode 1C (Single-File Procedural Code Video & Hybrid WebGL 2.5D — Canvas / SVG / Three.js + React 18 Player)**: Self-contained executable `render_mode1c.sh` encapsulating `index.html` via heredoc with a **React 18 Interactive Scrub-Bar Preview Player** (Play/Pause, draggable timeline scrub bar, Beat pills, `S` Safe-Zone toggle, `M` SFX mute, and `?render=1` headless export mode), 35 procedural 2D styles (`engine/styles/index.mjs`) + 10 curated 3D styles (`engine/styles/scene3d.mjs`), **Hybrid WebGL 2.5D Plate Animation** (HD story plates + macOS `Vision` pixel-accurate FG/BG cutout & directional inpainting + Three.js 2.5D depth displacement + UV-calibrated `headExcl` limb rigging + `UnrealBloomPass`), deterministic `window.renderAtTime(t)` + seeded `RNG()`, `ffprobe` zero-overlap audio-first sync, resilient `tts_gen()` wrapper, `OfflineAudioContext` `window.exportSfxWav()` tonal SFX export, `-14 LUFS` loudness normalization, and 9:16/16:9/1:1 safe-area QC. Always delivers an interactive `index.html` preview first before rendering `out/final.mp4`.
-  - **Modes 2–4 (Google Flow)**: Text-to-Video (`v01`), First Frame + Video (`p01` + `v01`), First & Last Frame + Video (`p01-1`/`p01-2` + `v01`), all using whole-second integer durations.
+  - **Mode 1D (`shotflow blender` — Procedural 3D Cinema via headless Blender `bpy`)**: Two-step pipeline (`engine/blender.mjs`) for cinema-grade 3D lighting, geometry, and reusable assets:
+    - `shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--pace 1.0] [--music <style>] [--no-tts]` — Scaffolds without requiring Blender installed, producing a deterministic audio-first `timeline.json` (locked `startFrame`/`endFrame` + `audio/narration_master.wav` + `audio/bgm.wav`), editable `scene_builder.py` (`bpy`), and `preview.html`.
+    - `shotflow blender render <dir> [--draft|--final] [--export-glb]` — Runs headless Blender for fast 50% 12fps Eevee `--draft` passes with `out/draft_qc.json`, `out/sheet.jpg`, and cut-transition triplets (`out/draft_triplets.jpg`) for visual inspection, then renders 100% Cycles `--final` with denoising, automatic GPU/CPU fallback (`METAL` on macOS, `CUDA`/`OPTIX` on Linux/Windows, fallback to `CPU`), `-14 LUFS` audio muxing, and optional `.glb` export (`out/scene.glb`).
+  - **Mode 2 (Google Flow — Text-to-Video)**: Direct text-to-video clip generation (`v01`) using whole-second integer durations.
+  - **Mode 3 (Google Flow — First Frame + Video)**: Image-to-video generation from a locked starting frame (`p01` + `v01`) with whole-second integer durations.
+  - **Mode 4 (Google Flow — First & Last Frame + Video)**: Controlled start-to-end keyframe transition clips (`p01-1`/`p01-2` + `v01`) using whole-second integer durations.
   - **Mode 5 (Google Flow Gemini Agent Batch)**: 3x3 storyboard grid + **Unified Visual Spec** (Agent Instructions) + 5-step **Gemini Agent Command Pack**.
 
-## Quick Start (Local Modes 1A, 1B, 1C & Track C)
+## Quick Start (Local Modes 1A, 1B, 1C, 1D & Track C)
 
 ```bash
 # 1. Check and install local dependencies (ffmpeg, upgraded edge-tts, yt-dlp, node, playwright-core)
@@ -39,6 +44,11 @@ node bin/shotflow.mjs check ./my-launch/out/final.mp4 --contact-sheet ./my-launc
 
 # 4. Run a Mode 1C self-contained procedural 3D / Canvas script
 chmod +x render_mode1c.sh && ./render_mode1c.sh
+
+# 5. Scaffold, draft-inspect, and final-render a Mode 1D Blender (bpy) 3D scene
+node bin/shotflow.mjs blender init ./my-3d --from-spec beats.json --size 9:16 --fps 30 --title "Product Reveal"
+node bin/shotflow.mjs blender render ./my-3d --draft
+node bin/shotflow.mjs blender render ./my-3d --final --export-glb
 ```
 
 ### Reference Video Analysis (Track C)
@@ -149,6 +159,7 @@ shotflow/
 │   ├── capture.mjs              # Playwright website screenshot & brand palette extractor
 │   ├── renderer.mjs             # Headless Chromium frame renderer + DOM overflow check + FFmpeg muxing
 │   ├── layers.mjs               # Generalized 2.5D RGBA layer splitting, directional inpainting, QC & 60fps parallax renderer
+│   ├── blender.mjs              # Mode 1D headless Blender (bpy) scaffolder, Eevee/Cycles GPU-CPU fallback renderer & GLB export
 │   ├── check.mjs                # Automated QC (black/freeze frames, loudness, 4x3 contact sheet)
 │   └── styles/
 │       ├── index.mjs            # 35 procedural 2D Canvas style recipes

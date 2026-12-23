@@ -2,7 +2,7 @@
 
 > **語言切換**：[English](README.md) | **繁體中文 (Traditional Chinese)**
 
-這是一套結合 AI 短片腳本規劃、結構化分鏡提示詞、參考影片節奏分析與 **獨立本地 MP4 渲染引擎**（`SKILL.md` + 原生 Node.js CLI）的完整工作流，適用於 Reels、Shorts、TikTok 與 16:9 Apple WWDC 風格產品發表影片，支援 **100% 本地無浮水印 MP4 直出（Modes 1A–1C）** 與 **[Google Flow](https://flow.google.com/) / Gemini Agent（Modes 2–5）**。
+這是一套結合 AI 短片腳本規劃、結構化分鏡提示詞、參考影片節奏分析與 **獨立本地 MP4 渲染引擎**（`SKILL.md` + 原生 Node.js CLI）的完整工作流，適用於 Reels、Shorts、TikTok 與 16:9 Apple WWDC 風格產品發表影片，支援 **100% 本地無浮水印 MP4 直出（Modes 1A–1D）** 與 **[Google Flow](https://flow.google.com/) / Gemini Agent（Modes 2–5）**。
 
 ## 核心特色
 
@@ -10,14 +10,19 @@
   - **Track A — 創意想法／簡報**：將簡單靈感轉成完整分鏡腳本、角色三視圖定錨與渲染提示詞。
   - **Track B — Repo／產品規格／PRD**：直接讀取程式碼、`README.md` 或 PRD，萃取出真實 CLI/UI 流程與 **品牌設計系統定錨（Brand & Design System Anchor）**，產出 Apple WWDC 風格發表會腳本（零幻覺捏造）。
   - **Track C — 參考影片風格與節奏分析**：`scripts/analyze_ref_video.py` 自動擷取時間對齊影格（上限 100 幀 / 2 fps）與字幕，分析剪輯節奏、運鏡與開場鉤子（支援本地 `.mp4`/`.mov` 或 YouTube/TikTok/Vimeo/Loom 連結）。
-- **七種生成模式（本地渲染 + 雲端生片）**：
+- **八種生成模式（本地渲染 + 雲端生片）**：
   - **Mode 1A（本地純 FFmpeg）**：靜態關鍵影格 + 4 倍超取樣防抖 Ken Burns 運鏡（`scripts/render_ffmpeg.sh`）+ `edge-tts`／macOS `say` + CoreGraphics 比例字幕疊加（`scripts/render_subtitles.swift`，支援 `SHOTFLOW_BRAND_TERMS` 品牌高亮）→ `final.mp4`。
   - **Mode 1B（ShotFlow 原生動態圖像引擎）**：獨立 Node.js 引擎（`bin/shotflow.mjs` + `engine/`），支援逐字觸發 TTS、HTML5/CSS/SVG WWDC 與解說版型（`hero`、`feature`、`code`、`bento`、`cta`）、網站品牌擷取（`capture`）、DOM 溢位檢查、FFmpeg 混音與背景音樂自動 Ducking、以及自動化品管（`check` + 4×3 總覽圖）。
   - **Mode 1C（單檔程序化動畫 & Hybrid WebGL 2.5D — Canvas / SVG / Three.js + React 18 播放器）**：單一可執行 `render_mode1c.sh` 內嵌完整 `index.html`（heredoc），提供 **React 18 互動式時間軸預覽播放器**（播放／暫停 `Space`、拖曳時間軸、段落快跳、安全框 `S`、音效靜音 `M` 與 `?render=1` 無頭輸出模式）、35 種 2D 手繪質感配方（`engine/styles/index.mjs`）＋ 10 種 3D 原生畫風（`engine/styles/scene3d.mjs`），並支援 **Hybrid WebGL 2.5D 圖層動畫**（高畫質故事圖版 + macOS `Vision` 像素級前景／背景分離與方向修補 + Three.js 2.5D 深度位移 + UV 校準 `headExcl` 臉部隔離關節揮爪 + `UnrealBloomPass` + `ffprobe` 零重疊語音同步與 `-14 LUFS` 響度標準化）。一律先交付互動式 `index.html` 預覽，待確認後再輸出 `out/final.mp4`。
-  - **Modes 2–4（Google Flow）**：純文字生片（`v01`）、首幀圖生片（`p01` + `v01`）、首尾幀轉場生片（`p01-1`/`p01-2` + `v01`），統一使用整數秒數。
+  - **Mode 1D（`shotflow blender` — 無頭 Blender `bpy` 程序化 3D 電影級渲染）**：兩階段管線（`engine/blender.mjs`），適合電影級 3D 燈光、幾何與可重複使用的資產：
+    - `shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--pace 1.0] [--music <style>] [--no-tts]`：免安裝 Blender 即可建立專案，輸出確定性音訊先行 `timeline.json`（鎖定 `startFrame`/`endFrame`、`audio/narration_master.wav`、`audio/bgm.wav`）、可編輯 `scene_builder.py`（`bpy`）與 `preview.html`。
+    - `shotflow blender render <dir> [--draft|--final] [--export-glb]`：`--draft` 以快速 50% 解析度 12fps Eevee 預演並產出 `out/draft_qc.json`、`out/sheet.jpg` 與轉場三連圖（`out/draft_triplets.jpg`）供檢視迭代；`--final` 以 100% Cycles 搭配降噪渲染，支援 GPU/CPU 自動回退（macOS `METAL`、Linux/Windows `CUDA`/`OPTIX`，無可用 GPU 時自動退回 `CPU`）、`-14 LUFS` 混音輸出，並可選 `--export-glb` 匯出 `out/scene.glb`。
+  - **Mode 2（Google Flow — 純文字生片）**：直接由文字描述生成影片片段（`v01`），統一使用整數秒數。
+  - **Mode 3（Google Flow — 首幀圖生片）**：由定錨首幀圖片生成動態影片（`p01` + `v01`），統一使用整數秒數。
+  - **Mode 4（Google Flow — 首尾幀轉場生片）**：鎖定首尾兩張關鍵幀控制轉場（`p01-1`/`p01-2` + `v01`），統一使用整數秒數。
   - **Mode 5（Google Flow Gemini Agent 批次工作流）**：3×3 分鏡九宮格 + **統一視覺規範（Agent Instructions）** + 5 步驟 **Gemini Agent 指令包**。
 
-## 快速開始（本地 Modes 1A、1B、1C 與 Track C）
+## 快速開始（本地 Modes 1A、1B、1C、1D 與 Track C）
 
 ```bash
 # 1. 檢查並安裝本地相依套件（ffmpeg、新版 edge-tts、yt-dlp、node、playwright-core）
@@ -42,6 +47,11 @@ node bin/shotflow.mjs check ./my-launch/out/final.mp4 --contact-sheet ./my-launc
 # 4. 通用化 2.5D 分層視差動畫（自動去背分層 + 背景補洞 + 60fps 渲染）
 node bin/shotflow.mjs layers ./plates --out ./my-parallax --size 9:16 --camera dolly-in --particles dust --fps 60
 node bin/shotflow.mjs parallax ./my-parallax
+
+# 5. 建立、預演品管並最終渲染 Mode 1D Blender（bpy）3D 場景
+node bin/shotflow.mjs blender init ./my-3d --from-spec beats.json --size 9:16 --fps 30 --title "產品發表 3D 展示"
+node bin/shotflow.mjs blender render ./my-3d --draft
+node bin/shotflow.mjs blender render ./my-3d --final --export-glb
 ```
 
 ## Prompt 範例（怎麼叫 AI 幫你產生影片）
@@ -121,6 +131,7 @@ shotflow/
 │   ├── capture.mjs              # Playwright 網站截圖與品牌色票擷取
 │   ├── renderer.mjs             # 無頭 Chromium 影格渲染 + DOM 溢位檢查 + FFmpeg 混音
 │   ├── layers.mjs               # 通用 2.5D RGBA 分層去背、方向性補洞、回疊品管與 60fps 視差渲染
+│   ├── blender.mjs              # Mode 1D 無頭 Blender（bpy）專案產生器、Eevee/Cycles GPU-CPU 回退渲染與 GLB 匯出
 │   ├── check.mjs                # 自動品管（黑屏/凍結幀、-14 LUFS、4×3 總覽圖）
 │   └── styles/
 │       ├── index.mjs            # 35 種 2D Canvas 手繪風格配方
