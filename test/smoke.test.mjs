@@ -349,3 +349,118 @@ test("buildMode1CStyleGalleryHtml generates self-contained 35-style Mode 1C HTML
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("render_ffmpeg.sh handles paths with spaces/apostrophes, odd-dim clamping, and temp cleanup", () => {
+  const rootTmp = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-render-"));
+  try {
+    const projDir = path.join(rootTmp, "Vince's test");
+    fs.mkdirSync(projDir, { recursive: true });
+
+    // Generate two synthetic 361x641 PNG keyframes (odd dimensions to verify even clamping)
+    for (const [name, color] of [["p01.png", "navy"], ["p02.png", "teal"]]) {
+      execFileSync("ffmpeg", [
+        "-y", "-v", "error",
+        "-f", "lavfi", "-i", `color=c=${color}:s=361x641`,
+        "-frames:v", "1",
+        path.join(projDir, name),
+      ]);
+    }
+    // Generate two synthetic 0.5s sine WAV segments
+    for (const [name, freq] of [["a01.wav", "440"], ["a02.wav", "554"]]) {
+      execFileSync("ffmpeg", [
+        "-y", "-v", "error",
+        "-f", "lavfi", "-i", `sine=frequency=${freq}:duration=0.5`,
+        "-ar", "44100", "-ac", "1",
+        path.join(projDir, name),
+      ]);
+    }
+
+    const scriptPath = path.resolve(import.meta.dirname, "../scripts/render_ffmpeg.sh");
+    execFileSync("bash", [scriptPath, projDir, "9:16"], {
+      env: { ...process.env, SHOTFLOW_WIDTH: "361", SHOTFLOW_HEIGHT: "641" },
+      stdio: "pipe",
+    });
+
+    const finalMp4 = path.join(projDir, "final.mp4");
+    assert.ok(fs.existsSync(finalMp4), "final.mp4 should be created");
+    assert.ok(fs.statSync(finalMp4).size > 0, "final.mp4 should be non-empty");
+    assert.equal(fs.existsSync(path.join(projDir, ".shotflow_tmp")), false, ".shotflow_tmp should be removed");
+
+    const probeOut = execFileSync(
+      "ffprobe",
+      [
+        "-v", "error",
+        "-select_streams", "v:0",
+        "-show_entries", "stream=width,height,pix_fmt",
+        "-of", "json",
+        finalMp4,
+      ],
+      { encoding: "utf8" }
+    );
+    const stream = JSON.parse(probeOut).streams?.[0];
+    assert.ok(stream, "final.mp4 should contain a video stream");
+    assert.equal(stream.width, 360);
+    assert.equal(stream.height, 640);
+    assert.equal(stream.pix_fmt, "yuv420p");
+  } finally {
+    fs.rmSync(rootTmp, { recursive: true, force: true });
+  }
+});
+
+test("estimateWordTimings and findTriggerTime handle CJK and Japanese Kana text", () => {
+  const zhText = "中文旁白測試";
+  const zhCues = estimateWordTimings(zhText, 3.0);
+  assert.equal(zhCues.length, 6);
+  assert.equal(zhCues.map((c) => c.word).join(""), zhText);
+  for (let i = 0; i < zhCues.length; i++) {
+    assert.ok(zhCues[i].endSec > zhCues[i].startSec, `zh cue ${i} should have positive span`);
+    if (i > 0) {
+      assert.ok(zhCues[i].startSec > zhCues[i - 1].startSec, `zh cue ${i} startSec should strictly increase`);
+      assert.ok(zhCues[i].endSec > zhCues[i - 1].endSec, `zh cue ${i} endSec should strictly increase`);
+    }
+  }
+
+  const triggerTime = findTriggerTime("測試", zhCues, zhText, 3.0);
+  assert.ok(triggerTime > 1.0 && triggerTime < 2.5, `Expected mid-sentence triggerTime, got ${triggerTime}`);
+
+  const jaText = "テスト音声です";
+  const jaCues = estimateWordTimings(jaText, 3.5);
+  assert.equal(jaCues.length, 7);
+  assert.equal(jaCues.map((c) => c.word).join(""), jaText);
+  for (let i = 1; i < jaCues.length; i++) {
+    assert.ok(jaCues[i].startSec > jaCues[i - 1].startSec, `ja cue ${i} startSec should strictly increase`);
+  }
+});
+
+test("checkVideo handles silent video-only MP4 and catches EOF-open freeze segments", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-silent-qc-"));
+  try {
+    const movingMp4 = path.join(dir, "moving_silent.mp4");
+    execFileSync("ffmpeg", [
+      "-y", "-v", "error",
+      "-f", "lavfi", "-i", "testsrc=s=160x120:r=10:d=1.5",
+      "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+      movingMp4,
+    ]);
+    const movingQc = checkVideo(movingMp4);
+    assert.equal(movingQc.audio.present, false);
+    assert.equal(movingQc.probeErrors.length, 0);
+    assert.equal(movingQc.issues.freezeSegments.length, 0);
+    assert.equal(movingQc.passed, true);
+
+    const staticMp4 = path.join(dir, "static_silent.mp4");
+    execFileSync("ffmpeg", [
+      "-y", "-v", "error",
+      "-f", "lavfi", "-i", "color=c=navy:s=160x120:d=4:r=10",
+      "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+      staticMp4,
+    ]);
+    const staticQc = checkVideo(staticMp4);
+    assert.equal(staticQc.audio.present, false);
+    assert.equal(staticQc.probeErrors.length, 0);
+    assert.ok(staticQc.issues.freezeSegments.length >= 1, "EOF-open freeze_start should be detected");
+    assert.ok(Number(staticQc.issues.freezeSegments[0].duration) > 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
