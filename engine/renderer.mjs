@@ -24,10 +24,13 @@ function esc(str = "") {
     .replaceAll('"', "&quot;");
 }
 
+const REVEAL_SEC = 0.42; // length of the reveal animation
+const HOLD_SEC = 1.0; // minimum time a revealed item stays at full opacity
+
 function resolveReveal(elTime, currentSec) {
   const dt = currentSec - elTime;
   if (dt < 0) return { opacity: 0, translateY: 28, scale: 0.96 };
-  const t = Math.min(1, dt / 0.42);
+  const t = Math.min(1, dt / REVEAL_SEC);
   const ease = 1 - Math.pow(1 - t, 3);
   return {
     opacity: Number(ease.toFixed(3)),
@@ -70,6 +73,20 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
   const fontAssets = cache?.fontAssets ?? loadCachedFontCss(renderOpts.googleFonts || []);
   const heroIcon = cache?.heroIcon ?? (scene.icon ? loadLucideIcon(scene.icon, 52, look.accent) : "");
 
+  const variation = renderOpts.variation !== undefined ? renderOpts.variation : readProjectVariation(projectDir);
+  const hudType = scene.hud || renderOpts.hud || variation?.hud || null;
+  const gagType = scene.visualGag || renderOpts.visualGag || variation?.visualGag || null;
+  const morphType = scene.transition || renderOpts.transition || variation?.transition || null;
+
+  // Reveal timing: items without a triggerWord are spread across the scene by position, and no
+  // reveal starts so late that the item gets less than HOLD_SEC at full opacity before the cut
+  // (or before the end-of-scene wipe when a transition is active).
+  const morphWindow = 0.45;
+  const lastReveal = Math.max(0, durationSec - (REVEAL_SEC + HOLD_SEC + (morphType ? morphWindow : 0)));
+  const spread = (i, n) => 0.1 + (n > 1 ? (0.6 * i) / (n - 1) : 0);
+  const revealTime = (item, i, n) =>
+    Math.min(findTriggerTime(item?.triggerWord, cues, scene.narration, durationSec, spread(i, n)), lastReveal);
+
   let bodyHtml = "";
 
   if (scene.layout === "hero") {
@@ -83,8 +100,8 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
       </div>
     `;
   } else if (scene.layout === "code") {
-    const lines = (scene.codeLines || []).map((line, i) => {
-      const trig = findTriggerTime(line.triggerWord, cues, scene.narration, durationSec, 0.15 + i * 0.22);
+    const lines = (scene.codeLines || []).map((line, i, all) => {
+      const trig = revealTime(line, i, all.length);
       const r = resolveReveal(trig, currentSec);
       const isHighlight = currentSec >= trig && currentSec < trig + 1.8;
       return `<div class="code-line ${isHighlight ? "active" : ""}" style="opacity:${r.opacity};transform:translateY(${r.translateY}px)">${esc(line.text)}</div>`;
@@ -102,8 +119,8 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
       </div>
     `;
   } else if (scene.layout === "bento") {
-    const cards = (scene.cards || []).map((c, i) => {
-      const trig = findTriggerTime(c.triggerWord, cues, scene.narration, durationSec, 0.12 + i * 0.18);
+    const cards = (scene.cards || []).map((c, i, all) => {
+      const trig = revealTime(c, i, all.length);
       const r = resolveReveal(trig, currentSec);
       const cardIcon = cache?.cardIcons?.[i] ?? (c.icon ? loadLucideIcon(c.icon, 30, look.accent) : "");
       return `
@@ -123,9 +140,9 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
       cache && Object.prototype.hasOwnProperty.call(cache, "featureMediaTag")
         ? cache.featureMediaTag
         : resolveFeatureMediaTag(scene, projectDir);
-    const bullets = (scene.bullets || []).map((b, i) => {
+    const bullets = (scene.bullets || []).map((b, i, all) => {
       const obj = typeof b === "string" ? { text: b } : b;
-      const trig = findTriggerTime(obj.triggerWord, cues, scene.narration, durationSec, 0.15 + i * 0.2);
+      const trig = revealTime(obj, i, all.length);
       const r = resolveReveal(trig, currentSec);
       const bIcon = cache?.bulletIcons?.[i] ?? (obj.icon ? loadLucideIcon(obj.icon, 26, look.accent) : "");
       return `<li style="opacity:${r.opacity};transform:translateY(${r.translateY}px)">${bIcon ? `<span class="card-icon">${bIcon}</span>` : ""}<span>${esc(obj.text)}</span></li>`;
@@ -153,10 +170,6 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
   }
 
   const progressPct = Math.min(100, Math.max(0, (currentSec / Math.max(0.1, durationSec)) * 100)).toFixed(2);
-  const variation = renderOpts.variation !== undefined ? renderOpts.variation : readProjectVariation(projectDir);
-  const hudType = scene.hud || renderOpts.hud || variation?.hud || null;
-  const gagType = scene.visualGag || renderOpts.visualGag || variation?.visualGag || null;
-  const morphType = scene.transition || renderOpts.transition || variation?.transition || null;
 
   let hudHtml = "";
   if (hudType && !transparent) {
@@ -176,7 +189,6 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
   }
 
   const stageTransform = gagType === "diagonal-tilt" ? "transform: rotate(-3.5deg);" : "";
-  const morphWindow = 0.45;
   const morphP = morphType && currentSec > durationSec - morphWindow
     ? Math.min(1, Math.max(0, (currentSec - (durationSec - morphWindow)) / morphWindow))
     : 0;
