@@ -43,6 +43,8 @@ node bin/shotflow.mjs capture https://example.com --out ./my-launch/assets
 #    "layout": "feature" and "imagePath": "assets/site_hero.png" to my-launch/scenes.json
 cp bgm.wav ./my-launch/assets/bgm.wav        # optional music bed (bgm.mp3/.wav/.m4a in assets/ or the project root)
 node bin/shotflow.mjs render ./my-launch     # writes out/final.mp4, subtitles.srt, cover.png, render.json
+#    narration is cached in ./my-launch/.shotflow_cache/tts and reused until its text, voice or pace changes
+#    (--no-tts-cache to re-synthesize); only one render per project runs at a time
 node bin/shotflow.mjs check ./my-launch/out/final.mp4 --contact-sheet ./my-launch/out/sheet.jpg
 
 # 4. Render a Mode 1C procedural Canvas video from a story spec ([{ "title", "narration" }, ...])

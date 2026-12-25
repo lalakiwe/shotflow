@@ -27,7 +27,7 @@ Usage:
   shotflow init <dir> [--format product-launch|narrated-explainer|vertical-short] [--look midnight|studio|editorial|blueprint] [--size 16:9|9:16|4:5|1:1] [--lang en|zh-TW] [--force]
   shotflow capture <url> --out <dir>
   shotflow record <url> --out <dir> [--steps steps.json] [--duration 6]
-  shotflow render <dir> [--size 16:9|9:16|4:5|1:1] [--format mp4|gif|mov] [--transparent] [--fps 30] [--voice <edge-tts-voice>] [--no-tts] [--no-lufs] [--offline] [--quiet] [--keep-temp] [--gif-width <px>] [--gif-fps <n>]
+  shotflow render <dir> [--size 16:9|9:16|4:5|1:1] [--format mp4|gif|mov] [--transparent] [--fps 30] [--voice <edge-tts-voice>] [--no-tts] [--no-tts-cache] [--no-lufs] [--offline] [--quiet] [--keep-temp] [--gif-width <px>] [--gif-fps <n>]
   shotflow music [--style <21-styles>] [--sfx digital|organico|cinematico|minimo|juguete] [--duration 20] [--seed 1024] [--out bgm.wav]
   shotflow beats <audio-file> [--count 8] [--min-gap 1.2] [--out beats.json]
   shotflow vary [--catalog items.json] [--variants 3] [--sensitive] [--prefer musica=tranquila,colores=claro] [--seed 2026] [--out variations.json] [--batch-out <dir>] [--options]
@@ -161,6 +161,7 @@ async function main() {
         quiet: { type: "boolean", default: false },
         "keep-temp": { type: "boolean", default: false },
         offline: { type: "boolean", default: false },
+        "no-tts-cache": { type: "boolean", default: false },
         "gif-width": { type: "string" },
         "gif-fps": { type: "string" },
         "t0-cover": { type: "boolean", default: false },
@@ -179,6 +180,7 @@ async function main() {
       quiet: values.quiet,
       keepTemp: values["keep-temp"],
       offline: values.offline,
+      ttsCache: !values["no-tts-cache"],
       gifWidth: values["gif-width"],
       gifFps: values["gif-fps"],
       chromePath: findChrome(),

@@ -41,6 +41,23 @@ function resolveReveal(elTime, currentSec) {
   };
 }
 
+/** Pid recorded in a render lock file, or null when there is no lock or its process no longer exists. */
+function readLockOwner(lockPath) {
+  let pid;
+  try {
+    pid = Number.parseInt(fs.readFileSync(lockPath, "utf8"), 10);
+  } catch {
+    return null;
+  }
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  try {
+    process.kill(pid, 0); // signal 0 only checks that the process exists
+    return pid;
+  } catch (err) {
+    return err.code === "EPERM" ? pid : null;
+  }
+}
+
 function ffmpegVersion() {
   try {
     return execFileSync("ffmpeg", ["-version"], { encoding: "utf8", env: ENV_WITH_PATH }).split(/\r?\n/)[0].trim();
@@ -376,15 +393,47 @@ export async function renderProject(projectDir, opts = {}) {
   const ffmpegAsync = (args) => {
     commands.push(["ffmpeg", ...args].join(" "));
     return new Promise((resolve, reject) => {
-      execFile("ffmpeg", args, { env: ENV_WITH_PATH, maxBuffer: 8 * 1024 * 1024 }, (err, _stdout, stderr) => {
+      const child = execFile("ffmpeg", args, { env: ENV_WITH_PATH, maxBuffer: 8 * 1024 * 1024 }, (err, _stdout, stderr) => {
+        runningChildren.delete(child);
         if (err) reject(new Error(`ffmpeg failed: ${String(stderr || err.message).trim().split(/\r?\n/).slice(-3).join(" | ")}`));
         else resolve();
       });
+      runningChildren.add(child);
     });
   };
+  const runningChildren = new Set();
   const clipJobs = [];
   const clipPool = createSlotPool(3); // at most three scene encodes at a time, however many scenes there are
   let succeeded = false;
+
+  // One render per project at a time: two runs would share (and delete) each other's temp files.
+  const lockPath = path.join(projectDir, ".shotflow_render.lock");
+  const lockOwner = readLockOwner(lockPath);
+  if (lockOwner && lockOwner !== process.pid) {
+    throw new Error(`Another render is running for this project (pid ${lockOwner}). Wait for it to finish, or delete ${lockPath} if that process is gone.`);
+  }
+  fs.writeFileSync(lockPath, String(process.pid));
+
+  // The final file is written as final.partial.<ext> and renamed when complete, so an interrupted
+  // or failed run never leaves a truncated final.* and never damages the previous one.
+  let partialPath = null;
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    for (const child of runningChildren) child.kill("SIGKILL");
+    if (partialPath) fs.rmSync(partialPath, { force: true });
+    // Keep intermediates on request, and after a failure when SHOTFLOW_DEBUG=1, so the run can be inspected.
+    if (keepTemp) log(`[debug] intermediate files kept in ${tmpDir}${succeeded ? "" : " (render did not finish)"}`);
+    else fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(lockPath, { force: true });
+  };
+  // Runs on every way out, including Ctrl-C (Playwright turns SIGINT into process.exit(130) while the browser is open).
+  const onSigint = () => process.exit(130);
+  const onSigterm = () => process.exit(143);
+  process.on("exit", cleanup);
+  process.on("SIGINT", onSigint);
+  process.on("SIGTERM", onSigterm);
   for (const w of configWarnings) log(`[warn] ${w}`);
   fs.rmSync(tmpDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
@@ -404,12 +453,13 @@ export async function renderProject(projectDir, opts = {}) {
         pace: config.pace || 1.0,
         noTts: opts.noTts || outFormat === "gif",
         offline,
+        cacheDir: opts.ttsCache === false ? null : path.join(projectDir, ".shotflow_cache", "tts"),
       });
       const totalFrames = Math.max(1, Math.round(tts.durationSec * fps));
       const snappedDurationSec = totalFrames / fps;
       const wordTimed = tts.engine === "edge-tts" && tts.cues.length > 1;
       const timing = tts.engine === "silent" ? "none" : wordTimed ? "word" : "estimated";
-      log(`[tts] ${scene.id}: ${tts.engine}${tts.voiceUsed ? ` (${tts.voiceUsed})` : ""}, ${snappedDurationSec.toFixed(2)}s, ${totalFrames} frames, cue timing: ${timing}`);
+      log(`[tts] ${scene.id}: ${tts.engine}${tts.voiceUsed ? ` (${tts.voiceUsed})` : ""}${tts.cached ? ", cached" : ""}, ${snappedDurationSec.toFixed(2)}s, ${totalFrames} frames, cue timing: ${timing}`);
       return { scene, ...tts, durationSec: snappedDurationSec, totalFrames, timing };
     });
 
@@ -535,27 +585,25 @@ export async function renderProject(projectDir, opts = {}) {
     let audioSummary = null;
     if (outFormat === "gif") {
       videoPath = path.join(outDir, "final.gif");
+      partialPath = path.join(outDir, "final.partial.gif");
       // Default: 15 fps and a 720 px long edge (portrait GIFs used to come out 720 px wide and 1280 px tall).
       const gifFps = Math.min(fps, Number(opts.gifFps) > 0 ? Number(opts.gifFps) : 15);
       const portrait = sizeCfg.height > sizeCfg.width;
       const gifWidth = Number(opts.gifWidth) > 0 ? Math.round(Number(opts.gifWidth)) : null;
       const gifScale = gifWidth ? `${gifWidth}:-2` : portrait ? "-2:720" : "720:-2";
-      execFileSync(
-        "ffmpeg",
-        [
-          "-y",
-          "-v",
-          "error",
-          "-i",
-          mergedPath,
-          "-vf",
-          `fps=${gifFps},scale=${gifScale}:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse`,
-          videoPath,
-        ],
-        { env: ENV_WITH_PATH }
-      );
+      ffmpeg([
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        mergedPath,
+        "-vf",
+        `fps=${gifFps},scale=${gifScale}:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse`,
+        partialPath,
+      ]);
     } else {
       videoPath = path.join(outDir, `final.${clipExt}`);
+      partialPath = path.join(outDir, `final.partial.${clipExt}`);
       const masterPath = path.join(tmpDir, "audio_master.wav");
       buildAudioMaster(audioTracks, totalSec, masterPath);
 
@@ -577,7 +625,7 @@ export async function renderProject(projectDir, opts = {}) {
       // The mix is exactly as long as the picture; -t trims the AAC encoder's end padding.
       const ffArgs = ["-y", "-v", "error", "-i", mergedPath, "-i", mixPath, "-map", "0:v", "-map", "1:a"];
       if (audioFilter) ffArgs.push("-af", audioFilter);
-      ffArgs.push("-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-t", muxDuration(totalSec), ...timescale, ...FASTSTART, videoPath);
+      ffArgs.push("-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-t", muxDuration(totalSec), ...timescale, ...FASTSTART, partialPath);
       log(`[audio] ${audioTracks.length} track(s), bgm: ${bgmPath ? path.basename(bgmPath) : "none"}, loudness: ${audioFilter ? "normalized to -14 LUFS" : "not normalized"}`);
       ffmpeg(ffArgs);
       audioSummary = {
@@ -587,6 +635,9 @@ export async function renderProject(projectDir, opts = {}) {
         measured: measured ? { inputLufs: Number(measured.input_i), inputTruePeak: Number(measured.input_tp) } : null,
       };
     }
+
+    fs.renameSync(partialPath, videoPath);
+    partialPath = null;
 
     // Render manifest: what was built and how, so a bad render can be diagnosed afterwards.
     const manifestPath = path.join(outDir, "render.json");
@@ -608,6 +659,7 @@ export async function renderProject(projectDir, opts = {}) {
           ttsEngine: t.engine,
           voice: t.voiceUsed || null,
           cueTiming: t.timing,
+          ttsCached: Boolean(t.cached),
           sfx: t.scene.sfx || null,
         };
         sceneStart += t.totalFrames;
@@ -623,11 +675,9 @@ export async function renderProject(projectDir, opts = {}) {
     succeeded = true;
     return { videoPath, srtPath, coverPath, bgmPath, manifestPath, overflowWarnings, budgetWarnings };
   } finally {
-    // Keep intermediates on request, and after a failure when SHOTFLOW_DEBUG=1, so the run can be inspected.
-    if (keepTemp) {
-      log(`[debug] intermediate files kept in ${tmpDir}${succeeded ? "" : " (render failed)"}`);
-    } else {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    cleanup();
+    process.off("exit", cleanup);
+    process.off("SIGINT", onSigint);
+    process.off("SIGTERM", onSigterm);
   }
 }

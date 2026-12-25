@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { ENV_WITH_PATH, which } from "./env.mjs";
 
 export function probeAudioDuration(audioPath) {
@@ -200,7 +201,57 @@ function assertPlausibleSpeech(text, audioSec, voiceLabel) {
   }
 }
 
+/** Time limit for one TTS call: 30 s for short lines, 0.2 s per character for long ones, at most ten minutes. */
+export function ttsTimeoutMs(text = "") {
+  return Math.min(600_000, Math.max(30_000, Array.from(text).length * 200));
+}
+
+/**
+ * Narration for one scene. With `opts.cacheDir`, a recording is reused as long as the text, voice,
+ * pace and engine choice are unchanged, so re-renders are fast and sound identical.
+ */
 export function synthesizeSceneAudio(scene, outDir, opts = {}) {
+  const text = (scene.narration || "").trim();
+  if (!opts.cacheDir || opts.noTts || !text) return { ...synthesizeFresh(scene, outDir, opts), cached: false };
+
+  const voice = opts.voice || defaultVoiceFor(text);
+  const key = createHash("sha256")
+    .update(JSON.stringify({
+      v: 1,
+      text,
+      voice,
+      pace: opts.pace || 1.0,
+      ttsEngine: opts.ttsEngine || null,
+      piperModel: opts.piperModel || process.env.SHOTFLOW_PIPER_MODEL || null,
+      online: Boolean(which("edge-tts")) && !opts.offline && opts.ttsEngine !== "say",
+    }))
+    .digest("hex")
+    .slice(0, 24);
+  const cachedAudio = path.join(opts.cacheDir, `${key}.mp3`);
+  const cachedMeta = path.join(opts.cacheDir, `${key}.json`);
+  const mp3Path = path.join(outDir, `${scene.id}.mp3`);
+
+  if (fs.existsSync(cachedAudio) && fs.existsSync(cachedMeta)) {
+    try {
+      const meta = JSON.parse(fs.readFileSync(cachedMeta, "utf8"));
+      fs.copyFileSync(cachedAudio, mp3Path);
+      return { ...meta, audioPath: mp3Path, cached: true };
+    } catch {
+      // unreadable cache entry: fall through and synthesize again
+    }
+  }
+
+  const fresh = synthesizeFresh(scene, outDir, opts);
+  if (fresh.audioPath) {
+    fs.mkdirSync(opts.cacheDir, { recursive: true });
+    fs.copyFileSync(fresh.audioPath, cachedAudio);
+    const { audioPath: _audioPath, ...meta } = fresh;
+    fs.writeFileSync(cachedMeta, JSON.stringify(meta));
+  }
+  return { ...fresh, cached: false };
+}
+
+function synthesizeFresh(scene, outDir, opts = {}) {
   const text = (scene.narration || "").trim();
   const voice = opts.voice || defaultVoiceFor(text);
   const pace = opts.pace || 1.0;
@@ -228,7 +279,7 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
       input: text + "\n",
       env: ENV_WITH_PATH,
       stdio: ["pipe", "pipe", "pipe"],
-      timeout: 30_000,
+      timeout: ttsTimeoutMs(text),
     });
     execFileSync("ffmpeg", ["-y", "-v", "error", "-i", wavPath, "-c:a", "libmp3lame", "-b:a", "192k", mp3Path], {
       env: ENV_WITH_PATH,
@@ -252,7 +303,7 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
           execFileSync(
             edgeTts,
             ["--voice", candidate, `--rate=${rateArg}`, "--file", textPath, "--write-media", mp3Path, "--write-subtitles", vttPath],
-            { env: ENV_WITH_PATH, stdio: "pipe", timeout: 30_000 }
+            { env: ENV_WITH_PATH, stdio: "pipe", timeout: ttsTimeoutMs(text) }
           );
           if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 512) {
             const speechSec = probeAudioDuration(mp3Path);
@@ -290,7 +341,7 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
     execFileSync(macSay, ["-v", sayVoice, "-r", sayRate, "-o", aiffPath, "-f", textPath], {
       env: ENV_WITH_PATH,
       stdio: "pipe",
-      timeout: 30_000,
+      timeout: ttsTimeoutMs(text),
     });
     execFileSync("ffmpeg", ["-y", "-v", "error", "-i", aiffPath, "-c:a", "libmp3lame", "-b:a", "192k", mp3Path], {
       env: ENV_WITH_PATH,
