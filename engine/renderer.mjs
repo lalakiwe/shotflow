@@ -506,6 +506,19 @@ export async function renderProject(projectDir, opts = {}) {
     }
 
     const overflowWarnings = [];
+    // A trigger word the narration never says cannot place its item: it falls back to an even spread.
+    const triggerWarnings = [];
+    for (const scene of scenes) {
+      const said = String(scene.narration || "").toLowerCase().replace(/\s+/g, "");
+      if (!said) continue;
+      for (const item of [...(scene.codeLines || []), ...(scene.cards || []), ...(scene.bullets || [])]) {
+        const word = item && typeof item === "object" ? item.triggerWord : null;
+        if (word && !said.includes(String(word).toLowerCase().replace(/\s+/g, ""))) {
+          triggerWarnings.push(`${scene.id}: trigger word "${word}" is not in the narration, so that item appears by position instead`);
+        }
+      }
+    }
+    for (const warning of triggerWarnings) process.stderr.write(`Note: ${warning}\n`);
     const concatLines = [];
     const audioTracks = [];
     let frameCursor = 0;
@@ -702,7 +715,7 @@ export async function renderProject(projectDir, opts = {}) {
         return entry;
       }),
       audio: audioSummary,
-      warnings: { layout: overflowWarnings, narrationBudget: budgetWarnings },
+      warnings: { layout: overflowWarnings, narrationBudget: budgetWarnings, triggers: triggerWarnings },
       commands,
     };
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");

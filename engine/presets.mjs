@@ -128,9 +128,9 @@ export function createStarterProject(targetDir, opts = {}) {
       headline: isZh ? "快速啟動專案" : "Start with a single command",
       windowTitle: "ShotFlow CLI",
       codeLines: [
-        { text: "shotflow init ./launch --format product-launch", triggerWord: "command" },
-        { text: "shotflow render ./launch", triggerWord: "render" },
-        { text: "Output: out/final.mp4 (1920x1080 @ 30fps)", triggerWord: "MP4" },
+        { text: "shotflow init ./launch --format product-launch", triggerWord: isZh ? "指令" : "command" },
+        { text: "shotflow render ./launch", triggerWord: isZh ? "渲染" : "render" },
+        { text: "Output: out/final.mp4 (1920x1080 @ 30fps)", triggerWord: isZh ? "影片" : "MP4" },
       ],
       narration: isZh
         ? "只需要一行指令就能初始化專案、自動渲染畫面，並直接輸出高畫質影片。"
@@ -142,10 +142,10 @@ export function createStarterProject(targetDir, opts = {}) {
       layout: "bento",
       headline: isZh ? "核心亮點一次掌握" : "Everything built in",
       cards: [
-        { title: isZh ? "詞級對齊" : "Word-Synced", body: isZh ? "畫面跟著旁白精準進場" : "Visuals animate on exact spoken words", triggerWord: "synced" },
-        { title: isZh ? "全本地執行" : "100% Local", body: isZh ? "免點數、免 API Key" : "Zero cloud video credits required", triggerWord: "local" },
-        { title: isZh ? "自動品管" : "Auto QC", body: isZh ? "黑畫面、音量與溢位自動檢查" : "Checks loudness, freezes and overflow", triggerWord: "quality" },
-        { title: isZh ? "多尺寸輸出" : "Multi-Size", body: "16:9 / 9:16 / 4:5 / 1:1", triggerWord: "platform" },
+        { title: isZh ? "詞級對齊" : "Word-Synced", body: isZh ? "畫面跟著旁白精準進場" : "Visuals animate on exact spoken words", triggerWord: isZh ? "同步" : "synced" },
+        { title: isZh ? "全本地執行" : "100% Local", body: isZh ? "免點數、免 API Key" : "Zero cloud video credits required", triggerWord: isZh ? "本地" : "local" },
+        { title: isZh ? "自動品管" : "Auto QC", body: isZh ? "黑畫面、音量與溢位自動檢查" : "Checks loudness, freezes and overflow", triggerWord: isZh ? "品質" : "quality" },
+        { title: isZh ? "多尺寸輸出" : "Multi-Size", body: "16:9 / 9:16 / 4:5 / 1:1", triggerWord: isZh ? "平台" : "platform" },
       ],
       narration: isZh
         ? "內建詞級音畫同步、全本地零點數渲染、自動品質檢查，並支援各大社群平台尺寸。"

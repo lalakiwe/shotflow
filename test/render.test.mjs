@@ -465,3 +465,34 @@ test("NF-13: formulas are drawn with KaTeX's own fonts, inlined so the page need
     await browser.close();
   }
 });
+
+test("T3-7-4: the zh-TW starter's trigger words occur in its narration, and a trigger that is never spoken is reported", RENDER, async () => {
+  const dir = tmpDir("triggers");
+  try {
+    // Every trigger word of both starter projects is a word its scene actually says.
+    for (const lang of ["zh-TW", "en"]) {
+      const proj = path.join(dir, lang);
+      assert.equal(runCli(["init", proj, "--lang", lang]).status, 0);
+      const scenes = JSON.parse(fs.readFileSync(path.join(proj, "scenes.json"), "utf8"));
+      for (const scene of scenes) {
+        for (const item of [...(scene.codeLines || []), ...(scene.cards || []), ...(scene.bullets || [])]) {
+          if (item && item.triggerWord) {
+            assert.ok(scene.narration.toLowerCase().includes(item.triggerWord.toLowerCase()), `${lang} ${scene.id}: "${item.triggerWord}" is not in "${scene.narration}"`);
+          }
+        }
+      }
+    }
+    // A trigger word that the narration never says: the render goes through and says so.
+    const proj = path.join(dir, "typo");
+    writeProject(proj, { title: "T", look: "studio", size: "1:1" }, [
+      { id: "a", layout: "bento", headline: "Cards", narration: "Local rendering and quality checks.", cards: [{ title: "Local", body: "x", triggerWord: "local" }, { title: "Cloud", body: "y", triggerWord: "command" }], durationSec: 2 },
+    ]);
+    const res = runCli(["render", proj, "--no-tts"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr, /a: trigger word "command" is not in the narration/);
+    const manifest = JSON.parse(fs.readFileSync(path.join(proj, "out", "render.json"), "utf8"));
+    assert.deepEqual(manifest.warnings.triggers, ['a: trigger word "command" is not in the narration, so that item appears by position instead']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
