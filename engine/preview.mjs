@@ -903,24 +903,46 @@ ${inlineStylesCode}
     ctx.restore();
   }
 
+  // Style labels are bilingual ("孔版印刷 (Risograph)"); a video whose beat text has no CJK shows the Latin name only.
+  function styleLabelFor(label, beat) {
+    const latin = /\\(([^)]+)\\)\\s*$/.exec(label || "");
+    const beatText = (beat.title || "") + (beat.subtitle || "");
+    return latin && !/[\\u3040-\\u30ff\\u3400-\\u9fff\\uac00-\\ud7af]/.test(beatText) ? latin[1] : label;
+  }
+
   function wrapLines(text, maxWidth, font) {
     if (!text) return [];
     ctx.save();
     ctx.font = font;
     const noLeadPunc = /^[。，！？、.!?,;:：；」』）)]/;
-    const chars = Array.from(text);
+    // Latin words stay whole (break on spaces); CJK characters may break anywhere.
+    const tokens = String(text).match(/[\\u3040-\\u30ff\\u3400-\\u9fff\\uac00-\\ud7af\\uff00-\\uffef\\u3000-\\u303f]|[^\\s\\u3040-\\u30ff\\u3400-\\u9fff\\uac00-\\ud7af\\uff00-\\uffef\\u3000-\\u303f]+|\\s+/g) || [];
     const lines = [];
     let cur = "";
-    for (const ch of chars) {
-      const next = cur + ch;
-      if (ctx.measureText(next).width > maxWidth && cur.length > 0 && !noLeadPunc.test(ch)) {
-        lines.push(cur);
-        cur = ch;
+    const pushLine = () => {
+      const trimmed = cur.trim();
+      if (trimmed) lines.push(trimmed);
+      cur = "";
+    };
+    for (const tok of tokens) {
+      const isSpace = /^\\s+$/.test(tok);
+      const next = cur + tok;
+      if (!isSpace && cur.trim().length > 0 && ctx.measureText(next.trim()).width > maxWidth && !noLeadPunc.test(tok)) {
+        pushLine();
+        // A single token wider than the line is split by character as a last resort.
+        if (ctx.measureText(tok).width > maxWidth) {
+          for (const ch of Array.from(tok)) {
+            if (cur.length > 0 && ctx.measureText(cur + ch).width > maxWidth) pushLine();
+            cur += ch;
+          }
+        } else {
+          cur = tok;
+        }
       } else {
-        cur = next;
+        cur = isSpace && cur.length === 0 ? "" : next;
       }
     }
-    if (cur) lines.push(cur);
+    pushLine();
     ctx.restore();
     return lines;
   }
@@ -1085,7 +1107,7 @@ ${inlineStylesCode}
       ctx.fillStyle = pal.accent;
       ctx.font = "700 " + Math.round(W * 0.028) + "px -apple-system, BlinkMacSystemFont, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(beat.tag + " · " + kit.label, W * 0.5, topY);
+      ctx.fillText(beat.tag + " · " + styleLabelFor(kit.label, beat), W * 0.5, topY);
 
       // Bottom narration card
       const titleFont = "700 " + Math.round(Math.min(W, H) * 0.05) + "px 'PingFang TC', 'Noto Sans TC', sans-serif";

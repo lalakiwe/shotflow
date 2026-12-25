@@ -115,3 +115,35 @@ test("NF-1: shotflow record captures a page, or explains exactly what is missing
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("GN-7: Mode 1C captions wrap on word boundaries and English videos show the Latin style name", async () => {
+  const { buildMode1CStyleGalleryHtml } = await import("../engine/preview.mjs");
+  const dir = tmpDir("wrap");
+  try {
+    const out = path.join(dir, "index.html");
+    buildMode1CStyleGalleryHtml(out, { defaultStyle: "riso", aspect: "9:16", beats: [{ id: "01", title: "Slow spiral", subtitle: "x", start: 0, end: 2 }] });
+    const page = fs.readFileSync(out, "utf8");
+    const src = (name) => {
+      const start = page.indexOf(`  function ${name}(`);
+      assert.ok(start >= 0, `${name} not found in generated HTML`);
+      const end = page.indexOf("\n  }\n", start) + 4;
+      return page.slice(start, end);
+    };
+    // Fake canvas context: every character is 10 px wide.
+    const ctx = { save() {}, restore() {}, font: "", measureText: (t) => ({ width: Array.from(t).length * 10 }) };
+    const wrapLines = new Function("ctx", `${src("wrapLines")}; return wrapLines;`)(ctx);
+    const text = "Pour in a slow spiral and stop at two hundred and fifty grams.";
+    const lines = wrapLines(text, 200, "12px x");
+    assert.equal(lines.join(" "), text, `lines: ${JSON.stringify(lines)}`);
+    assert.ok(lines.every((l) => l.length <= 20), "no line exceeds the width");
+    const zh = wrapLines("自動依旁白長度切分段落，確保畫面與聲音零重疊。", 100, "12px x");
+    assert.ok(zh.length >= 2 && zh.every((l) => Array.from(l).length <= 11), `zh lines: ${JSON.stringify(zh)}`);
+    assert.deepEqual(wrapLines("Supercalifragilisticexpialidocious", 100, "x").join(""), "Supercalifragilisticexpialidocious");
+
+    const styleLabelFor = new Function(`${src("styleLabelFor")}; return styleLabelFor;`)();
+    assert.equal(styleLabelFor("孔版印刷 (Risograph)", { title: "Slow spiral", subtitle: "Pour slowly." }), "Risograph");
+    assert.equal(styleLabelFor("孔版印刷 (Risograph)", { title: "慢慢注水", subtitle: "" }), "孔版印刷 (Risograph)");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
