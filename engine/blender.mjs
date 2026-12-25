@@ -527,6 +527,18 @@ export function initBlenderProject(outDir, opts = {}) {
   };
 }
 
+/**
+ * Time limit for the headless Blender run. An explicit value wins; otherwise it scales with the
+ * work: 2 s per draft frame (Eevee, half resolution) or 30 s per final frame (Cycles), never under 10 minutes.
+ */
+export function blenderTimeoutMs(timeline, mode, overrideSec) {
+  const explicit = Number(overrideSec);
+  if (Number.isFinite(explicit) && explicit > 0) return Math.round(explicit * 1000);
+  const frames = Math.max(1, Number(timeline?.totalFrames) || 1);
+  const perFrameSec = mode === "final" ? 30 : 2;
+  return Math.max(600, Math.ceil(frames * perFrameSec)) * 1000;
+}
+
 export function renderBlenderProject(dir, opts = {}) {
   const absDir = path.resolve(dir);
   const blender = findBlenderBinary();
@@ -552,7 +564,15 @@ export function renderBlenderProject(dir, opts = {}) {
 
   const bArgs = ["-b", "-P", scriptPath, "--", "--mode", mode, "--timeline", timelinePath, "--out", rawVideo];
   if (glbPath) bArgs.push("--export-glb", glbPath);
-  execFileSync(blender.path, bArgs, { cwd: absDir, env: ENV_WITH_PATH, stdio: "inherit", timeout: opts.timeoutMs ?? 600_000 });
+  const timeoutMs = opts.timeoutMs ?? blenderTimeoutMs(JSON.parse(fs.readFileSync(timelinePath, "utf8")), mode, opts.timeoutSec);
+  try {
+    execFileSync(blender.path, bArgs, { cwd: absDir, env: ENV_WITH_PATH, stdio: "inherit", timeout: timeoutMs });
+  } catch (err) {
+    if (err?.code === "ETIMEDOUT" || err?.signal === "SIGTERM") {
+      throw new Error(`Blender did not finish within ${Math.round(timeoutMs / 1000)}s. Pass --timeout <seconds> to allow more time (or render --draft first).`);
+    }
+    throw err;
+  }
 
   // Safety fallback if Blender appended a frame-range suffix (e.g. draft_raw0001-0300.mp4)
   let resolvedRawVideo = rawVideo;
