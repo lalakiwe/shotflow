@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { loadProject, resolveFps } from "./project.mjs";
-import { COLOR_VF, FASTSTART, h264Args } from "./encode.mjs";
+import { COLOR_VF, FASTSTART, h264Args, muxDuration } from "./encode.mjs";
 import { buildAudioMaster, findBgm, loudnormFilter, measureLoudness, mixWithBgm } from "./audio.mjs";
 import { pickTextColor } from "./color.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
@@ -367,6 +367,17 @@ export async function renderProject(projectDir, opts = {}) {
     commands.push(["ffmpeg", ...args].join(" "));
     execFileSync("ffmpeg", args, { env: ENV_WITH_PATH });
   };
+  // Scene clips are encoded in the background while the browser renders the next scene's frames.
+  const ffmpegAsync = (args) => {
+    commands.push(["ffmpeg", ...args].join(" "));
+    return new Promise((resolve, reject) => {
+      execFile("ffmpeg", args, { env: ENV_WITH_PATH, maxBuffer: 8 * 1024 * 1024 }, (err, _stdout, stderr) => {
+        if (err) reject(new Error(`ffmpeg failed: ${String(stderr || err.message).trim().split(/\r?\n/).slice(-3).join(" | ")}`));
+        else resolve();
+      });
+    });
+  };
+  const clipJobs = [];
   let succeeded = false;
   for (const w of configWarnings) log(`[warn] ${w}`);
   fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -492,14 +503,18 @@ export async function renderProject(projectDir, opts = {}) {
           transparent
             ? ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"]
             : ["-vf", COLOR_VF, ...h264Args({ fps })];
-        ffmpeg(
+        const clipJob = ffmpegAsync(
           ["-y", "-v", "error", "-framerate", fpsInfo.arg, "-i", path.join(framesDir, `f_%05d.${frameExt}`), ...videoCodec, "-an", clipPath]
         );
+        clipJob.catch(() => {}); // surfaced by Promise.all below
+        clipJobs.push(clipJob);
         concatLines.push(`file '${clipPath.replaceAll("'", "'\\''")}'`);
       }
     } finally {
       await browser.close();
     }
+
+    await Promise.all(clipJobs);
 
     // 4. Concat all scenes
     const concatFile = path.join(tmpDir, "concat.txt");
@@ -548,10 +563,10 @@ export async function renderProject(projectDir, opts = {}) {
       const measured = opts.normalizeLufs !== false && hasProgram ? measureLoudness(mixPath) : null;
       const audioFilter = loudnormFilter(measured);
 
-      // The mix is exactly as long as the picture; -t guards against encoder padding.
+      // The mix is exactly as long as the picture; -t trims the AAC encoder's end padding.
       const ffArgs = ["-y", "-v", "error", "-i", mergedPath, "-i", mixPath, "-map", "0:v", "-map", "1:a"];
       if (audioFilter) ffArgs.push("-af", audioFilter);
-      ffArgs.push("-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-t", totalSec.toFixed(6), ...FASTSTART, videoPath);
+      ffArgs.push("-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-t", muxDuration(totalSec), ...FASTSTART, videoPath);
       log(`[audio] ${audioTracks.length} track(s), bgm: ${bgmPath ? path.basename(bgmPath) : "none"}, loudness: ${audioFilter ? "normalized to -14 LUFS" : "not normalized"}`);
       ffmpeg(ffArgs);
       audioSummary = {

@@ -230,3 +230,23 @@ test("CQ-3: unknown layouts, looks and caption modes are rejected; unknown video
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("NF-5: the frame rate stays exact when the total length is not a round number", RENDER, () => {
+  const dir = tmpDir("exactfps");
+  try {
+    // 10 + 11 frames = 0.7 s: 21/30 s is not representable in six decimals, which used to trim the last frame.
+    writeProject(dir, { title: "Fps", look: "studio", size: "1:1" }, [
+      { layout: "hero", headline: "a", sfx: "pop", durationSec: 0.3334 },
+      { layout: "cta", headline: "b", durationSec: 0.3667 },
+    ]);
+    const res = runCli(["render", dir, "--no-tts", "--quiet"]);
+    assert.equal(res.status, 0, res.stderr);
+    const { video, audio } = probe(path.join(dir, "out", "final.mp4"));
+    assert.equal(Number(video.nb_frames), 21);
+    assert.equal(video.avg_frame_rate, "30/1");
+    const delta = Number(audio.start_time) + Number(audio.duration) - (Number(video.start_time) + Number(video.duration));
+    assert.ok(Math.abs(delta) < 1 / 30, `audio ends ${(delta * 1000).toFixed(1)} ms from video end`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

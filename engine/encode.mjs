@@ -18,10 +18,14 @@ export function colorVf(...before) {
   return [...before.filter(Boolean), COLOR_VF].join(",");
 }
 
-/** libx264 arguments shared by every MP4 encode. `fps` drives the keyframe interval (2 s). */
-export function h264Args({ fps = 30, crf = 18, preset = "medium" } = {}) {
+/**
+ * libx264 arguments shared by every MP4 encode. `fps` and `gopSec` set the keyframe interval.
+ * rc-lookahead is capped at 20 frames: with a GOP this short a longer lookahead buys nothing
+ * and costs memory (about 125 MiB per 1080x1920 encode).
+ */
+export function h264Args({ fps = 30, crf = 18, preset = "medium", gopSec = 2 } = {}) {
   const rate = Number(fps) > 0 ? Number(fps) : 30;
-  const gop = Math.max(1, Math.round(rate * 2));
+  const gop = Math.max(1, Math.round(rate * gopSec));
   return [
     "-c:v", "libx264",
     "-preset", preset,
@@ -31,9 +35,15 @@ export function h264Args({ fps = 30, crf = 18, preset = "medium" } = {}) {
     "-g", String(gop),
     "-keyint_min", String(gop),
     "-sc_threshold", "0",
+    "-x264-params", "rc-lookahead=20",
     "-color_range", "tv",
     "-colorspace", "bt709",
     "-color_primaries", "bt709",
     "-color_trc", "bt709",
   ];
+}
+
+/** `-t` value for a mux whose picture lasts `seconds`: one millisecond of slack so rounding never trims the last frame. */
+export function muxDuration(seconds) {
+  return (Number(seconds) + 0.001).toFixed(6);
 }
