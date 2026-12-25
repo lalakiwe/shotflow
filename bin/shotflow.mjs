@@ -25,7 +25,7 @@ const PKG_VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import
 const USAGE = `ShotFlow Native Engine (v${PKG_VERSION})
 
 Usage:
-  shotflow init <dir> [--format product-launch|narrated-explainer|vertical-short] [--look midnight|studio|editorial|blueprint] [--size 16:9|9:16|4:5|1:1] [--lang en|zh-TW]
+  shotflow init <dir> [--format product-launch|narrated-explainer|vertical-short] [--look midnight|studio|editorial|blueprint] [--size 16:9|9:16|4:5|1:1] [--lang en|zh-TW] [--force]
   shotflow capture <url> --out <dir>
   shotflow record <url> --out <dir> [--steps steps.json] [--duration 6]
   shotflow render <dir> [--size 16:9|9:16|4:5|1:1] [--format mp4|gif|mov] [--transparent] [--fps 30] [--voice <edge-tts-voice>] [--no-tts] [--no-lufs]
@@ -95,6 +95,7 @@ async function main() {
         size: { type: "string", default: "16:9" },
         lang: { type: "string", default: "en" },
         title: { type: "string", default: "My Product" },
+        force: { type: "boolean", default: false },
       },
     });
     const dir = positionals[0];

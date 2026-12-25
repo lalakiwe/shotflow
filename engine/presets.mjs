@@ -90,6 +90,10 @@ export function createStarterProject(targetDir, opts = {}) {
   const isZh = lang.toLowerCase().startsWith("zh");
   const voice = isZh ? "zh-TW-HsiaoChenNeural" : "en-US-AndrewNeural";
 
+  const existing = ["video.json", "scenes.json"].filter((f) => fs.existsSync(path.join(targetDir, f)));
+  if (existing.length > 0 && !opts.force) {
+    throw new Error(`${targetDir} already contains ${existing.join(" and ")}. Pass --force to overwrite the existing project.`);
+  }
   fs.mkdirSync(path.join(targetDir, "assets"), { recursive: true });
 
   const videoConfig = {

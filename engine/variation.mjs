@@ -131,6 +131,7 @@ export async function runCatalogBatch(items = [], outDir, opts = {}) {
       size: opts.size || "9:16",
       lang: opts.lang || "en",
       title: plan.title,
+      force: true, // batch output folders are regenerated on every run
     });
     const bgmPath = path.join(itemDir, "bgm.wav");
     writeMusicWav(bgmPath, {
