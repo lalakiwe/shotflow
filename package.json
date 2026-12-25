@@ -11,6 +11,7 @@
   },
   "license": "Apache-2.0",
   "scripts": {
+    "lint": "node scripts/lint.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
