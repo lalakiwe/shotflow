@@ -507,8 +507,15 @@ export function initBlenderProject(outDir, opts = {}) {
   const bgmPath = path.join(audioDir, "bgm.wav");
   writeMusicWav(bgmPath, { style: musicStyle, durationSec: totalSec, seed: 2026 });
 
+  // The scene script is where the user's work goes: a later init (new narration, new music) rebuilds the
+  // timeline and audio but never replaces an edited script unless asked to, and then keeps a backup.
   const scriptPath = path.join(absDir, "scene_builder.py");
-  fs.writeFileSync(scriptPath, buildSceneBuilderPy());
+  const template = buildSceneBuilderPy();
+  const existing = fs.existsSync(scriptPath) ? fs.readFileSync(scriptPath, "utf8") : null;
+  const edited = existing !== null && existing !== template;
+  const scriptKept = edited && !opts.force;
+  if (edited && opts.force) fs.writeFileSync(`${scriptPath}.bak`, existing);
+  if (!scriptKept) fs.writeFileSync(scriptPath, template);
 
   const previewHtmlPath = path.join(absDir, "preview.html");
   fs.writeFileSync(previewHtmlPath, buildPreviewHtml(timeline, title));
@@ -517,6 +524,7 @@ export function initBlenderProject(outDir, opts = {}) {
     outDir: absDir,
     timelinePath,
     scriptPath,
+    scriptKept,
     previewHtmlPath,
     narrationMaster,
     bgmPath,

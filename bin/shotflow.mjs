@@ -44,7 +44,7 @@ Usage:
   shotflow parallax <dir> [--fps 60] [--out-name parallax.mp4] [--audio <bgm.wav|mp3>]
   shotflow export-backend <dir> --backend remotion|hyperframes [--out <dir>]
   shotflow style-gallery [--out <html-or-dir>] [--style <kit-id>] [--aspect 9:16|4:5|1:1|16:9] [--from-spec <beats.json>] [--title <title>] [--duration 6] [--render] [--res 720|1080] [--voice <tts-voice>] [--music <style>] [--no-tts] [--offline] [--fps 24]
-  shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--music <style>] [--no-tts] [--offline]
+  shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--pace 1.0] [--music <style>] [--no-tts] [--offline] [--force]
   shotflow blender render <dir> [--draft|--final] [--export-glb] [--timeout <seconds>]
   shotflow check <video.mp4> [--lufs] [--strict-lufs] [--silent-ok] [--json] [--contact-sheet <out.jpg>] [--triplets <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
   shotflow doctor [--json]
@@ -613,6 +613,7 @@ async function main() {
           music: { type: "string", default: "lofi" },
           "no-tts": { type: "boolean", default: false },
           offline: { type: "boolean", default: false },
+          force: { type: "boolean", default: false },
         },
       });
       const dir = positionals[0] || "blender_scene";
@@ -633,7 +634,9 @@ async function main() {
         musicStyle: values.music,
         noTts: values["no-tts"],
         offline: values.offline,
+        force: values.force,
       });
+      if (res.scriptKept) console.error("Note: Kept your edited scene_builder.py (timeline.json and audio were rebuilt). Pass --force to replace it with the template; the edited file is then saved as scene_builder.py.bak.");
       console.log(JSON.stringify(res, null, 2));
       return;
     }

@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { findBlenderBinary, initBlenderProject } from "../engine/blender.mjs";
+import { CLI } from "./helpers.mjs";
 
 test("findBlenderBinary returns structured detection result", () => {
   const info = findBlenderBinary();
@@ -60,4 +61,43 @@ test("CLI --help lists blender and --triplets, and doctor prints blender status"
 
   const doc = execFileSync(process.execPath, [cli, "doctor"], { encoding: "utf8" });
   assert.match(doc, /blender/);
+});
+
+test("T7D-7-1: running blender init again keeps an edited scene_builder.py; --force replaces it and leaves a backup", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-blender-keep-"));
+  const opts = { title: "Keep", size: "9:16", fps: 30, noTts: true, beats: [{ id: "01", title: "Hook", narration: "Opening beat.", durationSec: 2.0 }] };
+  try {
+    const first = initBlenderProject(dir, opts);
+    assert.equal(first.scriptKept, false);
+    const template = fs.readFileSync(first.scriptPath, "utf8");
+    const edited = `${template}\n# my scene: a cup lands on the scale\n`;
+    fs.writeFileSync(first.scriptPath, edited);
+
+    // Second init (for example after changing the narration): timeline and audio are rebuilt, the scene is not.
+    const again = initBlenderProject(dir, { ...opts, beats: [{ id: "01", title: "Hook", narration: "A longer opening beat.", durationSec: 3.0 }] });
+    assert.equal(again.scriptKept, true);
+    assert.equal(fs.readFileSync(first.scriptPath, "utf8"), edited, "the edited scene script survives");
+    assert.ok(again.totalSec > first.totalSec, "the timeline was still updated");
+
+    // An untouched template is simply rewritten.
+    fs.writeFileSync(first.scriptPath, template);
+    assert.equal(initBlenderProject(dir, opts).scriptKept, false);
+
+    // --force: template restored, the edit saved next to it.
+    fs.writeFileSync(first.scriptPath, edited);
+    const forced = initBlenderProject(dir, { ...opts, force: true });
+    assert.equal(forced.scriptKept, false);
+    assert.equal(fs.readFileSync(first.scriptPath, "utf8"), template);
+    assert.equal(fs.readFileSync(`${first.scriptPath}.bak`, "utf8"), edited);
+
+    // The command line says what it kept.
+    fs.writeFileSync(first.scriptPath, edited);
+    const cli = spawnSync(process.execPath, [CLI, "blender", "init", dir, "--no-tts"], { encoding: "utf8" });
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.match(cli.stderr, /Kept your edited scene_builder\.py.*--force/);
+    assert.equal(fs.readFileSync(first.scriptPath, "utf8"), edited);
+    assert.match(spawnSync(process.execPath, [CLI, "--help"], { encoding: "utf8" }).stdout, /blender init <dir>.*\[--force\]/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
