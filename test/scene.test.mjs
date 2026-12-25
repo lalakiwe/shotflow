@@ -137,3 +137,37 @@ test("NF-9 / PF-2: the number of capture processes is bounded and a bad --worker
     else process.env.SHOTFLOW_RENDER_WORKERS = saved;
   }
 });
+
+test("T3-7-2 / T3-7-3: Chinese captions break on words and punctuation, keep Latin words whole, and follow word times", async () => {
+  const { buildCaptionChunks } = await import("../engine/tts.mjs");
+  const PUNCT = /[，、。！？；：,.!?;:）」』》]/;
+  const width = (s) => Array.from(s.replace(/\s+/g, " ")).reduce((n, ch) => n + (/[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef\u3000-\u303f]/.test(ch) ? 1 : 0.55), 0);
+  const text = "從一個想法、一份文件，或一個創意開始，一條指令就能畫分鏡、錄旁白、上字幕。最後，還要人工檢查黑畫面和音量。ShotFlow 幫你自動完成 Mode 1B 的影片。";
+  const lines = buildCaptionChunks(text, [], 20).map((c) => c.text);
+  assert.equal(lines.join("").replace(/\s+/g, ""), text.replace(/\s+/g, ""), `lines: ${JSON.stringify(lines)}`);
+  for (const line of lines) {
+    assert.ok(!PUNCT.test(line[0]), `a line starts with punctuation: ${JSON.stringify(lines)}`);
+    assert.ok(width(line.replace(new RegExp(`${PUNCT.source}+$`), "")) <= 14.01, `line too wide: "${line}"`);
+    assert.ok(Array.from(line.replace(new RegExp(PUNCT.source, "g"), "").trim()).length >= 2, `a line holds a single character: ${JSON.stringify(lines)}`);
+  }
+  for (const word of ["檢查", "字幕", "旁白", "分鏡", "ShotFlow", "Mode 1B", "影片"]) {
+    assert.ok(lines.some((l) => l.includes(word)), `"${word}" is split across lines: ${JSON.stringify(lines)}`);
+  }
+
+  // Word times from the engine decide when each line appears: the second sentence is spoken after a long pause.
+  const timed = "模式有四種，外觀可以換。接著輸出影片。";
+  const cues = [
+    { text: "模式", startSec: 0.1, endSec: 0.5 }, { text: "有", startSec: 0.5, endSec: 0.6 }, { text: "四種", startSec: 0.6, endSec: 1.0 },
+    { text: "外觀", startSec: 1.3, endSec: 1.7 }, { text: "可以", startSec: 1.7, endSec: 1.9 }, { text: "換", startSec: 1.9, endSec: 2.1 },
+    { text: "接著", startSec: 5.0, endSec: 5.4 }, { text: "輸出", startSec: 5.4, endSec: 5.8 }, { text: "影片", startSec: 5.8, endSec: 6.2 },
+  ];
+  const chunks = buildCaptionChunks(timed, cues, 6.65);
+  assert.ok(Math.abs(chunks[0].startSec - 0.1) < 0.01, JSON.stringify(chunks));
+  const last = chunks.find((c) => c.text.includes("接著"));
+  assert.ok(Math.abs(last.startSec - 5.0) < 0.01, `"接著…" appears at ${last.startSec}s, spoken at 5.0s`);
+  assert.ok(Math.abs(chunks.at(-1).endSec - 6.2) < 0.01, JSON.stringify(chunks));
+  for (let i = 1; i < chunks.length; i++) assert.ok(chunks[i].startSec >= chunks[i - 1].endSec - 1e-6);
+  // Without cues the estimate still covers the scene.
+  const plain = buildCaptionChunks(timed, [], 6.65);
+  assert.ok(plain[0].startSec < 0.3 && plain.at(-1).endSec > 6);
+});

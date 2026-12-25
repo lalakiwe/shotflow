@@ -725,17 +725,223 @@ function fmtSrtTime(sec) {
 
 const CJK_CHAR = /[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/;
 
+const CJK_WIDE = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef\u3000-\u303f]/;
+const CJK_CLOSING = /^[，、。！？；：,.!?;:）」』》〉】”’)\]]+$/;
+const CJK_OPENING = /^[（「『《〈【“‘(\[]+$/;
+const CJK_LINE_WIDTH = 14;
+
+/** Display width of caption text in full-width characters (a Latin letter counts as about half). */
+function captionWidth(text) {
+  let n = 0;
+  for (const ch of text) n += CJK_WIDE.test(ch) ? 1 : 0.55;
+  return n;
+}
+
+/**
+ * Words of Chinese, Japanese or Korean narration, from the ICU dictionary segmenter. Closing punctuation
+ * stays with the word before it and opening brackets with the word after, so a line can never start with
+ * "，" or end with "「". Latin words keep their spaces ("Mode 1B" is one unit).
+ */
+function cjkCaptionTokens(text) {
+  let pieces;
+  try {
+    pieces = [...new Intl.Segmenter("zh-Hant", { granularity: "word" }).segment(text)].map((p) => p.segment);
+  } catch {
+    pieces = Array.from(text); // no segmenter in this Node build: fall back to single characters
+  }
+  const tokens = [];
+  let prefix = "";
+  for (const piece of pieces) {
+    if (/^\s+$/.test(piece)) {
+      // Chinese text has spaces only around Latin words and numbers: keep one.
+      if (tokens.length && !tokens.at(-1).endsWith(" ")) tokens[tokens.length - 1] += " ";
+    } else if (CJK_CLOSING.test(piece) && tokens.length) {
+      tokens[tokens.length - 1] = tokens.at(-1).trimEnd() + piece;
+    } else if (CJK_OPENING.test(piece)) {
+      prefix += piece;
+    } else if (tokens.length && /[A-Za-z0-9] $/.test(tokens.at(-1)) && /^[A-Za-z0-9]/.test(piece) && captionWidth(tokens.at(-1) + piece) <= 8) {
+      tokens[tokens.length - 1] += piece;
+    } else {
+      tokens.push(prefix + piece);
+      prefix = "";
+    }
+  }
+  if (prefix && tokens.length) tokens[tokens.length - 1] += prefix;
+  return tokens.map((t, i) => (i === tokens.length - 1 ? t.trimEnd() : t));
+}
+
+/** Caption lines for CJK narration: break after sentences, then after commas, then between words. */
+function cjkCaptionLines(tokens) {
+  const lineText = (list) => list.join("").trim();
+  const visible = (list) => captionWidth(lineText(list).replace(/[，、。！？；：,.!?;:）」』》〉】”’)\]]+$/, ""));
+  const letters = (list) => Array.from(lineText(list).replace(/[^\p{L}\p{N}]/gu, "")).length;
+  const endsSentence = (t) => /[。！？!?]["”’」』）)]*\s*$/.test(t) || /\.\s*$/.test(t);
+  const endsClause = (t) => /[，、；：,;:]\s*$/.test(t);
+  // Split a run of words into `n` lines of similar width, preferring to break after a comma.
+  const splitEven = (list, n) => {
+    const out = [];
+    let rest = list.slice();
+    for (let left = n; left >= 1; left--) {
+      if (left === 1) {
+        out.push(rest);
+        break;
+      }
+      const target = visible(rest) / left;
+      let best = 1;
+      let bestCost = Infinity;
+      for (let take = 1; take <= rest.length - (left - 1); take++) {
+        const w = visible(rest.slice(0, take));
+        if (w > CJK_LINE_WIDTH && take > 1) break;
+        const cost = Math.abs(w - target) - (endsClause(rest[take - 1]) ? 2 : 0);
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = take;
+        }
+      }
+      out.push(rest.slice(0, best));
+      rest = rest.slice(best);
+    }
+    return out;
+  };
+  const fit = (run) => {
+    let n = Math.max(1, Math.ceil(visible(run) / CJK_LINE_WIDTH));
+    let parts = splitEven(run, n);
+    while (parts.some((part) => visible(part) > CJK_LINE_WIDTH) && n < run.length) parts = splitEven(run, ++n);
+    return parts;
+  };
+
+  // 1. Sentences, each packed clause by clause.
+  const sentences = [];
+  let sentence = [];
+  for (const token of tokens) {
+    sentence.push(token);
+    if (endsSentence(token)) {
+      sentences.push(sentence);
+      sentence = [];
+    }
+  }
+  if (sentence.length) sentences.push(sentence);
+
+  const lines = [];
+  for (const words of sentences) {
+    const own = [];
+    let current = [];
+    let clause = [];
+    const place = () => {
+      if (clause.length === 0) return;
+      if (visible([...current, ...clause]) <= CJK_LINE_WIDTH) {
+        current.push(...clause);
+      } else {
+        if (current.length) own.push(current);
+        const parts = fit(clause);
+        parts.slice(0, -1).forEach((part) => own.push(part));
+        current = parts.at(-1).slice();
+      }
+      clause = [];
+    };
+    for (const token of words) {
+      clause.push(token);
+      if (endsClause(token)) place();
+    }
+    place();
+    if (current.length) own.push(current);
+    // 2. A line of fewer than four characters is merged with its neighbour and the pair is split evenly.
+    for (let guard = 0; guard < 8 && own.length > 1; guard++) {
+      const at = own.findIndex((line) => letters(line) < 4);
+      if (at < 0) break;
+      const from = at > 0 ? at - 1 : at;
+      const merged = fit([...own[from], ...own[from + 1]]);
+      if (merged.some((line) => letters(line) < 2)) break;
+      own.splice(from, 2, ...merged);
+      if (merged.length > 1 && merged.every((line) => letters(line) >= 4)) continue;
+      if (merged.length > 1) break;
+    }
+    // 3. A very short sentence shares the previous line when both fit.
+    if (own.length === 1 && lines.length && letters(own[0]) < 4 && visible([...lines.at(-1), ...own[0]]) <= CJK_LINE_WIDTH) {
+      lines.at(-1).push(...own[0]);
+    } else {
+      lines.push(...own);
+    }
+  }
+  return lines;
+}
+
+/**
+ * Start and end time of every token, read from engine cues: each cue's text is found in the narration
+ * and its span is shared between the characters it covers. Returns null when the cues do not match the text.
+ */
+function tokenTimesFromCues(tokens, cues) {
+  const bare = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const flat = tokens.map(bare);
+  const all = flat.join("");
+  const charStart = new Array(all.length).fill(null);
+  const charEnd = new Array(all.length).fill(null);
+  let cursor = 0;
+  let matched = 0;
+  for (const cue of cues) {
+    const piece = bare(String(cue.text || cue.word || ""));
+    if (!piece) continue;
+    const at = all.indexOf(piece, cursor);
+    if (at < 0 || at - cursor > 12) continue; // spoken differently from how it is written (numbers, symbols)
+    const span = cue.endSec - cue.startSec;
+    for (let k = 0; k < piece.length; k++) {
+      charStart[at + k] = cue.startSec + (span * k) / piece.length;
+      charEnd[at + k] = cue.startSec + (span * (k + 1)) / piece.length;
+    }
+    matched += piece.length;
+    cursor = at + piece.length;
+  }
+  if (all.length === 0 || matched < all.length * 0.6) return null;
+  // Characters no cue covered take the time between their neighbours.
+  let lastEnd = charStart.find((v) => v !== null) ?? 0;
+  for (let k = 0; k < all.length; k++) {
+    if (charStart[k] === null) {
+      const next = charStart.slice(k).find((v) => v !== null);
+      charStart[k] = lastEnd;
+      charEnd[k] = next ?? lastEnd;
+    }
+    lastEnd = charEnd[k];
+  }
+  const times = [];
+  let pos = 0;
+  let previousEnd = charStart[0];
+  for (const piece of flat) {
+    if (piece.length === 0) {
+      times.push({ startSec: previousEnd, endSec: previousEnd });
+      continue;
+    }
+    times.push({ startSec: Number(charStart[pos].toFixed(3)), endSec: Number(charEnd[pos + piece.length - 1].toFixed(3)) });
+    previousEnd = times.at(-1).endSec;
+    pos += piece.length;
+  }
+  return times;
+}
+
 /**
  * Splits narration into short caption lines with start/end times inside the scene.
- * Latin text breaks on spaces (about 32 characters per line, and after sentence punctuation);
- * CJK text breaks per character (about 14 per line). Timings come from word-level cues when
- * the cue list is word-grained, otherwise from a proportional estimate.
+ * Latin text breaks on spaces (about 32 characters per line, and after sentence punctuation).
+ * Chinese, Japanese and Korean text breaks after sentences, then after commas, then between words
+ * (about 14 full-width characters per line), never before punctuation and never inside a Latin word.
+ * Timings come from the engine's word cues when they match the text, otherwise from a proportional estimate.
  */
 export function buildCaptionChunks(text, cues = [], durationSec = 0) {
   const trimmed = (text || "").trim();
   if (!trimmed) return [];
   const isCjk = CJK_CHAR.test(trimmed) && trimmed.split(/\s+/).length <= Math.max(1, trimmed.length / 12);
-  const tokens = isCjk ? Array.from(trimmed).filter((ch) => !/\s/.test(ch)) : trimmed.split(/\s+/).filter(Boolean);
+  if (isCjk) {
+    const cjkTokens = cjkCaptionTokens(trimmed);
+    if (cjkTokens.length === 0) return [];
+    const timed = cues.filter((c) => typeof c.startSec === "number" && typeof c.endSec === "number");
+    const times = (timed.length > 1 && tokenTimesFromCues(cjkTokens, timed)) || estimateTokenTimings(cjkTokens, durationSec);
+    const out = [];
+    let at = 0;
+    for (const line of cjkCaptionLines(cjkTokens)) {
+      out.push({ text: line.join("").trim(), startSec: times[at].startSec, endSec: times[at + line.length - 1].endSec });
+      at += line.length;
+    }
+    return out;
+  }
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return [];
   const maxChars = isCjk ? 14 : 32;
   const joiner = isCjk ? "" : " ";
