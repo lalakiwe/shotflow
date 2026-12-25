@@ -218,8 +218,9 @@ for img in "${IMAGES[@]}"; do
 done
 
 TOTAL_SEC="$(awk -v n="$cum_frames" -v f="$FPS" 'BEGIN { printf "%.6f", n / f }')"
-# -t for the final mux: one millisecond of slack so rounding never trims the last frame
-MUX_T="$(awk -v n="$cum_frames" -v f="$FPS" 'BEGIN { printf "%.6f", n / f + 0.001 }')"
+# -t for the final mux: 20 microseconds of slack so six-decimal rounding never trims the last frame
+# (and the audio does not run measurably past the picture)
+MUX_T="$(awk -v n="$cum_frames" -v f="$FPS" 'BEGIN { printf "%.6f", n / f + 0.00002 }')"
 MERGED="$WORK_DIR/merged.mp4"
 ffmpeg -y -v error -f concat -safe 0 -i "$CONCAT_LIST" -c copy "${TIMESCALE_ARGS[@]}" "$MERGED"
 

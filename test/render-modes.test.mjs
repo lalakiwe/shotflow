@@ -188,3 +188,32 @@ test("NF-6: Mode 1C audio and video end together, with a keyframe every second",
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("NF-11: the mux length guard does not leave audio longer than the picture", RENDER, async () => {
+  const { muxDuration } = await import("../engine/encode.mjs");
+  // Enough slack to survive six-decimal rounding of n/fps, far less than a millisecond.
+  for (const [frames, fps] of [[715, 30], [382, 24], [480, 60], [10, 30], [1001, 24000 / 1001]]) {
+    const exact = frames / fps;
+    const t = Number(muxDuration(exact));
+    assert.ok(t >= exact, `-t ${t} must not cut into the last frame (${exact})`);
+    assert.ok(t - exact < 0.0001, `-t ${t} leaves ${(t - exact) * 1000} ms of extra audio`);
+  }
+  const { buildLayersManifest, renderParallaxProject } = await import("../engine/layers.mjs");
+  const { execFileSync } = await import("node:child_process");
+  const dir = tmpDir("exactend");
+  try {
+    fs.mkdirSync(path.join(dir, "layers"), { recursive: true });
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=180x320", "-frames:v", "1", path.join(dir, "layers", "bg.png")]);
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=color=pink:duration=3:seed=2", "-af", "volume=0.2", path.join(dir, "bed.wav")]);
+    fs.writeFileSync(path.join(dir, "layers.json"), JSON.stringify(buildLayersManifest(
+      [{ id: "01", duration: 1.0, layers: [{ id: "bg", role: "background", src: "layers/bg.png", zDepth: 1, parallax: 0.2 }] }],
+      { width: 180, height: 320, fps: 60, depthIntensity: "low", camera: "dolly-in", particles: "none" }
+    )));
+    const res = await renderParallaxProject(dir, { audio: path.join(dir, "bed.wav"), quiet: true });
+    const { video, audio } = probe(res.outMp4);
+    const delta = Number(audio.start_time) + Number(audio.duration) - (Number(video.start_time) + Number(video.duration));
+    assert.ok(Math.abs(delta) < 0.0005, `audio ends ${(delta * 1000).toFixed(2)} ms from video end`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

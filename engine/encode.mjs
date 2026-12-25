@@ -43,9 +43,13 @@ export function h264Args({ fps = 30, crf = 18, preset = "medium", gopSec = 2 } =
   ];
 }
 
-/** `-t` value for a mux whose picture lasts `seconds`: one millisecond of slack so rounding never trims the last frame. */
+/**
+ * `-t` value for a mux whose picture lasts `seconds`. Printing n/fps with six decimals can round
+ * down and trim the last frame, so 20 microseconds are added: enough to cover the rounding, far too
+ * little to let the audio run measurably past the picture.
+ */
 export function muxDuration(seconds) {
-  return (Number(seconds) + 0.001).toFixed(6);
+  return (Number(seconds) + 0.00002).toFixed(6);
 }
 
 /**
