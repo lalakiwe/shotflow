@@ -339,7 +339,7 @@ ${fontAssets.headLinks}
 }
 
 export async function renderProject(projectDir, opts = {}) {
-  const { config, scenes } = loadProject(projectDir);
+  const { config, scenes, warnings: configWarnings } = loadProject(projectDir);
 
   const sizeKey = opts.size || config.size || "16:9";
   const sizeCfg = SIZES[sizeKey];
@@ -368,6 +368,7 @@ export async function renderProject(projectDir, opts = {}) {
     execFileSync("ffmpeg", args, { env: ENV_WITH_PATH });
   };
   let succeeded = false;
+  for (const w of configWarnings) log(`[warn] ${w}`);
   fs.rmSync(tmpDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   fs.mkdirSync(tmpDir, { recursive: true });

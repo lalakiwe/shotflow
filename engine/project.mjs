@@ -4,6 +4,12 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { LOOKS, SIZES } from "./presets.mjs";
+
+export const LAYOUTS = ["hero", "code", "bento", "feature", "cta"];
+const VIDEO_KEYS = new Set([
+  "title", "format", "look", "size", "fps", "lang", "voice", "pace", "captions", "bgm", "bgmVolume", "charsPerSec", "googleFonts",
+]);
 
 const SAFE_ID = /^[A-Za-z0-9_-]+$/;
 
@@ -40,6 +46,9 @@ export function normalizeScenes(scenes) {
       throw new Error(`Scene ${pos}: duplicate scene id '${id}'. Every scene needs a unique id.`);
     }
     seen.add(id);
+    if (scene.layout !== undefined && !LAYOUTS.includes(scene.layout)) {
+      throw new Error(`Scene ${pos} ('${id}'): unknown layout '${scene.layout}'. Use one of: ${LAYOUTS.join(", ")}.`);
+    }
     return { ...scene, id };
   });
 }
@@ -52,7 +61,7 @@ export function loadProject(projectDir) {
   }
   const config = JSON.parse(fs.readFileSync(videoJsonPath, "utf8"));
   const scenes = normalizeScenes(JSON.parse(fs.readFileSync(scenesJsonPath, "utf8")));
-  return { config, scenes };
+  return { config, scenes, warnings: validateVideoConfig(config) };
 }
 
 const NTSC_RATES = new Map([
@@ -99,4 +108,21 @@ export function parseFps(input) {
 export function resolveFps(cliFps, configFps) {
   const chosen = cliFps !== undefined && cliFps !== null && cliFps !== "" ? cliFps : configFps ?? 30;
   return parseFps(chosen);
+}
+
+/** Throws on values the renderer cannot honor; returns warnings for keys it does not know. */
+export function validateVideoConfig(config) {
+  if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("video.json must be an object.");
+  if (config.look !== undefined && !LOOKS[config.look]) {
+    throw new Error(`video.json: unknown look '${config.look}'. Use one of: ${Object.keys(LOOKS).join(", ")}.`);
+  }
+  if (config.size !== undefined && !SIZES[config.size]) {
+    throw new Error(`video.json: unknown size '${config.size}'. Use one of: ${Object.keys(SIZES).join(", ")}.`);
+  }
+  if (config.captions !== undefined && !["bold", "subtle", "none", false].includes(config.captions)) {
+    throw new Error(`video.json: unknown captions mode '${config.captions}'. Use bold, subtle, or none.`);
+  }
+  return Object.keys(config)
+    .filter((k) => !VIDEO_KEYS.has(k))
+    .map((k) => `video.json: unknown key '${k}' is ignored`);
 }

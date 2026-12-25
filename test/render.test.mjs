@@ -207,3 +207,26 @@ test("UX-2: the starter project renders without warnings; narration that cannot 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("CQ-3: unknown layouts, looks and caption modes are rejected; unknown video.json keys are reported", RENDER, async () => {
+  const { validateVideoConfig } = await import("../engine/project.mjs");
+  assert.throws(() => normalizeScenes([{ layout: "heroo" }]), /unknown layout 'heroo'.*hero, code, bento, feature, cta/);
+  assert.equal(normalizeScenes([{ headline: "no layout is still allowed" }]).length, 1);
+  assert.throws(() => validateVideoConfig({ look: "neon" }), /unknown look 'neon'/);
+  assert.throws(() => validateVideoConfig({ captions: "huge" }), /unknown captions mode/);
+  assert.deepEqual(validateVideoConfig({ title: "t", look: "studio", size: "1:1", captons: "bold" }), ["video.json: unknown key 'captons' is ignored"]);
+
+  const dir = tmpDir("schema");
+  try {
+    writeProject(dir, { title: "S", look: "studio", size: "1:1", captons: "bold" }, [{ layout: "hero", headline: "x", durationSec: 0.3 }]);
+    let res = runCli(["render", dir, "--no-tts"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr, /\[warn\] video\.json: unknown key 'captons' is ignored/);
+    writeProject(dir, { title: "S", look: "neon", size: "1:1" }, [{ layout: "hero", headline: "x", durationSec: 0.3 }]);
+    res = runCli(["render", dir, "--no-tts"]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /unknown look 'neon'/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
