@@ -351,7 +351,7 @@ ${fontAssets.headLinks}
   .dot.r { background: #ff5f56; } .dot.y { background: #ffbd2e; } .dot.g { background: #27c93f; }
   .term-title { margin-left: 12px; color: ${look.muted}; font-family: ${look.fontMono}; font-size: 18px; }
   .term-body { padding: 34px; display: flex; flex-direction: column; gap: 22px; font-family: ${look.fontMono}; font-size: ${isVertical ? 26 : 30}px; color: #e2e8f0; }
-  .code-line { padding: 12px 18px; border-radius: 12px; border-left: 4px solid transparent; }
+  .code-line { padding: 12px 18px; border-radius: 12px; border-left: 4px solid transparent; white-space: pre-wrap; tab-size: 2; }
   .code-line.active { background: ${look.accent}1f; border-left-color: ${look.accent}; }
   .bento-grid { display: grid; gap: 26px; width: 100%; }
   .bento-grid.cols-2 { grid-template-columns: repeat(2, 1fr); }

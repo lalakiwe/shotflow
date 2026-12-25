@@ -463,3 +463,12 @@ test("checkVideo handles silent video-only MP4 and catches EOF-open freeze segme
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T7B-7-8: code lines keep their indentation", async () => {
+  const { buildSceneHtml } = await import("../engine/renderer.mjs");
+  const { LOOKS, SIZES } = await import("../engine/presets.mjs");
+  const scene = { id: "c", layout: "code", headline: "Indented", codeLines: [{ text: "{" }, { text: '  "layout": "hero",' }, { text: "\t\"nested\": true" }, { text: "}" }], durationSec: 2 };
+  const html = await buildSceneHtml(scene, LOOKS.midnight, SIZES["16:9"], 1.9, 2, [], ".", { fps: 30, variation: null });
+  assert.match(html, /\.code-line \{[^}]*white-space: pre-wrap/, "leading spaces are not collapsed by the browser");
+  assert.ok(html.includes('>  &quot;layout&quot;: &quot;hero&quot;,</div>') || html.includes('>  "layout": "hero",</div>'), "the leading spaces reach the page");
+});
