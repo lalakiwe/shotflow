@@ -46,7 +46,7 @@ Usage:
   shotflow layers <image-or-dir> --out <dir> [--from-spec <spec.json>] [--layers 5] [--size 9:16|16:9|4:5|1:1] [--depth low|medium|high] [--camera orbit-lite|dolly-in|dolly-out|pan-left|pan-right|push-pull] [--particles dust|snow|bokeh|embers|fairy_motes|stars|rain|none] [--fps 60] [--duration 4] [--mask-dir <dir>] [--split-instances]
   shotflow parallax <dir> [--fps 60] [--out-name parallax.mp4] [--audio <bgm.wav|mp3>]
   shotflow export-backend <dir> --backend remotion|hyperframes [--out <dir>]
-  shotflow style-gallery [--out <html-or-dir>] [--style <kit-id>] [--aspect 9:16|4:5|1:1|16:9] [--from-spec <beats.json>] [--title <title>] [--duration 6] [--render] [--res 720|1080] [--voice <tts-voice>] [--music <style>] [--no-tts] [--offline] [--fps 24]
+  shotflow style-gallery [--out <html-or-dir>] [--style <kit-id>] [--aspect 9:16|4:5|1:1|16:9] [--from-spec <beats.json>] [--scene <scene.js>] [--styles <id,id,...>] [--new-scene <scene.js>] [--title <title>] [--duration 6] [--render] [--res 720|1080] [--voice <tts-voice>] [--music <style>] [--no-tts] [--offline] [--fps 24]
   shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--pace 1.0] [--music <style>] [--no-tts] [--offline] [--force]
   shotflow blender render <dir> [--draft|--final] [--stills <sec,sec,...>] [--samples <n>] [--scale <10-100>] [--no-captions] [--export-glb] [--timeout <seconds>]
   shotflow check <video.mp4> [--lufs] [--strict-lufs] [--silent-ok] [--json] [--contact-sheet <out.jpg>] [--triplets <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
@@ -571,7 +571,7 @@ async function main() {
       allowPositionals: true,
       options: {
         out: { type: "string", default: "mode1c_gallery/index.html" },
-        style: { type: "string", default: "pencil-watercolour" },
+        style: { type: "string" }, // default: the first of --styles, else pencil-watercolour
         aspect: { type: "string", default: "9:16" },
         "from-spec": { type: "string" },
         title: { type: "string" },
@@ -583,8 +583,27 @@ async function main() {
         offline: { type: "boolean", default: false },
         res: { type: "string", default: "720" },
         fps: { type: "string", default: "24" },
+        scene: { type: "string" },
+        styles: { type: "string" },
+        "new-scene": { type: "string" },
+        pace: { type: "string", default: "1.0" },
       },
     });
+
+    if (values["new-scene"]) {
+      // A starter scene file to edit: an example beat drawn with the scene toolkit.
+      const target = path.resolve(values["new-scene"]);
+      if (fs.existsSync(target)) throw new Error(`${target} already exists; choose another name or delete it first.`);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(new URL("../engine/mode1c/scene_template.js", import.meta.url), target);
+      console.log(`Wrote ${target}. Edit drawBeat(), then preview with: shotflow style-gallery --from-spec <beats.json> --scene ${values["new-scene"]} --out <dir>`);
+      return;
+    }
+    if (values.scene && !fs.existsSync(path.resolve(values.scene))) throw new Error(`Scene file not found: ${values.scene}`);
+    const sceneOpts = {
+      scenePath: values.scene ? path.resolve(values.scene) : undefined,
+      styles: values.styles ? values.styles.split(",").map((id) => id.trim()).filter(Boolean) : undefined,
+    };
 
     let beats = null;
     let specTitle = values.title;
@@ -607,8 +626,11 @@ async function main() {
         offline: values.offline,
         res: values.res,
         fps: Number(values.fps) || 24,
+        pace: Number(values.pace) || 1.0,
         chromePath: findChrome(),
+        ...sceneOpts,
       });
+      for (const warning of res.warnings || []) console.error(`[warn] ${warning}`);
       console.log(JSON.stringify(res, null, 2));
       return;
     }
@@ -621,6 +643,7 @@ async function main() {
       title: specTitle,
       beats,
       durationSec: values.duration ? Number(values.duration) : undefined,
+      ...sceneOpts,
     });
     console.log(JSON.stringify(res, null, 2));
     return;

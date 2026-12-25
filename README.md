@@ -52,7 +52,11 @@ node bin/shotflow.mjs check ./my-launch/out/final.mp4 --contact-sheet ./my-launc
 # 4. Render a Mode 1C procedural Canvas video from a story spec ([{ "title", "narration" }, ...])
 node bin/shotflow.mjs style-gallery --render --from-spec examples/story.json --style riso --aspect 9:16 --out ./my-1c
 #    renders 720x1280 by default (fast drafts); add --res 1080 for 1080x1920
-#    (agents following SKILL.md may instead generate a self-contained render_mode1c.sh for a custom scene)
+#    to draw your own pictures instead of the built-in motifs, write only the scene and keep the built-in player:
+node bin/shotflow.mjs style-gallery --new-scene ./my-1c/scene.js        # starter scene file; edit drawBeat()
+node bin/shotflow.mjs style-gallery --from-spec examples/story.json --scene ./my-1c/scene.js --styles riso,mid-century-gouache --out ./my-1c   # preview
+node bin/shotflow.mjs style-gallery --render --from-spec examples/story.json --scene ./my-1c/scene.js --style riso --out ./my-1c   # export
+#    (a hand-written render_mode1c.sh page is only needed for Three.js scenes or rigged characters)
 
 # 5. Scaffold, draft-inspect, and final-render a Mode 1D Blender (bpy) 3D scene
 node bin/shotflow.mjs blender init ./my-3d --from-spec examples/story.json --size 9:16 --fps 30 --title "Product Reveal"

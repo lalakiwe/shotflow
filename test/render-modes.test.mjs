@@ -397,3 +397,76 @@ test("T6-7-1: captions are burned into a finished video on the exact frames of t
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T2-7-2: a Mode 1C scene file draws the beats, the style list can be limited, and the render checks the scene", RENDER, async () => {
+  const { exportMode1CVideo, buildMode1CStyleGalleryHtml, MODE1C_MIN_ELEMENTS } = await import("../engine/preview.mjs");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { chromium } = await import("playwright-core");
+  const { execFileSync } = await import("node:child_process");
+  const dir = tmpDir("c-scene");
+  const beats = [
+    { id: "01", title: "Water temperature", narration: "Water at ninety two degrees pulls the sugars out first. The bitter notes come later.", durationSec: 2.4 },
+    { id: "02", title: "Bloom", narration: "Let it bloom for thirty seconds.", durationSec: 2.0 },
+  ];
+  const frameHash = (file, t) => execFileSync("ffmpeg", ["-v", "error", "-ss", String(t), "-i", file, "-frames:v", "1", "-vf", "scale=96:-2,format=gray", "-f", "md5", "-"], { encoding: "utf8" }).trim();
+  try {
+    // 1. The starter scene: written once, never overwritten.
+    const scene = path.join(dir, "scene.js");
+    assert.equal(runCli(["style-gallery", "--new-scene", scene]).status, 0);
+    assert.match(fs.readFileSync(scene, "utf8"), /SHOTFLOW_SCENE = \{\s+drawBeat\(ctx, s\)/);
+    const again = runCli(["style-gallery", "--new-scene", scene]);
+    assert.notEqual(again.status, 0);
+    assert.match(again.stderr, /already exists/);
+
+    // 2. The page: scene and toolkit inlined, style list limited to the ones asked for, unknown styles refused.
+    const html = path.join(dir, "page", "index.html");
+    buildMode1CStyleGalleryHtml(html, { defaultStyle: "pencil-watercolour", styles: ["pencil-watercolour", "riso", "ink-line-wash", "folk-tale-storybook"], aspect: "4:5", scenePath: scene, title: "Pour-over", beats });
+    assert.throws(() => buildMode1CStyleGalleryHtml(html, { styles: ["riso", "oil-on-velvet"], beats }), /Unknown style 'oil-on-velvet'/);
+    // With a style list and no --style, the first listed style opens and only the listed ones are counted.
+    const listed = runCli(["style-gallery", "--scene", scene, "--styles", "riso,mid-century-gouache", "--out", path.join(dir, "listed")]);
+    assert.equal(listed.status, 0, listed.stderr);
+    const listedInfo = JSON.parse(listed.stdout);
+    assert.equal(listedInfo.defaultStyle, "riso");
+    assert.equal(listedInfo.styleCount, 2);
+    assert.match(fs.readFileSync(listedInfo.htmlPath, "utf8"), /const ALLOWED_STYLES = \["riso","mid-century-gouache"\];/);
+    const browser = await chromium.launch({ headless: true, executablePath: findChrome() });
+    try {
+      const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+      const errors = [];
+      page.on("pageerror", (err) => errors.push(String(err.message)));
+      await page.goto(`file://${html}?aspect=4:5`, { waitUntil: "load" });
+      const seen = await page.evaluate(() => ({
+        cards: [...document.querySelectorAll(".style-card")].map((el) => el.dataset.styleId).sort(),
+        audit: window.sceneAudit(2.2),
+        riso: window.setStyleKit("riso"),
+      }));
+      assert.deepEqual(errors, []);
+      assert.deepEqual(seen.cards, ["folk-tale-storybook", "ink-line-wash", "pencil-watercolour", "riso"]);
+      assert.ok(seen.audit.elements >= MODE1C_MIN_ELEMENTS, `the starter scene draws ${seen.audit.elements} elements`);
+      assert.equal(seen.riso, true, "the scene also draws in another style");
+    } finally {
+      await browser.close();
+    }
+
+    // 3. Render with the scene: it is what the video shows, captions are timed lines, nothing to warn about.
+    const withScene = await exportMode1CVideo(path.join(dir, "with"), { title: "Pour-over", beats, style: "pencil-watercolour", aspect: "4:5", scenePath: scene, noTts: true, fps: 12, chromePath: findChrome() });
+    const plain = await exportMode1CVideo(path.join(dir, "plain"), { title: "Pour-over", beats, style: "pencil-watercolour", aspect: "4:5", noTts: true, fps: 12, chromePath: findChrome() });
+    assert.deepEqual(withScene.warnings, []);
+    assert.notEqual(frameHash(withScene.finalMp4, 2.0), frameHash(plain.finalMp4, 2.0), "the scene replaces the built-in motif");
+    const pageBeats = JSON.parse(/const BEATS = (\[.*?\]);\n/s.exec(fs.readFileSync(withScene.htmlPath, "utf8"))[1]);
+    assert.ok(pageBeats[0].captions.length >= 2, "the long narration is shown as several timed lines");
+    assert.ok(pageBeats[0].captions.every((c, i, all) => i === 0 || c.start >= all[i - 1].start), JSON.stringify(pageBeats[0].captions));
+
+    // 4. A thin scene with text outside the free area is reported; a broken scene names its file.
+    const thin = path.join(dir, "thin.js");
+    fs.writeFileSync(thin, 'SHOTFLOW_SCENE = { drawBeat(ctx, s) { s.rect(s.area.x, s.area.y, 60, 60, {}); s.text("Way too low on the frame", s.area.cx, s.H - 10, { size: 30 }); } };\n');
+    const sparse = await exportMode1CVideo(path.join(dir, "thin"), { beats, style: "riso", aspect: "9:16", scenePath: thin, noTts: true, fps: 12, chromePath: findChrome() });
+    assert.equal(sparse.warnings.filter((w) => /draws 2 elements; a beat needs at least 12/.test(w)).length, 2, JSON.stringify(sparse.warnings));
+    assert.ok(sparse.warnings.some((w) => /beat 01: the text "Way too low on the frame" leaves the free area/.test(w)), JSON.stringify(sparse.warnings));
+    const broken = path.join(dir, "broken.js");
+    fs.writeFileSync(broken, "SHOTFLOW_SCENE = { drawBeat(ctx, s) { s.noSuchHelper(); } };\n");
+    await assert.rejects(() => exportMode1CVideo(path.join(dir, "broken"), { beats, scenePath: broken, noTts: true, fps: 12, chromePath: findChrome() }), /Mode 1C page failed while drawing \(check .*broken\.js\): .*noSuchHelper/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

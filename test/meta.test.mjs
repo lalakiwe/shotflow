@@ -230,3 +230,20 @@ test("T6-7-1: SKILL.md has a Mode 1D procedure that matches the commands", () =>
   const help = execFileSync(process.execPath, [CLI, "--help"], { encoding: "utf8" });
   for (const flag of ["--stills", "--samples", "--scale", "--no-captions"]) assert.ok(help.includes(flag), `--help lacks ${flag}`);
 });
+
+test("T2-7-2: SKILL.md sends 2D Mode 1C work through the built-in player and a scene file", () => {
+  const skill = fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8");
+  const section = skill.slice(skill.indexOf("- **Mode 1C (Procedural Code Video"), skill.indexOf("- **Hybrid Local Code + Google Flow"));
+  for (const piece of ["--new-scene", "--scene", "--styles", "drawBeat(ctx, s)", "Do not hand-write a player", "fewer than 12 elements", "Three.js / WebGL 3D scenes"]) {
+    assert.ok(section.includes(piece), `the Mode 1C section does not mention ${piece}`);
+  }
+  assert.ok(!/Always generate `index\.html` as a \*\*standalone React 18/.test(skill), "React is no longer required");
+  const template = fs.readFileSync(path.join(ROOT, "engine", "mode1c", "scene_template.js"), "utf8");
+  const api = fs.readFileSync(path.join(ROOT, "engine", "mode1c", "scene_api.js"), "utf8");
+  for (const helper of ["reveal", "said", "drift", "enter", "stroke", "wash", "shape", "ellipse", "circle", "rect", "text"]) {
+    assert.ok(new RegExp(`\\b${helper}\\b`).test(api.slice(api.lastIndexOf("return {"))), `the toolkit does not export ${helper}`);
+    assert.ok(template.includes(`s.${helper}(`), `the starter scene does not document s.${helper}()`);
+  }
+  const code = (template + api).split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
+  assert.ok(!/Math\.random|Date\.now/.test(code), "the toolkit and the starter are pure functions of time");
+});
