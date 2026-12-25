@@ -139,3 +139,66 @@ test("MP-1: Mode 1B audio stays locked to the picture across cuts", RENDER, asyn
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("MP-8: fps comes from the CLI, then video.json; NTSC rates are exact; invalid values are rejected", RENDER, async () => {
+  const { parseFps, resolveFps } = await import("../engine/project.mjs");
+  const { buildSceneHtml } = await import("../engine/renderer.mjs");
+  const { LOOKS, SIZES } = await import("../engine/presets.mjs");
+  assert.deepEqual(parseFps("23.976"), { value: 24000 / 1001, arg: "24000/1001" });
+  assert.deepEqual(parseFps(24), { value: 24, arg: "24" });
+  assert.equal(parseFps("30000/1001").arg, "30000/1001");
+  assert.equal(resolveFps(undefined, 24).arg, "24");
+  assert.equal(resolveFps("60", 24).arg, "60");
+  assert.equal(resolveFps(undefined, undefined).arg, "30");
+  for (const bad of ["abc", "0", "-5", "1000", "30fps"]) assert.throws(() => parseFps(bad), /Invalid fps/);
+
+  const hud = await buildSceneHtml({ id: "h", layout: "hero", headline: "HUD", hud: "frame-counter" }, LOOKS.midnight, SIZES["16:9"], 1.0, 2.0, [], process.cwd(), { fps: 24 });
+  assert.match(hud, /FRAME 0024 \/ 0048/);
+
+  const dir = tmpDir("fps");
+  try {
+    writeProject(dir, { title: "Fps", look: "studio", size: "1:1", fps: 24 }, [{ layout: "hero", headline: "fps", durationSec: 0.5 }]);
+    let res = runCli(["render", dir, "--no-tts"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(probe(path.join(dir, "out", "final.mp4")).video.avg_frame_rate, "24/1", "video.json fps is honored");
+    res = runCli(["render", dir, "--no-tts", "--fps", "23.976"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(probe(path.join(dir, "out", "final.mp4")).video.avg_frame_rate, "24000/1001");
+    res = runCli(["render", dir, "--no-tts", "--fps", "abc"]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /Invalid fps 'abc'/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("MP-9: --format and --transparent combinations produce what they say or fail clearly", RENDER, () => {
+  const dir = tmpDir("formats");
+  try {
+    writeProject(dir, { title: "Fmt", look: "midnight", size: "1:1" }, [{ layout: "hero", badge: "EDGE", headline: "formats", durationSec: 0.4 }]);
+    const out = (name) => path.join(dir, "out", name);
+
+    let res = runCli(["render", dir, "--no-tts", "--format", "mov"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(fs.existsSync(out("final.mov")), "--format mov writes final.mov");
+    assert.equal(probe(out("final.mov")).video.codec_name, "h264");
+
+    res = runCli(["render", dir, "--no-tts", "--transparent"]);
+    assert.equal(res.status, 1, "--transparent without --format mov must fail");
+    assert.match(res.stderr, /--format mov/);
+
+    res = runCli(["render", dir, "--no-tts", "--transparent", "--format", "mov"]);
+    assert.equal(res.status, 0, res.stderr);
+    const alpha = probe(out("final.mov")).video;
+    assert.equal(alpha.codec_name, "prores");
+    assert.match(alpha.pix_fmt, /^yuva/);
+
+    res = runCli(["render", dir, "--no-tts", "--transparent", "--format", "gif"]);
+    assert.equal(res.status, 1);
+    res = runCli(["render", dir, "--no-tts", "--format", "avi"]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /Unsupported format 'avi'/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

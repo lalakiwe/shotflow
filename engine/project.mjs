@@ -54,3 +54,49 @@ export function loadProject(projectDir) {
   const scenes = normalizeScenes(JSON.parse(fs.readFileSync(scenesJsonPath, "utf8")));
   return { config, scenes };
 }
+
+const NTSC_RATES = new Map([
+  ["23.976", [24000, 1001]],
+  ["23.98", [24000, 1001]],
+  ["29.97", [30000, 1001]],
+  ["59.94", [60000, 1001]],
+]);
+
+function gcd(a, b) {
+  return b === 0 ? a : gcd(b, a % b);
+}
+
+/**
+ * Parses a frame rate from the CLI or video.json.
+ * Accepts integers, decimals, "num/den" rationals, and the NTSC shorthands (23.976 -> 24000/1001).
+ * Returns `{ value, arg }` where `arg` is the exact rational string to hand to FFmpeg.
+ */
+export function parseFps(input) {
+  const raw = String(input ?? "").trim();
+  let num;
+  let den;
+  if (NTSC_RATES.has(raw)) {
+    [num, den] = NTSC_RATES.get(raw);
+  } else if (/^\d+\/\d+$/.test(raw)) {
+    [num, den] = raw.split("/").map(Number);
+  } else if (/^\d+(\.\d+)?$/.test(raw)) {
+    num = Math.round(Number(raw) * 1000);
+    den = 1000;
+  } else {
+    throw new Error(`Invalid fps '${raw}'. Use a number such as 24, 30, 60, 23.976 or a rational such as 30000/1001.`);
+  }
+  const value = num / den;
+  if (!Number.isFinite(value) || value < 1 || value > 240) {
+    throw new Error(`Invalid fps '${raw}'. Supported range is 1 to 240.`);
+  }
+  const g = gcd(num, den);
+  num /= g;
+  den /= g;
+  return { value, arg: den === 1 ? String(num) : `${num}/${den}` };
+}
+
+/** CLI value wins, then video.json, then 30. */
+export function resolveFps(cliFps, configFps) {
+  const chosen = cliFps !== undefined && cliFps !== null && cliFps !== "" ? cliFps : configFps ?? 30;
+  return parseFps(chosen);
+}

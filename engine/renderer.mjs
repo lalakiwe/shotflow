@@ -3,7 +3,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
 import { LOOKS, SIZES } from "./presets.mjs";
-import { loadProject } from "./project.mjs";
+import { loadProject, resolveFps } from "./project.mjs";
 import { COLOR_VF, FASTSTART, h264Args } from "./encode.mjs";
 import { buildAudioMaster } from "./audio.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
@@ -160,8 +160,9 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
 
   let hudHtml = "";
   if (hudType && !transparent) {
-    const frameNum = Math.round(currentSec * 30);
-    const totalF = Math.max(1, Math.round(durationSec * 30));
+    const hudFps = Number(renderOpts.fps) > 0 ? Number(renderOpts.fps) : 30;
+    const frameNum = Math.round(currentSec * hudFps);
+    const totalF = Math.max(1, Math.round(durationSec * hudFps));
     if (hudType === "frame-counter") {
       hudHtml = `<div class="sf-hud">FRAME ${String(frameNum).padStart(4, "0")} / ${String(totalF).padStart(4, "0")}</div>`;
     } else if (hudType === "stitch-line") {
@@ -309,8 +310,15 @@ export async function renderProject(projectDir, opts = {}) {
 
   const outFormat = opts.format || "mp4";
   const transparent = Boolean(opts.transparent);
+  if (!["mp4", "mov", "gif"].includes(outFormat)) {
+    throw new Error(`Unsupported format '${outFormat}'. Use mp4, mov, or gif.`);
+  }
+  if (transparent && outFormat !== "mov") {
+    throw new Error("--transparent needs an alpha-capable file: use --format mov (ProRes 4444). MP4/H.264 and this GIF export cannot carry transparency.");
+  }
   const look = LOOKS[config.look] || LOOKS.midnight;
-  const fps = opts.fps || config.fps || 30;
+  const fpsInfo = resolveFps(opts.fps, config.fps);
+  const fps = fpsInfo.value;
   const outDir = path.join(projectDir, "out");
   const tmpDir = path.join(projectDir, ".shotflow_build");
   fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -352,7 +360,7 @@ export async function renderProject(projectDir, opts = {}) {
     let frameCursor = 0;
     const coverPath = path.join(outDir, "cover.png");
     const frameExt = transparent ? "png" : "jpg";
-    const clipExt = transparent && outFormat === "mov" ? "mov" : "mp4";
+    const clipExt = outFormat === "mov" ? "mov" : "mp4";
     const fontAssets = loadCachedFontCss(config.googleFonts || []);
     const projectVariation = readProjectVariation(projectDir);
     let roughScriptCache = null;
@@ -385,6 +393,7 @@ export async function renderProject(projectDir, opts = {}) {
           const currentSec = f / fps;
           const html = await buildSceneHtml(scene, look, sizeCfg, currentSec, durationSec, cues, projectDir, {
             transparent,
+            fps,
             googleFonts: config.googleFonts || [],
             variation: projectVariation,
             assetCache,
@@ -426,12 +435,12 @@ export async function renderProject(projectDir, opts = {}) {
 
         const clipPath = path.join(tmpDir, `${scene.id}.${clipExt}`);
         const videoCodec =
-          transparent && outFormat === "mov"
+          transparent
             ? ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"]
             : ["-vf", COLOR_VF, ...h264Args({ fps })];
         execFileSync(
           "ffmpeg",
-          ["-y", "-v", "error", "-framerate", String(fps), "-i", path.join(framesDir, `f_%05d.${frameExt}`), ...videoCodec, "-an", clipPath],
+          ["-y", "-v", "error", "-framerate", fpsInfo.arg, "-i", path.join(framesDir, `f_%05d.${frameExt}`), ...videoCodec, "-an", clipPath],
           { env: ENV_WITH_PATH }
         );
         concatLines.push(`file '${clipPath.replaceAll("'", "'\\''")}'`);
