@@ -3,13 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { ENV_WITH_PATH } from "./env.mjs";
 
 const require = createRequire(import.meta.url);
-
-const ENV_WITH_PATH = {
-  ...process.env,
-  PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.HOME}/.shotflow-venv/bin:${process.env.PATH || ""}`,
-};
 
 export const FONT_CACHE_DIR = process.env.SHOTFLOW_FONT_CACHE || path.join(os.homedir(), ".shotflow-cache", "fonts");
 

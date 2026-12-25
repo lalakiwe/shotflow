@@ -1,9 +1,15 @@
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 
+/** Same lookup order as scripts/setup.sh: Homebrew, /usr/local, then the ShotFlow virtualenv (SHOTFLOW_VENV_DIR or ~/.shotflow-venv). */
+export function buildToolPath(env = process.env) {
+  const venv = env.SHOTFLOW_VENV_DIR || `${env.HOME}/.shotflow-venv`;
+  return `/opt/homebrew/bin:/usr/local/bin:${venv}/bin:${env.PATH || ""}`;
+}
+
 export const ENV_WITH_PATH = {
   ...process.env,
-  PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.HOME}/.shotflow-venv/bin:${process.env.PATH || ""}`,
+  PATH: buildToolPath(),
 };
 
 export function which(cmd) {

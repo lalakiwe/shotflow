@@ -136,3 +136,21 @@ test("DX-4: the copied agent skill contains a working CLI", async () => {
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("CQ-2: one tool PATH definition that honors SHOTFLOW_VENV_DIR", async () => {
+  const { buildToolPath } = await import("../engine/env.mjs");
+  assert.match(buildToolPath({ HOME: "/home/u", PATH: "/bin" }), /:\/home\/u\/\.shotflow-venv\/bin:\/bin$/);
+  assert.match(buildToolPath({ HOME: "/home/u", PATH: "/bin", SHOTFLOW_VENV_DIR: "/opt/venv" }), /:\/opt\/venv\/bin:\/bin$/);
+  const sources = [...fs.readdirSync(path.join(ROOT, "engine")).map((f) => path.join("engine", f)), ...fs.readdirSync(path.join(ROOT, "scripts")).map((f) => path.join("scripts", f))].filter((f) => f.endsWith(".mjs"));
+  const definers = sources.filter((f) => /const ENV_WITH_PATH\s*=/.test(fs.readFileSync(path.join(ROOT, f), "utf8")));
+  assert.deepEqual(definers, [path.join("engine", "env.mjs")]);
+});
+
+test("RL-6: the Blender time limit scales with the job and can be overridden", async () => {
+  const { blenderTimeoutMs } = await import("../engine/blender.mjs");
+  assert.equal(blenderTimeoutMs({ totalFrames: 100 }, "draft"), 600_000, "never under 10 minutes");
+  assert.equal(blenderTimeoutMs({ totalFrames: 481 }, "final"), 481 * 30 * 1000);
+  assert.equal(blenderTimeoutMs({ totalFrames: 481 }, "final", "120"), 120_000);
+  const help = execFileSync(process.execPath, [CLI, "--help"], { encoding: "utf8" });
+  assert.match(help, /blender render <dir> .*--timeout/);
+});

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { findChrome, loadPlaywright } from "./env.mjs";
+import { ENV_WITH_PATH, findChrome, loadPlaywright } from "./env.mjs";
 import { SIZES } from "./presets.mjs";
 import { COLOR_VF, h264Args } from "./encode.mjs";
 import { createFrameGrabber, openFramePipe } from "./framepipe.mjs";
@@ -674,7 +674,7 @@ export async function prepareLayersProject(inputPath, outDir, options = {}) {
   } else if (process.platform === "darwin" && fs.existsSync(SEGMENT_SWIFT)) {
     const swiftArgs = [SEGMENT_SWIFT, path.resolve(inputPath), masksDir, "--json"];
     if (options.splitInstances) swiftArgs.push("--split-instances");
-    const raw = execFileSync("swift", swiftArgs, { encoding: "utf8" });
+    const raw = execFileSync("swift", swiftArgs, { encoding: "utf8", env: ENV_WITH_PATH });
     const parsed = JSON.parse(raw);
     for (const item of parsed) {
       maskMap.set(item.stem, item);

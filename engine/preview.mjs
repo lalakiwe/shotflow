@@ -18,12 +18,8 @@ import { writeMusicWav } from "./music.mjs";
 import { COLOR_VF, FASTSTART, h264Args, muxDuration } from "./encode.mjs";
 import { loudnormFilter, measureLoudness, mixWithBgm } from "./audio.mjs";
 import { safeJson } from "./html.mjs";
+import { ENV_WITH_PATH } from "./env.mjs";
 import { toSafeId } from "./project.mjs";
-
-const ENV_WITH_PATH = {
-  ...process.env,
-  PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.HOME}/.shotflow-venv/bin:${process.env.PATH || ""}`,
-};
 
 function esc(s = "") {
   return String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");

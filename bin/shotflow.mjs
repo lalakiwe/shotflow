@@ -27,7 +27,7 @@ Usage:
   shotflow init <dir> [--format product-launch|narrated-explainer|vertical-short] [--look midnight|studio|editorial|blueprint] [--size 16:9|9:16|4:5|1:1] [--lang en|zh-TW] [--force]
   shotflow capture <url> --out <dir>
   shotflow record <url> --out <dir> [--steps steps.json] [--duration 6]
-  shotflow render <dir> [--size 16:9|9:16|4:5|1:1] [--format mp4|gif|mov] [--transparent] [--fps 30] [--voice <edge-tts-voice>] [--no-tts] [--no-lufs] [--quiet] [--keep-temp]
+  shotflow render <dir> [--size 16:9|9:16|4:5|1:1] [--format mp4|gif|mov] [--transparent] [--fps 30] [--voice <edge-tts-voice>] [--no-tts] [--no-lufs] [--quiet] [--keep-temp] [--gif-width <px>] [--gif-fps <n>]
   shotflow music [--style <21-styles>] [--sfx digital|organico|cinematico|minimo|juguete] [--duration 20] [--seed 1024] [--out bgm.wav]
   shotflow beats <audio-file> [--count 8] [--min-gap 1.2] [--out beats.json]
   shotflow vary [--catalog items.json] [--variants 3] [--sensitive] [--prefer musica=tranquila,colores=claro] [--seed 2026] [--out variations.json] [--batch-out <dir>] [--options]
@@ -42,7 +42,7 @@ Usage:
   shotflow export-backend <dir> --backend remotion|hyperframes [--out <dir>]
   shotflow style-gallery [--out <html-or-dir>] [--style <kit-id>] [--aspect 9:16|1:1|16:9] [--from-spec <beats.json>] [--title <title>] [--duration 6] [--render] [--voice <tts-voice>] [--music <style>] [--no-tts] [--fps 24]
   shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--music <style>] [--no-tts]
-  shotflow blender render <dir> [--draft|--final] [--export-glb]
+  shotflow blender render <dir> [--draft|--final] [--export-glb] [--timeout <seconds>]
   shotflow check <video.mp4> [--lufs] [--strict-lufs] [--json] [--contact-sheet <out.jpg>] [--triplets <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
   shotflow doctor [--json]
   shotflow --help
@@ -160,6 +160,8 @@ async function main() {
         "no-lufs": { type: "boolean", default: false },
         quiet: { type: "boolean", default: false },
         "keep-temp": { type: "boolean", default: false },
+        "gif-width": { type: "string" },
+        "gif-fps": { type: "string" },
         "t0-cover": { type: "boolean", default: false },
       },
     });
@@ -175,6 +177,8 @@ async function main() {
       t0Cover: values["t0-cover"],
       quiet: values.quiet,
       keepTemp: values["keep-temp"],
+      gifWidth: values["gif-width"],
+      gifFps: values["gif-fps"],
       chromePath: findChrome(),
     });
     console.log(`Rendered successfully:\n  Output:   ${out.videoPath}\n  Subtitles:${out.srtPath}\n  Cover:    ${out.coverPath}\n  Manifest: ${out.manifestPath}`);
@@ -576,6 +580,7 @@ async function main() {
           draft: { type: "boolean", default: false },
           final: { type: "boolean", default: false },
           "export-glb": { type: "boolean", default: false },
+          timeout: { type: "string" },
         },
       });
       const dir = positionals[0] || ".";
@@ -583,6 +588,7 @@ async function main() {
       const res = renderBlenderProject(dir, {
         mode,
         exportGlb: values["export-glb"],
+        timeoutSec: values.timeout,
       });
       console.log(JSON.stringify(res, null, 2));
       return;
