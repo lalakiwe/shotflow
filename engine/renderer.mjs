@@ -6,6 +6,7 @@ import { LOOKS, SIZES } from "./presets.mjs";
 import { loadProject, resolveFps } from "./project.mjs";
 import { COLOR_VF, FASTSTART, h264Args } from "./encode.mjs";
 import { buildAudioMaster } from "./audio.mjs";
+import { pickTextColor } from "./color.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
 import { buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
 import {
@@ -298,7 +299,7 @@ ${fontAssets.headLinks}
   .feature-img { max-width: ${isVertical ? "100%" : "48%"}; border-radius: 18px; border: 1px solid ${look.surfaceBorder}; box-shadow: 0 20px 50px rgba(0,0,0,0.4); }
   .cta-pill {
     margin-top: 12px; padding: 18px 42px; border-radius: 999px; font-size: 28px; font-weight: 800;
-    background: linear-gradient(135deg, ${look.accent}, ${look.accent2}); color: ${look.id === "midnight" || look.id === "blueprint" ? "#0b1120" : "#ffffff"};
+    background: linear-gradient(135deg, ${look.accent}, ${look.accent2}); color: ${pickTextColor([look.accent, look.accent2])};
   }
   .progress { position: fixed; bottom: 0; left: 0; height: 6px; width: ${progressPct}%; background: linear-gradient(90deg, ${look.accent}, ${look.accent2}); display: ${transparent ? "none" : "block"}; }
 </style>

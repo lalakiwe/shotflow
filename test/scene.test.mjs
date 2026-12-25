@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { buildSceneHtml } from "../engine/renderer.mjs";
 import { LOOKS, SIZES } from "../engine/presets.mjs";
 import { estimateWordTimings } from "../engine/tts.mjs";
+import { contrastRatio } from "../engine/color.mjs";
 
 const html = (scene, t, dur, cues = [], opts = {}) => buildSceneHtml(scene, LOOKS.midnight, SIZES["16:9"], t, dur, cues, process.cwd(), opts);
 const opacities = (page, cls) => [...page.matchAll(new RegExp(`class="${cls}[^"]*" style="opacity:([\\d.]+)`, "g"))].map((m) => Number(m[1]));
@@ -39,4 +40,16 @@ test("MP-7: a reveal triggered by the last spoken word still gets at least one s
   // Early triggers are not moved.
   const early = opacities(await html(scene, 0.2, dur, cues), "code-line");
   assert.equal(early[0], 0, "the first line still waits for its word");
+});
+
+test("MP-14: CTA pill text keeps WCAG AA contrast on every look", async () => {
+  for (const look of Object.values(LOOKS)) {
+    const page = await buildSceneHtml({ id: "x", layout: "cta", headline: "h", ctaPill: "Go" }, look, SIZES["16:9"], 2, 3, [], process.cwd(), {});
+    const css = page.match(/\.cta-pill \{[^}]*\}/)[0];
+    const color = css.match(/;\s*color:\s*(#[0-9a-fA-F]{6})/)[1];
+    for (const bg of [look.accent, look.accent2]) {
+      const ratio = contrastRatio(color, bg);
+      assert.ok(ratio >= 4.5, `${look.name}: CTA text ${color} on ${bg} is ${ratio.toFixed(2)}:1`);
+    }
+  }
 });
