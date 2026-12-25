@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { ENV_WITH_PATH, which } from "./env.mjs";
 
@@ -70,6 +70,109 @@ export function estimateWordTimings(text, durationSec) {
     cursor += span;
     return item;
   });
+}
+
+/** Voiced stretches of a narration recording as `[{ startSec, endSec }]`, found from its silences. */
+export function detectSpeechSegments(audioPath, { noiseDb = -38, minSilenceSec = 0.15 } = {}) {
+  const run = spawnSync(
+    "ffmpeg",
+    ["-hide_banner", "-nostats", "-i", audioPath, "-af", `silencedetect=noise=${noiseDb}dB:d=${minSilenceSec}`, "-f", "null", "-"],
+    { encoding: "utf8", env: ENV_WITH_PATH, maxBuffer: 16 * 1024 * 1024 }
+  );
+  if (run.error || run.status !== 0) return [];
+  const total = probeAudioDuration(audioPath);
+  const silences = [];
+  let open = null;
+  for (const m of (run.stderr || "").matchAll(/silence_(start|end):\s*(-?[\d.]+)/g)) {
+    if (m[1] === "start") open = Math.max(0, Number(m[2]));
+    else if (open !== null) {
+      silences.push([open, Math.min(total, Number(m[2]))]);
+      open = null;
+    }
+  }
+  if (open !== null) silences.push([open, total]);
+  const segments = [];
+  let cursor = 0;
+  for (const [from, to] of silences) {
+    if (from - cursor > 0.03) segments.push({ startSec: Number(cursor.toFixed(3)), endSec: Number(from.toFixed(3)) });
+    cursor = to;
+  }
+  if (total - cursor > 0.03) segments.push({ startSec: Number(cursor.toFixed(3)), endSec: Number(total.toFixed(3)) });
+  return segments;
+}
+
+const SENTENCE_END = /[.!?。！？]["'”’)\]]*$/;
+const CLAUSE_END = /[,;:，、；：]["'”’)\]]*$/;
+
+/**
+ * Word timings for engines that return none (piper, macOS say), anchored on the pauses in the recording:
+ * each sentence is placed between the pauses that surround it (the longest pauses are taken as sentence
+ * breaks), clauses are placed on comma pauses when their counts match, and words share the voiced time
+ * in between by length. Falls back to the plain estimate when there are no segments.
+ */
+export function alignWordTimings(text, segments, durationSec) {
+  const base = estimateWordTimings(text, durationSec);
+  const segs = (segments || []).filter((s) => s.endSec > s.startSec);
+  if (base.length === 0 || segs.length === 0) return base;
+  const words = base.map((c) => c.word);
+
+  // Spread `list` over the voiced time of `spans`, by word length, never placing a word inside a pause.
+  const spread = (list, spans) => {
+    const voiced = spans.reduce((n, s) => n + (s.endSec - s.startSec), 0);
+    const chars = list.reduce((n, w) => n + w.length, 0) || 1;
+    const toTime = (offset) => {
+      let left = offset;
+      for (const s of spans) {
+        const len = s.endSec - s.startSec;
+        if (left <= len + 1e-9) return s.startSec + Math.min(len, left);
+        left -= len;
+      }
+      return spans.at(-1).endSec;
+    };
+    let done = 0;
+    return list.map((word) => {
+      const from = (done / chars) * voiced;
+      done += word.length;
+      const to = (done / chars) * voiced;
+      // A word that begins exactly at a pause starts after it.
+      return { word, startSec: Number(toTime(from + 1e-6).toFixed(3)), endSec: Number(toTime(to).toFixed(3)) };
+    });
+  };
+  const groupBy = (list, isEnd) => {
+    const groups = [];
+    let current = [];
+    for (const w of list) {
+      current.push(w);
+      if (isEnd.test(w)) {
+        groups.push(current);
+        current = [];
+      }
+    }
+    if (current.length) groups.push(current);
+    return groups;
+  };
+
+  const sentences = groupBy(words, SENTENCE_END);
+  const gaps = segs.slice(1).map((s, i) => ({ after: i, length: s.startSec - segs[i].endSec }));
+  if (sentences.length - 1 > gaps.length) return spread(words, segs);
+  const breaks = gaps
+    .slice()
+    .sort((x, y) => y.length - x.length)
+    .slice(0, sentences.length - 1)
+    .map((g) => g.after)
+    .sort((x, y) => x - y);
+
+  const out = [];
+  let from = 0;
+  sentences.forEach((sentence, k) => {
+    const to = k < breaks.length ? breaks[k] + 1 : segs.length;
+    const spans = segs.slice(from, to);
+    from = to;
+    const clauses = groupBy(sentence, CLAUSE_END);
+    if (clauses.length === spans.length && clauses.length > 1) clauses.forEach((clause, i) => out.push(...spread(clause, [spans[i]])));
+    else out.push(...spread(sentence, spans));
+  });
+  return out;
 }
 
 /**
@@ -429,7 +532,7 @@ const RUNNERS = {
     const speechSec = probeAudioDuration(mp3Path);
     assertPlausibleSpeech(text, speechSec, attempt.voice);
     const durationSec = speechSec + 0.45;
-    return { durationSec, cues: estimateWordTimings(text, durationSec), voiceUsed: attempt.voice };
+    return { durationSec, cues: alignWordTimings(text, detectSpeechSegments(mp3Path), durationSec), cueSource: "pauses", voiceUsed: attempt.voice };
   },
 
   "edge-tts"({ attempt, text, pace, mp3Path, vttPath, textPath }) {
@@ -495,7 +598,7 @@ const RUNNERS = {
       throw err;
     }
     const durationSec = speechSec + 0.45;
-    return { durationSec, cues: estimateWordTimings(text, durationSec), voiceUsed: sayVoice };
+    return { durationSec, cues: alignWordTimings(text, detectSpeechSegments(mp3Path), durationSec), cueSource: "pauses", voiceUsed: sayVoice };
   },
 };
 

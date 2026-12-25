@@ -477,7 +477,9 @@ export async function renderProject(projectDir, opts = {}) {
       const totalFrames = Math.max(1, Math.round(tts.durationSec * fps));
       const snappedDurationSec = totalFrames / fps;
       const wordTimed = tts.engine === "edge-tts" && tts.cues.length > 1;
-      const timing = tts.engine === "silent" ? "none" : wordTimed ? "word" : "estimated";
+      // "word": exact word times from the engine; "pauses": words placed between the pauses of the recording;
+      // "estimated": spread over the clip by length.
+      const timing = tts.engine === "silent" ? "none" : wordTimed ? "word" : tts.cueSource === "pauses" ? "pauses" : "estimated";
       log(`[tts] ${scene.id}: ${tts.engine}${tts.voiceUsed ? ` (${tts.voiceUsed})` : ""}${tts.cached ? ", cached" : ""}, ${snappedDurationSec.toFixed(2)}s, ${totalFrames} frames, cue timing: ${timing}`);
       for (const notice of tts.notices || []) ttsNotices.add(notice);
       return { scene, ...tts, durationSec: snappedDurationSec, totalFrames, timing };

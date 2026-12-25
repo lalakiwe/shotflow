@@ -211,3 +211,46 @@ test("UR-1: the skill and setup tell agents to narrate with the piper high voice
   assert.match(setup, /piper\.download_voices "\$PIPER_VOICE"/);
   assert.match(setup, /PIPER_VOICE="en_US-lessac-high"/);
 });
+
+test("FU-6-5: estimated word timings follow the pauses in the recording instead of spreading words over the whole clip", async () => {
+  const { alignWordTimings, detectSpeechSegments, estimateWordTimings } = await import("../engine/tts.mjs");
+  const { execFileSync } = await import("node:child_process");
+  const text = "Meet My Product. We rebuilt the entire workflow from the ground up, so you can ship faster.";
+  const at = (cues, word) => cues.find((c) => c.word === word);
+
+  // Two sentences, one pause between them and a comma pause inside the second (piper: 0.3 s after each sentence).
+  const speech = [{ startSec: 0.04, endSec: 1.08 }, { startSec: 1.51, endSec: 3.9 }, { startSec: 4.08, endSec: 5.21 }];
+  const cues = alignWordTimings(text, speech, 5.83);
+  assert.equal(cues.length, text.split(" ").length);
+  assert.ok(Math.abs(at(cues, "Meet").startSec - 0.04) < 0.01);
+  assert.ok(Math.abs(at(cues, "Product.").endSec - 1.08) < 0.01, "the first sentence ends when its speech ends");
+  assert.ok(Math.abs(at(cues, "We").startSec - 1.51) < 0.01, "the second sentence starts after the pause");
+  assert.ok(Math.abs(at(cues, "up,").endSec - 3.9) < 0.01, "a clause ends at its comma pause");
+  assert.ok(Math.abs(at(cues, "so").startSec - 4.08) < 0.01);
+  assert.ok(Math.abs(at(cues, "faster.").endSec - 5.21) < 0.01, "the last word ends with the speech, not with the padded clip");
+  for (let i = 1; i < cues.length; i++) assert.ok(cues[i].startSec >= cues[i - 1].endSec - 1e-6, "words do not overlap");
+  // The plain estimate, for contrast, starts the second sentence during the first one's pause or earlier.
+  assert.ok(estimateWordTimings(text, 5.83).find((c) => c.word === "We").startSec < 1.3);
+
+  // Pauses that do not match the sentences: stay inside the spoken span, proportionally.
+  const one = alignWordTimings(text, [{ startSec: 0.2, endSec: 5.0 }], 5.83);
+  assert.ok(Math.abs(one[0].startSec - 0.2) < 0.01 && Math.abs(one.at(-1).endSec - 5.0) < 0.01);
+  // No usable segments: same as the plain estimate.
+  assert.deepEqual(alignWordTimings(text, [], 5.83), estimateWordTimings(text, 5.83));
+  // More pauses than sentence breaks: the longest ones are the sentence breaks.
+  const extra = alignWordTimings("One two three. Four five six.", [{ startSec: 0, endSec: 0.5 }, { startSec: 0.6, endSec: 1.0 }, { startSec: 1.5, endSec: 2.4 }], 3);
+  assert.ok(Math.abs(at(extra, "three.").endSec - 1.0) < 0.01 && Math.abs(at(extra, "Four").startSec - 1.5) < 0.01);
+
+  // Segments are measured from the audio itself.
+  const dir = tmpDir("segments");
+  try {
+    const wav = path.join(dir, "speech.wav");
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=200:duration=4", "-af", "volume='if(between(t,0.3,1.1)+between(t,1.6,3.5),1,0)':eval=frame", wav]);
+    const found = detectSpeechSegments(wav);
+    assert.equal(found.length, 2, JSON.stringify(found));
+    assert.ok(Math.abs(found[0].startSec - 0.3) < 0.05 && Math.abs(found[0].endSec - 1.1) < 0.05, JSON.stringify(found));
+    assert.ok(Math.abs(found[1].startSec - 1.6) < 0.05 && Math.abs(found[1].endSec - 3.5) < 0.05, JSON.stringify(found));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
