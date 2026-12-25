@@ -78,3 +78,11 @@ test("DX-2: doctor probes for real, separates required from optional, and setup 
     execFileSync("bash", [path.join(ROOT, "scripts", "setup.sh"), "--check"], { cwd: ROOT, stdio: "pipe" });
   }
 });
+
+test("TS-2: tests do not depend on the working directory", () => {
+  for (const file of fs.readdirSync(path.join(ROOT, "test")).filter((f) => f.endsWith(".test.mjs"))) {
+    const src = fs.readFileSync(path.join(ROOT, "test", file), "utf8");
+    assert.doesNotMatch(src, /\[\s*"bin\/shotflow\.mjs"/, `${file} invokes the CLI through a cwd-relative path`);
+    assert.doesNotMatch(src, /path\.resolve\("\."\)/, `${file} resolves paths against the cwd`);
+  }
+});

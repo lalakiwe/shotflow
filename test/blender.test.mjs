@@ -52,11 +52,12 @@ test("initBlenderProject scaffolds Audio-First timeline, valid Python bpy script
 });
 
 test("CLI --help lists blender and --triplets, and doctor prints blender status", () => {
-  const help = execFileSync("node", ["bin/shotflow.mjs", "--help"], { encoding: "utf8" });
+  const cli = path.resolve(import.meta.dirname, "../bin/shotflow.mjs");
+  const help = execFileSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
   assert.match(help, /shotflow blender init/);
   assert.match(help, /shotflow blender render/);
   assert.match(help, /--triplets/);
 
-  const doc = execFileSync("node", ["bin/shotflow.mjs", "doctor"], { encoding: "utf8" });
+  const doc = execFileSync(process.execPath, [cli, "doctor"], { encoding: "utf8" });
   assert.match(doc, /blender/);
 });

@@ -338,8 +338,7 @@ test("buildMode1CStyleGalleryHtml generates self-contained 35-style Mode 1C HTML
     assert.equal(qc.tripletsPath, tripletsJpg);
     assert.ok(Array.isArray(qc.actionableIssues));
 
-    const helpOut = execFileSync("node", ["bin/shotflow.mjs", "--help"], {
-      cwd: path.resolve("."),
+    const helpOut = execFileSync(process.execPath, [path.resolve(import.meta.dirname, "../bin/shotflow.mjs"), "--help"], {
       encoding: "utf8",
     });
     assert.match(helpOut, /style-gallery/);
