@@ -189,16 +189,48 @@ export function checkVideo(videoPath, opts = {}) {
   const vStream = (probe.streams || []).find((s) => s.codec_type === "video");
   const aStream = (probe.streams || []).find((s) => s.codec_type === "audio");
 
-  const [num, den] = (vStream?.r_frame_rate || "30/1").split("/").map(Number);
-  const fps = den ? Number((num / den).toFixed(2)) : 30;
+  const ratio = (value) => {
+    const [n, d] = String(value || "").split("/").map(Number);
+    return d ? n / d : NaN;
+  };
+  const nominalFps = ratio(vStream?.r_frame_rate);
+  const averageFps = ratio(vStream?.avg_frame_rate);
+  const fps = Number.isFinite(nominalFps) ? Number(nominalFps.toFixed(2)) : 30;
+  // A constant-frame-rate file has matching nominal and average rates; a gap of more than 1% means frames are unevenly spaced.
+  const variableFrameRate =
+    Number.isFinite(nominalFps) && Number.isFinite(averageFps) && averageFps > 0 && Math.abs(nominalFps - averageFps) / nominalFps > 0.01;
   const durationSec = Number(Number.parseFloat(probe.format?.duration || "0").toFixed(2));
+
+  // Stream ends (start + duration): audio and video should finish together.
+  const streamEnd = (st) => {
+    const d = Number.parseFloat(st?.duration);
+    return Number.isFinite(d) ? d + (Number.parseFloat(st?.start_time) || 0) : null;
+  };
+  const videoEndSec = streamEnd(vStream);
+  const audioEndSec = streamEnd(aStream);
+  const audioMinusVideoSec = videoEndSec !== null && audioEndSec !== null ? Number((audioEndSec - videoEndSec).toFixed(3)) : null;
+
+  // Keyframe spacing (seeking and platform transcodes want a keyframe at least every ~2 s).
+  let maxKeyframeIntervalSec = null;
+  if (vStream) {
+    const kf = spawnSync(
+      "ffprobe",
+      ["-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey", "-show_entries", "frame=pts_time", "-of", "csv=p=0", videoPath],
+      { encoding: "utf8", env: ENV_WITH_PATH, maxBuffer: MAX_FFMPEG_BUFFER }
+    );
+    const keys = (kf.stdout || "").split(/\s+/).map((x) => Number.parseFloat(x)).filter((n) => Number.isFinite(n));
+    if (keys.length > 0 && videoEndSec !== null) {
+      const gaps = keys.map((t, i) => (i + 1 < keys.length ? keys[i + 1] : videoEndSec) - t);
+      maxKeyframeIntervalSec = Number(Math.max(...gaps).toFixed(3));
+    }
+  }
 
   const probeErrors = [];
 
   // Black frame + freeze frame detection
   const vfRun = spawnSync(
     "ffmpeg",
-    ["-i", videoPath, "-vf", "blackdetect=d=0.4:pix_th=0.10,freezedetect=n=0.003:d=3.0", "-f", "null", "-"],
+    ["-i", videoPath, "-vf", "blackdetect=d=0.1:pix_th=0.10,freezedetect=n=0.003:d=3.0", "-f", "null", "-"],
     { encoding: "utf8", env: ENV_WITH_PATH, maxBuffer: MAX_FFMPEG_BUFFER }
   );
   if (vfRun.error || vfRun.status !== 0) {
@@ -215,10 +247,11 @@ export function checkVideo(videoPath, opts = {}) {
   let meanVolumeDb = null;
   let maxVolumeDb = null;
   let lufs = null;
+  let silenceSegments = [];
   if (aStream) {
     const afRun = spawnSync(
       "ffmpeg",
-      ["-i", videoPath, "-vn", "-af", "volumedetect", "-f", "null", "-"],
+      ["-i", videoPath, "-vn", "-af", "silencedetect=noise=-50dB:d=0.75,volumedetect", "-f", "null", "-"],
       { encoding: "utf8", env: ENV_WITH_PATH, maxBuffer: MAX_FFMPEG_BUFFER }
     );
     if (afRun.error || afRun.status !== 0) {
@@ -229,7 +262,13 @@ export function checkVideo(videoPath, opts = {}) {
     const maxMatch = afLog.match(/max_volume:\s*([-\d.]+)\s*dB/);
     if (meanMatch) meanVolumeDb = Number(meanMatch[1]);
     if (maxMatch) maxVolumeDb = Number(maxMatch[1]);
-    if (opts.checkLufs) {
+    silenceSegments = parseMatches(afLog, /silence_end:\s*(?<end>[\d.]+)\s*\|\s*silence_duration:\s*(?<duration>[\d.]+)/g).map((m) => ({
+      start: Number((Number(m.end) - Number(m.duration)).toFixed(3)),
+      end: Number(m.end),
+      duration: Number(m.duration),
+    }));
+    // Loudness and true peak are always measured; --strict-lufs only tightens the pass criteria.
+    if (opts.checkLufs !== false) {
       try {
         lufs = measureLufs(videoPath);
       } catch (err) {
@@ -302,8 +341,24 @@ export function checkVideo(videoPath, opts = {}) {
     };
   }
 
+  const TRUE_PEAK_LIMIT_DBFS = -1.0;
+  const truePeakTooHigh = Boolean(lufs && lufs.truePeakDbfs !== null && lufs.truePeakDbfs > TRUE_PEAK_LIMIT_DBFS);
+  const farTooLoud = Boolean(lufs && lufs.integratedLufs !== null && lufs.integratedLufs > -9);
+  const avMismatch = audioMinusVideoSec !== null && Math.abs(audioMinusVideoSec) > 0.1;
+  const pixFmt = vStream?.pix_fmt || null;
+  const isDeliveryCodec = ["h264", "hevc"].includes(vStream?.codec_name);
+  const fullRange = pixFmt === "yuvj420p" || vStream?.color_range === "pc";
+  const badPixFmt = isDeliveryCodec && pixFmt !== null && pixFmt !== "yuv420p" && pixFmt !== "yuvj420p";
+  const missingColorTags = isDeliveryCodec && (!vStream?.color_space || vStream.color_space === "unknown" || !vStream?.color_range || vStream.color_range === "unknown");
+  const longGop = isDeliveryCodec && maxKeyframeIntervalSec !== null && maxKeyframeIntervalSec > 2.5;
+
   const passed =
     Boolean(vStream) &&
+    !variableFrameRate &&
+    !avMismatch &&
+    !truePeakTooHigh &&
+    !farTooLoud &&
+    !badPixFmt &&
     durationSec > 0 &&
     probeErrors.length === 0 &&
     blackSegments.length === 0 &&
@@ -334,6 +389,76 @@ export function checkVideo(videoPath, opts = {}) {
       code: "FREEZE_FRAMES",
       severity: "warn",
       fix: "Add micro-motion or shorten static holds > 3s.",
+    });
+  }
+  if (variableFrameRate) {
+    actionableIssues.push({
+      code: "VFR",
+      severity: "error",
+      fix: `Frame timing is uneven (nominal ${nominalFps.toFixed(3)} fps, average ${averageFps.toFixed(3)} fps). Re-encode at a constant frame rate.`,
+    });
+  }
+  if (avMismatch) {
+    actionableIssues.push({
+      code: "AV_DURATION_MISMATCH",
+      severity: "error",
+      fix: `Audio ends ${audioMinusVideoSec}s ${audioMinusVideoSec > 0 ? "after" : "before"} the video. Pad or trim the audio to the picture length.`,
+    });
+  }
+  if (truePeakTooHigh) {
+    actionableIssues.push({
+      code: "TRUE_PEAK",
+      severity: "error",
+      fix: `True peak ${lufs.truePeakDbfs} dBFS exceeds ${TRUE_PEAK_LIMIT_DBFS} dBTP; lower the gain or limit before encoding.`,
+    });
+  }
+  if (farTooLoud) {
+    actionableIssues.push({
+      code: "LUFS_TOO_LOUD",
+      severity: "error",
+      fix: `Integrated loudness ${lufs.integratedLufs} LUFS is far above the -14 LUFS target.`,
+    });
+  }
+  if (badPixFmt) {
+    actionableIssues.push({
+      code: "PIX_FMT",
+      severity: "error",
+      fix: `Pixel format ${pixFmt} is not widely playable; deliver yuv420p.`,
+    });
+  }
+  if (fullRange) {
+    actionableIssues.push({
+      code: "FULL_RANGE",
+      severity: "warn",
+      fix: "Video is full range; convert to limited range (scale=out_range=tv) for consistent playback.",
+    });
+  }
+  if (missingColorTags) {
+    actionableIssues.push({
+      code: "COLOR_TAGS",
+      severity: "warn",
+      fix: "Color range/matrix are not tagged; players will guess. Tag as tv / bt709.",
+    });
+  }
+  if (longGop) {
+    actionableIssues.push({
+      code: "LONG_GOP",
+      severity: "warn",
+      fix: `Longest keyframe interval is ${maxKeyframeIntervalSec}s; use a GOP of about 2 s (-g 2*fps).`,
+    });
+  }
+  if (silenceSegments.length > 0) {
+    actionableIssues.push({
+      code: "SILENCE_GAP",
+      severity: "warn",
+      fix: `Audio is silent for ${silenceSegments.map((x) => `${x.duration}s at ${x.start}s`).join(", ")}; confirm these pauses are intended.`,
+    });
+  }
+  if (vStream && !aStream) {
+    actionableIssues.push({
+      code: "NO_AUDIO",
+      severity: "warn",
+      fix: "No audio stream; some platforms reject or mishandle video-only uploads.",
     });
   }
   if (audioTooQuiet) {
@@ -378,8 +503,16 @@ export function checkVideo(videoPath, opts = {}) {
       width: vStream?.width || 0,
       height: vStream?.height || 0,
       fps,
+      averageFps: Number.isFinite(averageFps) ? Number(averageFps.toFixed(3)) : null,
+      variableFrameRate,
       durationSec,
+      codec: vStream?.codec_name || null,
+      pixFmt,
+      colorRange: vStream?.color_range || null,
+      colorSpace: vStream?.color_space || null,
+      maxKeyframeIntervalSec,
     },
+    sync: { videoEndSec, audioEndSec, audioMinusVideoSec },
     audio: {
       present: Boolean(aStream),
       meanVolumeDb,
@@ -397,6 +530,7 @@ export function checkVideo(videoPath, opts = {}) {
     issues: {
       blackSegments,
       freezeSegments,
+      silenceSegments,
     },
     probeErrors,
     actionableIssues,

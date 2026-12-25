@@ -1,0 +1,62 @@
+// QC (`shotflow check`) must catch the defects it exists for. Fixtures are generated with FFmpeg.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { checkVideo } from "../engine/check.mjs";
+import { runCli, tmpDir } from "./helpers.mjs";
+
+const ff = (args) => execFileSync("ffmpeg", ["-y", "-v", "error", ...args]);
+const codes = (report) => report.actionableIssues.map((i) => i.code);
+const TAGS = ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"];
+
+test("OB-2: check flags VFR, black flashes, dropouts, A/V length mismatch, clipping, bad pixel formats; passes a clean file", () => {
+  const dir = tmpDir("qc");
+  try {
+    const clean = path.join(dir, "clean.mp4");
+    ff(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-f", "lavfi", "-i", "anoisesrc=color=pink:duration=4:seed=5,volume=0.25",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "60", ...TAGS, "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", clean]);
+    const ok = checkVideo(clean);
+    assert.equal(ok.passed, true, `clean file should pass: ${JSON.stringify(ok.actionableIssues)}`);
+    assert.equal(typeof ok.audio.lufs.integratedLufs, "number", "loudness is always measured");
+    assert.ok(Math.abs(ok.sync.audioMinusVideoSec) < 0.1);
+
+    const vfr = path.join(dir, "vfr.mp4");
+    ff(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=6", "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+      "-vf", "select='not(between(n,20,45))*not(eq(mod(n,7),3))'", "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", ...TAGS, "-c:a", "aac", vfr]);
+    const v = checkVideo(vfr);
+    assert.ok(codes(v).includes("VFR"), `VFR not flagged: ${codes(v)}`);
+    assert.equal(v.passed, false);
+    assert.equal(v.video.variableFrameRate, true);
+
+    const defects = path.join(dir, "defects.mp4");
+    ff(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=6,drawbox=t=fill:c=black:enable='between(t,2,2.35)'",
+      "-f", "lavfi", "-i", "sine=frequency=440:duration=5.2,volume='if(between(t,3,3.8),0,8)':eval=frame",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", ...TAGS, "-c:a", "aac", "-ar", "44100", defects]);
+    const d = checkVideo(defects);
+    for (const code of ["BLACK_FRAMES", "SILENCE_GAP", "AV_DURATION_MISMATCH", "TRUE_PEAK", "LUFS_TOO_LOUD"]) {
+      assert.ok(codes(d).includes(code), `${code} not flagged: ${codes(d)}`);
+    }
+    assert.equal(d.passed, false);
+    const cli = runCli(["check", defects]);
+    assert.equal(cli.status, 2);
+    assert.match(cli.stdout, /Loudness:\s+-?\d+(\.\d+)? LUFS/);
+    assert.match(cli.stdout, /TRUE_PEAK/);
+
+    const odd = path.join(dir, "noaudio_444_10bit.mp4");
+    ff(["-f", "lavfi", "-i", "testsrc2=s=642x362:r=24000/1001:d=3", "-c:v", "libx264", "-pix_fmt", "yuv444p10le", odd]);
+    const o = checkVideo(odd);
+    assert.ok(codes(o).includes("PIX_FMT"), `PIX_FMT not flagged: ${codes(o)}`);
+    assert.ok(codes(o).includes("NO_AUDIO"));
+    assert.ok(codes(o).includes("COLOR_TAGS"));
+    assert.equal(o.passed, false);
+
+    const fullRange = path.join(dir, "full.mp4");
+    ff(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=7", "-c:v", "libx264", "-pix_fmt", "yuvj420p", "-color_range", "pc", "-g", "250", fullRange]);
+    const f = checkVideo(fullRange);
+    assert.ok(codes(f).includes("FULL_RANGE") && codes(f).includes("LONG_GOP"), `got ${codes(f)}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

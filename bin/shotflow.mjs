@@ -610,7 +610,7 @@ async function main() {
       beats: beatsData?.beats || null,
       loudestMomentSec: beatsData?.loudestMomentSec ?? null,
       cutTimes,
-      checkLufs: values.lufs || values["strict-lufs"],
+      checkLufs: true,
       strictLufs: values["strict-lufs"],
     });
     if (values.json) {
@@ -619,12 +619,16 @@ async function main() {
       console.log(`=== ShotFlow QC Report: ${path.basename(videoPath)} ===`);
       console.log(`  Resolution: ${report.video.width}x${report.video.height} @ ${report.video.fps}fps (${report.video.durationSec}s)`);
       console.log(`  Audio:      ${report.audio.present ? `${report.audio.meanVolumeDb} dB mean / ${report.audio.maxVolumeDb} dB max` : "NO AUDIO STREAM"}`);
+      if (report.audio.lufs) console.log(`  Loudness:   ${report.audio.lufs.integratedLufs} LUFS integrated, true peak ${report.audio.lufs.truePeakDbfs} dBFS`);
+      if (report.sync.audioMinusVideoSec !== null) console.log(`  A/V end:    audio ${report.sync.audioMinusVideoSec >= 0 ? "+" : ""}${report.sync.audioMinusVideoSec}s vs video`);
+      console.log(`  Format:     ${report.video.codec} ${report.video.pixFmt}, range ${report.video.colorRange || "untagged"}, matrix ${report.video.colorSpace || "untagged"}, max GOP ${report.video.maxKeyframeIntervalSec ?? "?"}s${report.video.variableFrameRate ? ", VARIABLE FRAME RATE" : ""}`);
       console.log(`  Black:      ${report.issues.blackSegments.length} segments`);
       console.log(`  Freeze:     ${report.issues.freezeSegments.length} segments`);
       if (report.beatAudit) console.log(`  Beats:      aligned=${report.beatAudit.aligned} (max offset ${report.beatAudit.maxOffsetSec}s)`);
       if (report.compliance.issues.length > 0) {
         console.log(`  Compliance: ${report.compliance.issues.join("; ")}`);
       }
+      for (const issue of report.actionableIssues) console.log(`  [${issue.severity}] ${issue.code}: ${issue.fix}`);
       console.log(`  Status:     ${report.passed ? "PASS" : "ISSUES FOUND"}`);
       if (report.contactSheetPath) console.log(`  Sheet:      ${report.contactSheetPath}`);
     }
