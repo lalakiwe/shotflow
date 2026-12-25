@@ -1440,8 +1440,9 @@ export async function exportMode1CVideo(outDir, opts = {}) {
   }
 
   const bgmPath = path.join(audioDir, "bgm.wav");
-  writeMusicWav(bgmPath, { style: musicStyle, durationSec: totalSec, seed: 42 });
-  // Narration + ducked music bed as one track, then two-pass (measured, linear) loudness like Mode 1B.
+  // The bed is generated for the picture length (totalSec is rounded to 10 ms and can be shorter).
+  writeMusicWav(bgmPath, { style: musicStyle, durationSec: videoSec, seed: 42 });
+  // Narration + ducked music bed as one track, then measured, fixed-gain loudness like Mode 1B.
   const mixPath = path.join(audioDir, "mix.wav");
   mixWithBgm(narrationMaster, bgmPath, mixPath, { volume: 0.22, totalSec: videoSec });
   const audioFilter = loudnessFilter(measureLoudness(mixPath));

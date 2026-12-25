@@ -121,31 +121,70 @@ export function loudnessFilter(measured, target = LOUDNESS_TARGET) {
 export const DUCK_GAP_GAIN = 2.5;
 const DUCK_COMPRESSOR = "sidechaincompress=threshold=0.03:ratio=5:attack=15:release=350";
 
+/** Length of the fade that ends a music bed with the video. */
+export const BED_FADE_SEC = 0.5;
+// A bed is played again only when at least this much of it would be heard; a shorter remainder stays silent.
+const MIN_LOOP_TAIL_SEC = 1.0;
+
+function audioDurationSec(file) {
+  const out = execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file], { encoding: "utf8", env: ENV_WITH_PATH });
+  const sec = Number.parseFloat(out);
+  if (!(sec > 0)) throw new Error(`Could not read the length of the music bed ${file}.`);
+  return sec;
+}
+
+/**
+ * Filter chain (after resampling to the master rate) that makes a bed of `bedSec` exactly `totalSec` long:
+ * it is repeated when it is shorter (never for a last piece under a second), padded with silence, cut to
+ * length, and faded out over the last half second so it does not stop dead.
+ * Looping happens inside the filter graph; `-stream_loop` on the input restarted the bed for the last few
+ * milliseconds and gave different tails from run to run.
+ */
+export function bedFitChain({ bedSec, totalSec }) {
+  const total = Math.max(0.01, Number(totalSec));
+  const dur = total.toFixed(6);
+  const parts = [];
+  if (bedSec > 0 && bedSec < total) {
+    const fullPlays = Math.floor(total / bedSec);
+    const plays = total - fullPlays * bedSec >= MIN_LOOP_TAIL_SEC ? fullPlays + 1 : fullPlays;
+    if (plays > 1) parts.push(`aloop=loop=${plays - 1}:size=${Math.floor(bedSec * MASTER_SAMPLE_RATE)}`);
+  }
+  const fade = Math.min(BED_FADE_SEC, total / 2);
+  parts.push(`apad=whole_dur=${dur}`, `atrim=0:${dur}`, `afade=t=out:st=${(total - fade).toFixed(6)}:d=${fade.toFixed(6)}`);
+  return parts.join(",");
+}
+
 /**
  * Filter graph that mixes a voice track with a music bed ducked under it.
- * `voice` and `bgm` are input labels such as "[0:a]"; `out` is the output label.
+ * `voice` and `bgm` are input labels such as "[0:a]"; `out` is the output label. With `bedSec` and
+ * `totalSec` the bed is first fitted to the video length (see bedFitChain).
  */
-export function bgmDuckGraph({ voice = "[0:a]", bgm = "[1:a]", volume = 0.16, out = "[out]" } = {}) {
+export function bgmDuckGraph({ voice = "[0:a]", bgm = "[1:a]", volume = 0.16, out = "[out]", bedSec, totalSec } = {}) {
   const bedGain = (Number(volume) * DUCK_GAP_GAIN).toFixed(4);
+  const fit = totalSec ? `${bedFitChain({ bedSec, totalSec })},` : "";
   return (
-    `${bgm}aresample=${MASTER_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${bedGain}[sfbed];` +
-    `${voice}aresample=${MASTER_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[sfvox][sfkey];` +
+    `${bgm}aresample=${MASTER_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,${fit}volume=${bedGain}[sfbed];` +
+    // The key is padded so it always outlasts the bed: when the key ended first, the compressor dropped
+    // whatever part of the bed it had not processed yet (one or two 4096-sample blocks, depending on timing).
+    `${voice}aresample=${MASTER_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[sfvox][sfkeyraw];` +
+    `[sfkeyraw]apad=pad_dur=2[sfkey];` +
     `[sfbed][sfkey]${DUCK_COMPRESSOR}[sfduck];` +
     `[sfvox][sfduck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0${out}`
   );
 }
 
-/** Mixes a looping music bed under the master (ducked while the master has signal). Output matches `totalSec`. */
+/** Mixes a music bed under the master (ducked while the master has signal). Output is exactly `totalSec` long. */
 export function mixWithBgm(masterWav, bgmPath, outWav, { volume = 0.16, totalSec } = {}) {
+  const total = Number(totalSec);
   execFileSync(
     "ffmpeg",
     [
       "-y", "-v", "error",
       "-i", masterWav,
-      "-stream_loop", "-1", "-i", bgmPath,
-      "-filter_complex", bgmDuckGraph({ voice: "[0:a]", bgm: "[1:a]", volume, out: "[out]" }),
+      "-i", bgmPath,
+      "-filter_complex", bgmDuckGraph({ voice: "[0:a]", bgm: "[1:a]", volume, out: "[out]", bedSec: audioDurationSec(bgmPath), totalSec: total }),
       "-map", "[out]",
-      "-t", Number(totalSec).toFixed(6),
+      "-t", total.toFixed(6),
       "-ar", String(MASTER_SAMPLE_RATE), "-ac", "2", "-c:a", "pcm_s16le",
       outWav,
     ],

@@ -254,8 +254,17 @@ done
 if [[ -n "$BGM" ]]; then
   echo "Mixing background music ($(basename "$BGM"))..."
   WITH_BGM="$WORK_DIR/audio_with_bgm.wav"
-  ffmpeg -y -v error -i "$MASTER" -stream_loop -1 -i "$BGM" \
-    -filter_complex "[1:a]aresample=${AUDIO_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.45[bed];[0:a]asplit=2[vox][key];[bed][key]sidechaincompress=threshold=0.03:ratio=5:attack=15:release=350[duck];[vox][duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]" \
+  # Fit the bed to the video inside the filter graph (same rules as engine/audio.mjs bedFitChain): repeat it
+  # when it is shorter (never for a last piece under a second), pad, cut to length, fade out over the last 0.5 s.
+  BED_SEC="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$BGM")"
+  BED_FIT="$(awk -v b="$BED_SEC" -v t="$TOTAL_SEC" -v r="$AUDIO_RATE" 'BEGIN {
+    chain = ""
+    if (b > 0 && b < t) { plays = int(t / b); if (t - plays * b >= 1.0) plays++; if (plays > 1) chain = sprintf("aloop=loop=%d:size=%d,", plays - 1, int(b * r)) }
+    fade = 0.5; if (fade > t / 2) fade = t / 2
+    printf "%sapad=whole_dur=%s,atrim=0:%s,afade=t=out:st=%.6f:d=%.6f", chain, t, t, t - fade, fade
+  }')"
+  ffmpeg -y -v error -i "$MASTER" -i "$BGM" \
+    -filter_complex "[1:a]aresample=${AUDIO_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,${BED_FIT},volume=0.45[bed];[0:a]asplit=2[vox][keyraw];[keyraw]apad=pad_dur=2[key];[bed][key]sidechaincompress=threshold=0.03:ratio=5:attack=15:release=350[duck];[vox][duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]" \
     -map "[aout]" -t "$TOTAL_SEC" -ar "$AUDIO_RATE" -ac 2 -c:a pcm_s16le "$WITH_BGM"
   AUDIO_SRC="$WITH_BGM"
   HAS_SOUND=1

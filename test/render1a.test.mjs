@@ -225,3 +225,29 @@ test("FU-6-1 / TR-6-1: Mode 1A audio is continuous and full length when the mix 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("FU-6-7 / TR-6-3: a Mode 1A music bed longer than the video fades out; a shorter one does not restart at the end", () => {
+  const dir = tmpDir("bed1a");
+  const level = (file, from, to) => {
+    const res = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-ss", String(from), "-t", String(to - from), "-i", file, "-vn", "-af", "astats=metadata=0:measure_overall=RMS_level:measure_perchannel=none", "-f", "null", "-"], { encoding: "utf8" });
+    const m = /RMS level dB:\s*(-?[\d.]+|-inf)/.exec(res.stderr);
+    return m && m[1] !== "-inf" ? Number(m[1]) : -120;
+  };
+  try {
+    still(path.join(dir, "p01.png"), "teal");
+    still(path.join(dir, "p02.png"), "maroon");
+    ff(["-f", "lavfi", "-i", "sine=frequency=330:duration=10", "-af", "volume=3", "-ar", "44100", "-ac", "2", path.join(dir, "bgm.wav")]);
+    const file = render1a(dir, "2"); // two stills, 2 s each
+    const total = Number(probe(file).video.duration);
+    assert.ok(Math.abs(total - 4) < 0.05, `video is ${total} s`);
+    const body = level(file, 2, 3);
+    assert.ok(level(file, total - 0.03, total) < body - 20, `tail ${level(file, total - 0.03, total)} dBFS vs body ${body} dBFS`);
+
+    // 3.96 s bed with its own ending under a 4 s video: silence at the end, not the first 40 ms again.
+    ff(["-f", "lavfi", "-i", "sine=frequency=330:duration=3.96", "-af", "volume=3,afade=t=out:st=3.4:d=0.56", "-ar", "44100", "-ac", "2", path.join(dir, "bgm.wav")]);
+    const again = render1a(dir, "2");
+    assert.ok(level(again, total - 0.035, total) < -55, `last 35 ms at ${level(again, total - 0.035, total)} dBFS`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

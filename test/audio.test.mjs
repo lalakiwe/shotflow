@@ -171,3 +171,60 @@ test("FU-6-1: normalized audio is continuous and full length whatever its dynami
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("FU-6-4 / TR-6-3 / TR-6-4: the music bed fills the video without a restart blip, fades out at the end, and mixes the same every time", async () => {
+  const { mixWithBgm } = await import("../engine/audio.mjs");
+  const { createHash } = await import("node:crypto");
+  const dir = tmpDir("bed");
+  // RMS level (dBFS) of a window of a WAV file.
+  const level = (file, from, to) => {
+    const res = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-ss", String(from), "-t", String(to - from), "-i", file, "-af", "astats=metadata=0:measure_overall=RMS_level:measure_perchannel=none", "-f", "null", "-"], { encoding: "utf8" });
+    const m = /RMS level dB:\s*(-?[\d.]+|-inf)/.exec(res.stderr);
+    return m && m[1] !== "-inf" ? Number(m[1]) : -120;
+  };
+  const md5 = (file) => createHash("md5").update(fs.readFileSync(file)).digest("hex");
+  try {
+    const voice = path.join(dir, "voice.wav"); // a silent master: the bed is heard at its pause level throughout
+    ff(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "6", voice]);
+    const tone = (sec, out, extra = []) => ff(["-f", "lavfi", "-i", `sine=frequency=330:duration=${sec}`, "-af", ["volume=4", ...extra].join(","), "-ar", "48000", "-ac", "2", out]);
+
+    // A bed 40 ms shorter than the video that ends on its own fade: nothing may start again in the last 40 ms.
+    const nearly = path.join(dir, "nearly.wav");
+    tone(5.96, nearly, ["afade=t=out:st=5.5:d=0.46"]);
+    // Mix repeatedly while the machine is busy: the tail used to depend on how the filter threads were scheduled.
+    const { spawn } = await import("node:child_process");
+    const load = Array.from({ length: 6 }, () => spawn("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=20", "-c:v", "libx264", "-f", "null", "-"], { stdio: "ignore" }));
+    const outs = [];
+    try {
+      for (let i = 0; i < 12; i++) {
+        const out = path.join(dir, `nearly_${i}.wav`);
+        mixWithBgm(voice, nearly, out, { volume: 0.16, totalSec: 6 });
+        outs.push(out);
+      }
+    } finally {
+      for (const child of load) child.kill("SIGKILL");
+    }
+    assert.ok(level(outs[0], 5.94, 6.0) < -60, `last 60 ms are at ${level(outs[0], 5.94, 6.0)} dBFS: the bed started again`);
+    assert.ok(level(outs[0], 2, 3) > -30, "the bed itself is there");
+    assert.equal(new Set(outs.map(md5)).size, 1, "twelve mixes of the same inputs are identical");
+    assert.ok(Math.abs(Number(probe(outs[0]).format.duration) - 6) < 0.001);
+
+    // A bed longer than the video fades out instead of stopping dead.
+    const long = path.join(dir, "long.wav");
+    const longOut = path.join(dir, "long_mix.wav");
+    tone(10, long);
+    mixWithBgm(voice, long, longOut, { volume: 0.16, totalSec: 6 });
+    const body = level(longOut, 4, 5);
+    assert.ok(level(longOut, 5.98, 6.0) < body - 25, `tail ${level(longOut, 5.98, 6.0)} dBFS vs body ${body} dBFS: no fade-out`);
+    assert.ok(Math.abs(level(longOut, 5.0, 5.3) - body) < 1.5, "the fade is short: half a second before the end the bed is still at level");
+
+    // A short bed loops to fill the video, including a last partial play of a second or more.
+    const short = path.join(dir, "short.wav");
+    const shortOut = path.join(dir, "short_mix.wav");
+    tone(2.5, short);
+    mixWithBgm(voice, short, shortOut, { volume: 0.16, totalSec: 6 });
+    for (const t of [1, 3, 5.2]) assert.ok(level(shortOut, t, t + 0.2) > -30, `looped bed is silent at ${t} s`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
