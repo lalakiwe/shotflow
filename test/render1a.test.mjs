@@ -170,3 +170,35 @@ test("PF-3 / NF-4: the Swift helpers are compiled once and reused from the cache
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("PF-4: burned-in subtitles use one overlay stream, so many cues work under a low open-file limit and timing holds", { skip: process.platform !== "darwin" ? "CoreGraphics subtitle renderer is macOS-only" : false }, () => {
+  const dir = tmpDir("manycues");
+  try {
+    // 1. Timing: two cues on a white still; the dark pill must be there during each cue and gone otherwise.
+    const a = path.join(dir, "timing");
+    fs.mkdirSync(a);
+    still(path.join(a, "p01.png"), "white");
+    fs.writeFileSync(path.join(a, "subtitles.srt"), "1\n00:00:00,500 --> 00:00:01,000\nCue A\n\n2\n00:00:02,000 --> 00:00:02,500\nCue B\n");
+    const file = render1a(a, "3");
+    const pillY = (t) => execFileSync("ffmpeg", ["-v", "error", "-ss", String(t), "-i", file, "-frames:v", "1", "-vf", "crop=40:10:160:494,scale=1:1:flags=area,format=gray", "-f", "rawvideo", "-"])[0];
+    for (const t of [0.6, 0.75, 0.9, 2.1, 2.25, 2.4]) assert.ok(pillY(t) < 180, `subtitle should be visible at ${t}s (Y=${pillY(t)})`);
+    for (const t of [0.2, 0.4, 1.1, 1.5, 1.9, 2.6, 2.9]) assert.ok(pillY(t) > 220, `no subtitle expected at ${t}s (Y=${pillY(t)})`);
+    assert.equal(Number(probe(file).video.nb_frames), 90);
+
+    // 2. Scale: 120 cues with only 64 file descriptors available. One FFmpeg input per cue cannot open them all.
+    const b = path.join(dir, "many");
+    fs.mkdirSync(b);
+    still(path.join(b, "p01.png"), "white");
+    const ts = (s) => `00:00:${String(Math.floor(s)).padStart(2, "0")},${String(Math.round((s % 1) * 1000)).padStart(3, "0")}`;
+    const srt = Array.from({ length: 120 }, (_, i) => `${i + 1}\n${ts(i * 0.1)} --> ${ts(i * 0.1 + 0.08)}\nCue ${i + 1}\n`).join("\n");
+    fs.writeFileSync(path.join(b, "subtitles.srt"), srt);
+    execFileSync("bash", ["-c", `ulimit -n 64 && bash "${SCRIPT}" "${b}" 9:16 12`], { env: { ...process.env, SHOTFLOW_RES: "360p" }, stdio: "pipe" });
+    const many = path.join(b, "final.mp4");
+    assert.equal(Number(probe(many).video.nb_frames), 360);
+    const yAt = (t) => execFileSync("ffmpeg", ["-v", "error", "-ss", String(t), "-i", many, "-frames:v", "1", "-vf", "crop=40:10:160:494,scale=1:1:flags=area,format=gray", "-f", "rawvideo", "-"])[0];
+    assert.ok(yAt(6.04) < 180, "cue 61 is burned in");
+    assert.ok(yAt(11.94) < 180, "the last cue is burned in");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

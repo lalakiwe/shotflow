@@ -299,27 +299,40 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
     echo "Burning in proportional subtitles via CoreGraphics overlay..."
     SUB_DIR="$WORK_DIR/subs"
     MANIFEST_JSON="$("$SUB_BIN" "$PROJECT_DIR/subtitles.srt" "$SUB_DIR" "$WIDTH" "$HEIGHT")"
-    OVERLAY_ARGS=()
-    FILTER_COMPLEX=""
-    PREV_LABEL="0:v"
-    IDX=1
-    while IFS=$'\t' read -r sub_file sub_start sub_end; do
-      [[ -z "$sub_file" ]] && continue
-      OVERLAY_ARGS+=(-i "$sub_file")
-      OUT_LABEL="v${IDX}"
-      # Convert each RGBA overlay to the picture's range and matrix before blending.
-      FILTER_COMPLEX+="[${IDX}:v]scale=out_range=tv:out_color_matrix=bt709,format=yuva420p[s${IDX}];"
-      FILTER_COMPLEX+="[${PREV_LABEL}][s${IDX}]overlay=0:0:format=yuv420:enable='between(t,${sub_start},${sub_end})'[${OUT_LABEL}];"
-      PREV_LABEL="$OUT_LABEL"
-      IDX=$((IDX + 1))
-    done < <(python3 -c 'import json,sys; data=json.load(sys.stdin); [print(d["file"] + "\t" + str(d["start"]) + "\t" + str(d["end"])) for d in data]' <<< "$MANIFEST_JSON")
+    # All cues become ONE overlay stream: a concat list of the cue PNGs with transparent gaps between
+    # them. (One FFmpeg input per cue runs out of file descriptors at a few dozen cues.)
+    BLANK_PNG="$SUB_DIR/blank.png"
+    SUB_LIST="$SUB_DIR/overlay.txt"
+    mkdir -p "$SUB_DIR"
+    ffmpeg -y -v error -f lavfi -i "color=c=black@0.0:s=${WIDTH}x${HEIGHT},format=rgba" -frames:v 1 "$BLANK_PNG"
+    CUE_COUNT="$(BLANK_PNG="$BLANK_PNG" SUB_LIST="$SUB_LIST" TOTAL_SEC="$TOTAL_SEC" python3 -c '
+import json, os, sys
+cues = sorted(json.load(sys.stdin), key=lambda c: float(c["start"]))
+total = float(os.environ["TOTAL_SEC"])
+blank = os.path.abspath(os.environ["BLANK_PNG"])
+quote = lambda p: "file \x27" + os.path.abspath(p).replace("\x27", "\x27\\\x27\x27") + "\x27"
+lines, cursor, used = [], 0.0, 0
+for cue in cues:
+    start = max(cursor, float(cue["start"]))
+    end = min(total, float(cue["end"]))
+    if end - start < 0.001:
+        continue
+    if start - cursor >= 0.001:
+        lines += [quote(blank), "duration %.6f" % (start - cursor)]
+    lines += [quote(cue["file"]), "duration %.6f" % (end - start)]
+    cursor, used = end, used + 1
+if total - cursor >= 0.001:
+    lines += [quote(blank), "duration %.6f" % (total - cursor)]
+lines.append(quote(blank))  # the concat demuxer needs a last entry to honor the previous duration
+open(os.environ["SUB_LIST"], "w").write("\n".join(lines) + "\n")
+print(used)
+' <<< "$MANIFEST_JSON")"
 
-    if [[ ${#OVERLAY_ARGS[@]} -gt 0 ]]; then
-      # Subtitle PNG inputs are numbered 1..N; the audio master follows them.
-      FILTER_COMPLEX+="[${PREV_LABEL}]format=yuv420p,${TAG_VF}[vfinal]"
-      ffmpeg -y -v error -i "$MERGED_ABS" "${OVERLAY_ARGS[@]}" -i "$AUDIO_ABS" \
-        -filter_complex "$FILTER_COMPLEX" \
-        -map "[vfinal]" -map "${IDX}:a" \
+    if [[ "${CUE_COUNT:-0}" -gt 0 ]]; then
+      # The RGBA overlay is converted to the picture's range and matrix before blending.
+      ffmpeg -y -v error -i "$MERGED_ABS" -f concat -safe 0 -i "$SUB_LIST" -i "$AUDIO_ABS" \
+        -filter_complex "[1:v]scale=out_range=tv:out_color_matrix=bt709,format=yuva420p[subs];[0:v][subs]overlay=0:0:format=yuv420:eof_action=pass[burned];[burned]format=yuv420p,${TAG_VF}[vfinal]" \
+        -map "[vfinal]" -map "2:a" \
         "${X264_ARGS[@]}" "${AUDIO_ARGS[@]}" -t "$MUX_T" \
         "${TIMESCALE_ARGS[@]}" -movflags +faststart \
         "$FINAL_OUT"
