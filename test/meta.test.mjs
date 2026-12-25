@@ -195,3 +195,27 @@ test("T7A-7-1 / T7B-7-5 / T2-7-5: the skill states the timing each renderer real
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T7B-7-1 / FU-6-10: every scene key is documented, and unknown keys, effects and missing pictures are reported", async () => {
+  const { SCENE_KEYS, SFX_NAMES, sceneWarnings, normalizeScenes } = await import("../engine/project.mjs");
+  for (const doc of ["SKILL.md", "README.md"]) {
+    const text = fs.readFileSync(path.join(ROOT, doc), "utf8");
+    for (const key of SCENE_KEYS.filter((k) => k !== "targetDurationSec")) assert.ok(text.includes(`\`${key}\``), `${doc} does not document scene key '${key}'`);
+    for (const name of [...SFX_NAMES, "frame-counter", "stitch-line", "tape-measure", "beat-pulse", "diagonal", "iris"]) assert.ok(text.includes(`\`${name}\``), `${doc} does not list '${name}'`);
+  }
+  // The renderer reads no scene key that is missing from the documented list.
+  const renderer = fs.readFileSync(path.join(ROOT, "engine", "renderer.mjs"), "utf8");
+  const read = new Set([...renderer.matchAll(/\bscene\.([A-Za-z]+)\b/g)].map((m) => m[1]));
+  for (const key of read) assert.ok(SCENE_KEYS.includes(key), `renderer reads scene.${key}, which is not in SCENE_KEYS`);
+
+  const scenes = normalizeScenes([
+    { id: "a", layout: "hero", headline: "A", duration: 2, sfx: "boom" },
+    { id: "b", layout: "feature", headline: "B", imagePath: "assets/missing.png", bullets: ["x"] },
+    { id: "c", layout: "cta", headline: "C", sfx: "pop", durationSec: 1 },
+  ]);
+  const warnings = sceneWarnings(scenes, ROOT);
+  assert.equal(warnings.length, 3, JSON.stringify(warnings));
+  assert.match(warnings[0], /Scene 1 \('a'\): unknown key 'duration' is ignored \(did you mean 'durationSec'\?\)/);
+  assert.match(warnings[1], /unknown sfx 'boom' \(use pop, chime, whoosh\)/);
+  assert.match(warnings[2], /Scene 2 \('b'\): imagePath 'assets\/missing\.png' does not exist/);
+});

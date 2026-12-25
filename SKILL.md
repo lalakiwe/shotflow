@@ -79,6 +79,39 @@ Before generating the full output, verify whether the user has provided:
 3. **Never call `edge-tts`, `piper` or `say` directly, and never write your own TTS wrapper.** Every narration clip comes from `shotflow render` or from `node bin/shotflow.mjs tts "<text>" --out <file.mp3>`, which apply this policy, retry, and fall back (piper → edge-tts → macOS `say`) with a printed `Note:` when the first choice was unavailable. If a `Note:` says piper or its voice is missing, run `./scripts/setup.sh --mode <mode>` (or `shotflow voices install en_US-lessac-high`) and synthesize again rather than delivering the fallback voice.
 4. The render log and `render.json` say how each scene was timed (`cue timing: word | sentence | pauses`). edge-tts returns a time for every word (`word`). With piper, ShotFlow places each sentence (and each comma clause, when it can) on the pauses it finds in the recording and spreads the words in between; end sentences with a full stop and keep one idea per sentence so captions and reveals stay close to the voice.
 
+## Mode 1B Project Reference (`video.json` and `scenes.json`)
+
+**`video.json`** (one object): `title`, `look` (`midnight` | `studio` | `editorial` | `blueprint`), `size` (`16:9` | `9:16` | `4:5` | `1:1`), `fps` (default 30), `voice` (see **Narration Voice Policy**), `pace` (default 1.0; lower is slower), `captions` (`"bold"` | `"subtle"`; omit for none), `bgm` (path to a music file; otherwise `assets/bgm.*` is used), `bgmVolume` (default 0.16), `googleFonts`.
+
+**`scenes.json`** (a list of scenes, shown in order). Every scene:
+
+| Key | Meaning |
+|---|---|
+| `id` | Unique name (letters, digits, `_`, `-`); defaults to `scene_NN`. |
+| `layout` | `hero`, `feature`, `code`, `bento` or `cta` (below). |
+| `headline` | The scene's title (all layouts). |
+| `narration` | What the voice says. Its spoken length sets the scene's length. |
+| `durationSec` | Length in seconds **only when the scene has no narration** (or with `--no-tts`); ignored otherwise. |
+| `sfx` | `pop`, `chime` or `whoosh`, played at the cut into the scene. |
+| `hud` | Small progress read-out in the corner: `frame-counter`, `stitch-line`, `tape-measure` or `beat-pulse`. |
+| `transition` | Wipe at the end of the scene: `diagonal`, `iris`, or any other value for a left-to-right wipe. Without it the cut is hard. |
+| `visualGag` | `diagonal-tilt` tilts the stage; other values are reserved. |
+| `icon` | A [Lucide](https://lucide.dev/icons) icon name above the headline (`hero`, `cta`). |
+| `formula` | LaTeX, drawn with KaTeX under the headline (`hero`, `feature`). |
+| `sketch` | `true` adds hand-drawn Rough.js accents. |
+
+Per layout:
+
+| Layout | Extra keys |
+|---|---|
+| `hero` | `badge` (small label above the headline), `subheadline`. |
+| `feature` | `bullets`: list of strings or `{ "text", "icon", "triggerWord" }`; `imagePath`: a picture beside the bullets (relative to the project folder; visible from the scene's first frame). |
+| `code` | `windowTitle`; `codeLines`: list of `{ "text", "triggerWord" }` (leading spaces are kept). |
+| `bento` | `cards`: list of `{ "title", "body", "icon", "triggerWord" }` (up to six fit). |
+| `cta` | `subheadline`, `ctaPill` (the button text). |
+
+`triggerWord` is a word **that the scene's narration says**: the item appears when the voice reaches it. Without one, items appear in order, spread over the scene. A render prints `[warn]` for a key it does not know, a sound effect that does not exist, a missing picture, and a trigger word the narration never says; fix those before delivering.
+
 ## Model-Agnostic Capability Routing (Works with Any LLM / Agent)
 
 Never hardcode instructions to a single AI vendor or model. Route automatically based on available **environment**, **multimodal perception**, and **execution loop**:
@@ -146,7 +179,7 @@ Always prefix each prompt or file block with its exact designated filename.
   3. Write `subtitles.srt` yourself: a cue's time is its segment's start (the sum of the earlier segment lengths from step 2) plus the word times from `aNN.words.json`; break lines at sentence ends and commas. Keep important picture content out of the subtitle band (the pill sits about 21% above the bottom edge on portrait video) and inside the middle 75% of the width, because pan moves crop the sides. Set `SHOTFLOW_BRAND_TERMS="BrandName"` so brand names are highlighted, then render via `./scripts/render_ffmpeg.sh <project_dir> <aspect_ratio>`. The script already brings the mix to `-14 LUFS`; do not normalize again.
 - **Mode 1B (ShotFlow Native Slide Engine)**:
   1. Initialize project: `node bin/shotflow.mjs init <dir> --format <product-launch|narrated-explainer|vertical-short> --look <midnight|studio|editorial|blueprint> --size <16:9|9:16|4:5|1:1> --lang <en|zh-TW>`.
-  2. Populate `video.json` and `scenes.json` using native layouts (`hero`, `feature`, `code`, `bento`, `cta`), optional `icon` (Lucide), `formula` (KaTeX), `sketch: true` (Rough.js), `sfx` (`whoosh`/`pop`/`chime`), and `triggerWord` on each bullet/code line/card so elements animate on exact spoken words.
+  2. Populate `video.json` and `scenes.json` (every key the engine reads is listed in **Mode 1B Project Reference** below; do not read the engine source to find them). Put a `triggerWord` on each bullet/code line/card so elements appear when the voice reaches that word.
   3. **Interactive HTML Preview-First Gate**: Before rendering MP4, generate interactive HTML previews (`node bin/shotflow.mjs preview-look <dir>` and `node bin/shotflow.mjs storyboard <dir>`), share clickable `file://` links for user review, and **wait for explicit user confirmation before rendering `final.mp4`** (unless the user explicitly requested direct MP4 output).
   4. Render (after confirmation): `node bin/shotflow.mjs render <dir>` (or `--format gif` / `--format mov --transparent`) → outputs `out/final.mp4`, `out/subtitles.srt`, `out/cover.png` (and flags any DOM layout overflow warnings).
   4. **Mandatory QC Loop**: Run `node bin/shotflow.mjs check <dir>/out/final.mp4 --json --contact-sheet <dir>/out/sheet.jpg`, inspect any flagged black/freeze/loudness/overflow issues, fix `scenes.json`, and re-render until `passed: true`.

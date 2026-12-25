@@ -452,7 +452,8 @@ export async function renderProject(projectDir, opts = {}) {
   process.on("exit", cleanup);
   process.on("SIGINT", onSigint);
   process.on("SIGTERM", onSigterm);
-  for (const w of configWarnings) log(`[warn] ${w}`);
+  // Project mistakes are always shown, also with --quiet: they change the video without failing the render.
+  for (const w of configWarnings) process.stderr.write(`[warn] ${w}\n`);
   fs.rmSync(tmpDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   fs.mkdirSync(tmpDir, { recursive: true });
@@ -715,7 +716,7 @@ export async function renderProject(projectDir, opts = {}) {
         return entry;
       }),
       audio: audioSummary,
-      warnings: { layout: overflowWarnings, narrationBudget: budgetWarnings, triggers: triggerWarnings },
+      warnings: { layout: overflowWarnings, narrationBudget: budgetWarnings, triggers: triggerWarnings, project: configWarnings },
       commands,
     };
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");

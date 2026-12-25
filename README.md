@@ -73,6 +73,41 @@ python3 scripts/analyze_ref_video.py /path/to/reference.mp4 --max-frames 30
 SHOTFLOW_BRAND_TERMS="YourBrand" ./scripts/render_ffmpeg.sh ./my_video_project 9:16 5
 ```
 
+## Mode 1B project files
+
+`shotflow init` writes two files; edit them and run `shotflow render`.
+
+**`video.json`** (one object): `title`, `look` (`midnight` | `studio` | `editorial` | `blueprint`), `size` (`16:9` | `9:16` | `4:5` | `1:1`), `fps` (default 30), `voice` (see **Narration Voice Policy**), `pace` (default 1.0; lower is slower), `captions` (`"bold"` | `"subtle"`; omit for none), `bgm` (path to a music file; otherwise `assets/bgm.*` is used), `bgmVolume` (default 0.16), `googleFonts`.
+
+**`scenes.json`** (a list of scenes, shown in order). Every scene:
+
+| Key | Meaning |
+|---|---|
+| `id` | Unique name (letters, digits, `_`, `-`); defaults to `scene_NN`. |
+| `layout` | `hero`, `feature`, `code`, `bento` or `cta` (below). |
+| `headline` | The scene's title (all layouts). |
+| `narration` | What the voice says. Its spoken length sets the scene's length. |
+| `durationSec` | Length in seconds **only when the scene has no narration** (or with `--no-tts`); ignored otherwise. |
+| `sfx` | `pop`, `chime` or `whoosh`, played at the cut into the scene. |
+| `hud` | Small progress read-out in the corner: `frame-counter`, `stitch-line`, `tape-measure` or `beat-pulse`. |
+| `transition` | Wipe at the end of the scene: `diagonal`, `iris`, or any other value for a left-to-right wipe. Without it the cut is hard. |
+| `visualGag` | `diagonal-tilt` tilts the stage; other values are reserved. |
+| `icon` | A [Lucide](https://lucide.dev/icons) icon name above the headline (`hero`, `cta`). |
+| `formula` | LaTeX, drawn with KaTeX under the headline (`hero`, `feature`). |
+| `sketch` | `true` adds hand-drawn Rough.js accents. |
+
+Per layout:
+
+| Layout | Extra keys |
+|---|---|
+| `hero` | `badge` (small label above the headline), `subheadline`. |
+| `feature` | `bullets`: list of strings or `{ "text", "icon", "triggerWord" }`; `imagePath`: a picture beside the bullets (relative to the project folder; visible from the scene's first frame). |
+| `code` | `windowTitle`; `codeLines`: list of `{ "text", "triggerWord" }` (leading spaces are kept). |
+| `bento` | `cards`: list of `{ "title", "body", "icon", "triggerWord" }` (up to six fit). |
+| `cta` | `subheadline`, `ctaPill` (the button text). |
+
+`triggerWord` is a word **that the scene's narration says**: the item appears when the voice reaches it. Without one, items appear in order, spread over the scene. A render prints `[warn]` for a key it does not know, a sound effect that does not exist, a missing picture, and a trigger word the narration never says; fix those before delivering.
+
 ## Network use
 
 Rendering is local (headless Chrome + FFmpeg on your machine), but these parts talk to the network:

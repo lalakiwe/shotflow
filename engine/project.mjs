@@ -11,6 +11,13 @@ const VIDEO_KEYS = new Set([
   "title", "format", "look", "size", "fps", "lang", "voice", "pace", "captions", "bgm", "bgmVolume", "charsPerSec", "googleFonts",
 ]);
 
+/** Every key a scene in scenes.json may carry (documented in SKILL.md and the README). */
+export const SCENE_KEYS = [
+  "id", "layout", "headline", "subheadline", "badge", "icon", "narration", "durationSec", "targetDurationSec", "sfx",
+  "formula", "sketch", "windowTitle", "codeLines", "cards", "bullets", "imagePath", "ctaPill", "hud", "transition", "visualGag",
+];
+export const SFX_NAMES = ["pop", "chime", "whoosh"];
+
 const SAFE_ID = /^[A-Za-z0-9_-]+$/;
 
 export function isSafeId(id) {
@@ -53,6 +60,33 @@ export function normalizeScenes(scenes) {
   });
 }
 
+/**
+ * Mistakes in scenes.json that do not stop a render but change it silently: a key the renderer does not
+ * read (often a typo), a sound effect that does not exist, a picture that is not there.
+ */
+export function sceneWarnings(scenes, projectDir = null) {
+  const warnings = [];
+  scenes.forEach((scene, idx) => {
+    const where = `Scene ${idx + 1} ('${scene.id}')`;
+    for (const key of Object.keys(scene)) {
+      if (SCENE_KEYS.includes(key)) continue;
+      const lower = key.toLowerCase();
+      const near = SCENE_KEYS.find((k) => k.toLowerCase() === lower || k.toLowerCase().startsWith(lower) || lower.startsWith(k.toLowerCase()));
+      warnings.push(`${where}: unknown key '${key}' is ignored${near ? ` (did you mean '${near}'?)` : ""}.`);
+    }
+    if (scene.sfx !== undefined && scene.sfx !== null && scene.sfx !== "" && !SFX_NAMES.includes(scene.sfx)) {
+      warnings.push(`${where}: unknown sfx '${scene.sfx}' (use ${SFX_NAMES.join(", ")}); a whoosh is played instead.`);
+    }
+    if (scene.imagePath && scene.layout !== "feature") {
+      warnings.push(`${where}: imagePath is only shown by the 'feature' layout.`);
+    } else if (scene.imagePath && projectDir) {
+      const abs = path.isAbsolute(scene.imagePath) ? scene.imagePath : path.join(projectDir, scene.imagePath);
+      if (!fs.existsSync(abs)) warnings.push(`${where}: imagePath '${scene.imagePath}' does not exist, so no picture is shown.`);
+    }
+  });
+  return warnings;
+}
+
 export function loadProject(projectDir) {
   const videoJsonPath = path.join(projectDir, "video.json");
   const scenesJsonPath = path.join(projectDir, "scenes.json");
@@ -61,7 +95,7 @@ export function loadProject(projectDir) {
   }
   const config = JSON.parse(fs.readFileSync(videoJsonPath, "utf8"));
   const scenes = normalizeScenes(JSON.parse(fs.readFileSync(scenesJsonPath, "utf8")));
-  return { config, scenes, warnings: validateVideoConfig(config) };
+  return { config, scenes, warnings: [...validateVideoConfig(config), ...sceneWarnings(scenes, projectDir)] };
 }
 
 const NTSC_RATES = new Map([
