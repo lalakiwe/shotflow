@@ -35,7 +35,7 @@ chmod +x scripts/setup.sh scripts/render_ffmpeg.sh scripts/analyze_ref_video.py 
 # 2. 驗證原生引擎與音效/節拍工具
 node bin/shotflow.mjs doctor
 node bin/shotflow.mjs music --style lofi --duration 20 --out bgm.wav
-node bin/shotflow.mjs beats bgm.wav --count 5 --out beats.json
+node bin/shotflow.mjs beats bgm.wav --count 5 --out audio_beats.json   # 音訊節拍時間（用於規劃剪輯點）
 node bin/shotflow.mjs vary --variants 3 --out variations.json
 
 # 3. 建立、渲染並品管 Mode 1B 產品發表影片
@@ -49,7 +49,7 @@ node bin/shotflow.mjs layers ./plates --out ./my-parallax --size 9:16 --camera d
 node bin/shotflow.mjs parallax ./my-parallax
 
 # 5. 建立、預演品管並最終渲染 Mode 1D Blender（bpy）3D 場景
-node bin/shotflow.mjs blender init ./my-3d --from-spec beats.json --size 9:16 --fps 30 --title "產品發表 3D 展示"
+node bin/shotflow.mjs blender init ./my-3d --from-spec examples/story.json --size 9:16 --fps 30 --title "產品發表 3D 展示"
 node bin/shotflow.mjs blender render ./my-3d --draft
 node bin/shotflow.mjs blender render ./my-3d --final --export-glb
 ```
@@ -124,7 +124,7 @@ shotflow/
 ├── README.zh-TW.md              # 繁體中文說明文件
 ├── SKILL.md                     # AI Agent 執行規範與品質閘門
 ├── bin/
-│   └── shotflow.mjs             # 原生 CLI：init | capture | render | check | doctor
+│   └── shotflow.mjs             # 原生 CLI（執行 `node bin/shotflow.mjs --help` 查看所有指令）
 ├── engine/
 │   ├── presets.mjs              # 影片格式、視覺預設與安全框
 │   ├── tts.mjs                  # edge-tts 逐字時間軸 + macOS say 備援 + SRT
@@ -143,5 +143,5 @@ shotflow/
 │   ├── render_ffmpeg.sh         # Mode 1A 純 FFmpeg 4 倍超取樣運鏡渲染器
 │   └── render_subtitles.swift   # macOS CoreGraphics 比例字幕與品牌詞高亮
 └── test/
-    └── smoke.test.mjs           # Node.js 內建測試套件
+    └── *.test.mjs               # Node.js 內建測試套件（npm test；含以 ffprobe/FFmpeg 驗證的短片渲染測試）
 ```

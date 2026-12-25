@@ -86,3 +86,53 @@ test("TS-2: tests do not depend on the working directory", () => {
     assert.doesNotMatch(src, /path\.resolve\("\."\)/, `${file} resolves paths against the cwd`);
   }
 });
+
+test("DX-3: README Quick Start only uses commands and files that exist; spec inputs are validated", async () => {
+  const os = await import("node:os");
+  for (const readme of ["README.md", "README.zh-TW.md"]) {
+    const text = fs.readFileSync(path.join(ROOT, readme), "utf8");
+    assert.doesNotMatch(text, /^chmod \+x render_mode1c\.sh/m, `${readme} runs a script that is not in the repository`);
+    assert.doesNotMatch(text, /--from-spec beats\.json/, `${readme} reuses the audio-beat file name as a story spec`);
+    const help = execFileSync(process.execPath, [CLI, "--help"], { encoding: "utf8" });
+    for (const m of text.matchAll(/^node bin\/shotflow\.mjs ([a-z-]+)/gm)) {
+      assert.ok(help.includes(`shotflow ${m[1]}`), `${readme}: unknown command '${m[1]}'`);
+    }
+    for (const m of text.matchAll(/--from-spec (examples\/[\w.-]+)/g)) {
+      assert.ok(fs.existsSync(path.join(ROOT, m[1])), `${readme}: ${m[1]} does not exist`);
+    }
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-spec-"));
+  try {
+    const audioBeats = path.join(dir, "audio_beats.json");
+    fs.writeFileSync(audioBeats, JSON.stringify({ audioPath: "bgm.wav", durationSec: 20, beats: [{ index: 1, timeSec: 4.6, strength: 0.1 }] }));
+    let failed = null;
+    try {
+      execFileSync(process.execPath, [CLI, "blender", "init", path.join(dir, "b"), "--from-spec", audioBeats, "--no-tts"], { stdio: "pipe" });
+    } catch (err) {
+      failed = String(err.stderr);
+    }
+    assert.match(failed || "", /no beat has a title or narration.*shotflow beats/s);
+    execFileSync(process.execPath, [CLI, "blender", "init", path.join(dir, "ok"), "--from-spec", path.join(ROOT, "examples", "story.json"), "--no-tts"], { stdio: "pipe" });
+    const timeline = JSON.parse(fs.readFileSync(path.join(dir, "ok", "timeline.json"), "utf8"));
+    assert.equal(timeline.beats.length, 3);
+    assert.equal(timeline.beats[0].title, "The 92 degree rule");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("DX-4: the copied agent skill contains a working CLI", async () => {
+  const os = await import("node:os");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-home-"));
+  try {
+    execFileSync("bash", [path.join(ROOT, "scripts", "install_agents.sh"), "--agents", "claude", "--no-deps"], { env: { ...process.env, HOME: home }, stdio: "pipe" });
+    const dest = path.join(home, ".claude", "skills", "shotflow");
+    for (const f of ["SKILL.md", "package.json", "package-lock.json", "bin/shotflow.mjs", "engine/renderer.mjs", "scripts/render_ffmpeg.sh"]) {
+      assert.ok(fs.existsSync(path.join(dest, f)), `installed skill is missing ${f}`);
+    }
+    const help = execFileSync(process.execPath, [path.join(dest, "bin", "shotflow.mjs"), "--help"], { encoding: "utf8" });
+    assert.match(help, /shotflow render/);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

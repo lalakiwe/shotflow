@@ -12,7 +12,7 @@ An AI short-video script, storyboard prompt, reference-video analyzer, and **sta
   - **Track C — Reference Video Style & Pacing Analysis**: `scripts/analyze_ref_video.py` extracts auto-scaled timestamped frames (hard cap 100 frames / 2 fps) and captions from a local video (`.mp4`/`.mov`) or URL (YouTube, TikTok, Vimeo, Loom, X via `yt-dlp`) to capture editing cadence, framing, and hook structure.
 - **Eight Generation Modes (Local + Cloud)**:
   - **Mode 1A (Local Pure FFmpeg)**: Still keyframes + 4x-supersampled anti-jitter Ken Burns zoom/pan (`scripts/render_ffmpeg.sh`) + `edge-tts` / macOS `say` + proportional CoreGraphics subtitle overlay (`scripts/render_subtitles.swift`, with `SHOTFLOW_BRAND_TERMS` brand highlighting) → `final.mp4`.
-  - **Mode 1B (ShotFlow Native Motion-Graphics Engine)**: Standalone Node.js engine (`bin/shotflow.mjs` + `engine/`) with word-synced TTS, HTML5/CSS/SVG WWDC & explainer layouts (`hero`, `feature`, `code`, `bento`, `cta`), website brand capture (`capture`), DOM overflow detection, FFmpeg muxing + BGM ducking, and automated QC (`check` + 4x3 contact sheet).
+  - **Mode 1B (ShotFlow Native Motion-Graphics Engine)**: Standalone Node.js engine (`bin/shotflow.mjs` + `engine/`) with narration-timed reveals (word timings from `edge-tts`; estimated from text when the macOS `say` or piper fallback speaks), optional on-screen captions (`"captions": "bold" | "subtle"`), HTML5/CSS/SVG WWDC & explainer layouts (`hero`, `feature`, `code`, `bento`, `cta`), website brand capture (`capture`), DOM overflow detection, FFmpeg muxing + BGM ducking, and automated QC (`check` + 4x3 contact sheet).
   - **Mode 1C (Single-File Procedural Code Video & Hybrid WebGL 2.5D — Canvas / SVG / Three.js + React 18 Player)**: Self-contained executable `render_mode1c.sh` encapsulating `index.html` via heredoc with a **React 18 Interactive Scrub-Bar Preview Player** (Play/Pause, draggable timeline scrub bar, Beat pills, `S` Safe-Zone toggle, `M` SFX mute, and `?render=1` headless export mode), 35 procedural 2D styles (`engine/styles/index.mjs`) + 10 curated 3D styles (`engine/styles/scene3d.mjs`), **Hybrid WebGL 2.5D Plate Animation** (HD story plates + macOS `Vision` pixel-accurate FG/BG cutout & directional inpainting + Three.js 2.5D depth displacement + UV-calibrated `headExcl` limb rigging + `UnrealBloomPass`), deterministic `window.renderAtTime(t)` + seeded `RNG()`, `ffprobe` zero-overlap audio-first sync, resilient `tts_gen()` wrapper, `OfflineAudioContext` `window.exportSfxWav()` tonal SFX export, `-14 LUFS` loudness normalization, and 9:16/16:9/1:1 safe-area QC. Always delivers an interactive `index.html` preview first before rendering `out/final.mp4`.
   - **Mode 1D (`shotflow blender` — Procedural 3D Cinema via headless Blender `bpy`)**: Two-step pipeline (`engine/blender.mjs`) for cinema-grade 3D lighting, geometry, and reusable assets:
     - `shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--pace 1.0] [--music <style>] [--no-tts]` — Scaffolds without requiring Blender installed, producing a deterministic audio-first `timeline.json` (locked `startFrame`/`endFrame` + `audio/narration_master.wav` + `audio/bgm.wav`), editable `scene_builder.py` (`bpy`), and `preview.html`.
@@ -30,23 +30,27 @@ chmod +x scripts/setup.sh scripts/render_ffmpeg.sh scripts/analyze_ref_video.py 
 ./scripts/setup.sh --check
 ./scripts/setup.sh --mode all
 
-# 2. Verify the native engine
+# 2. Verify the native engine (doctor exits non-zero when a required component is missing)
 node bin/shotflow.mjs doctor
 node bin/shotflow.mjs music --style lofi --duration 20 --out bgm.wav
-node bin/shotflow.mjs beats bgm.wav --count 5 --out beats.json
+node bin/shotflow.mjs beats bgm.wav --count 5 --out audio_beats.json   # beat times of an audio file, for cut planning
 node bin/shotflow.mjs vary --variants 3 --out variations.json
 
 # 3. Scaffold, render, and QC a Mode 1B product launch video
 node bin/shotflow.mjs init ./my-launch --format product-launch --look midnight --size 16:9 --lang en
 node bin/shotflow.mjs capture https://example.com --out ./my-launch/assets
-node bin/shotflow.mjs render ./my-launch
+#    capture writes assets/site_hero.png + assets/brand.json; to show the screenshot, add a scene with
+#    "layout": "feature" and "imagePath": "assets/site_hero.png" to my-launch/scenes.json
+cp bgm.wav ./my-launch/assets/bgm.wav        # optional music bed (bgm.mp3/.wav/.m4a in assets/ or the project root)
+node bin/shotflow.mjs render ./my-launch     # writes out/final.mp4, subtitles.srt, cover.png, render.json
 node bin/shotflow.mjs check ./my-launch/out/final.mp4 --contact-sheet ./my-launch/out/sheet.jpg
 
-# 4. Run a Mode 1C self-contained procedural 3D / Canvas script
-chmod +x render_mode1c.sh && ./render_mode1c.sh
+# 4. Render a Mode 1C procedural Canvas video from a story spec ([{ "title", "narration" }, ...])
+node bin/shotflow.mjs style-gallery --render --from-spec examples/story.json --style riso --aspect 9:16 --out ./my-1c
+#    (agents following SKILL.md may instead generate a self-contained render_mode1c.sh for a custom scene)
 
 # 5. Scaffold, draft-inspect, and final-render a Mode 1D Blender (bpy) 3D scene
-node bin/shotflow.mjs blender init ./my-3d --from-spec beats.json --size 9:16 --fps 30 --title "Product Reveal"
+node bin/shotflow.mjs blender init ./my-3d --from-spec examples/story.json --size 9:16 --fps 30 --title "Product Reveal"
 node bin/shotflow.mjs blender render ./my-3d --draft
 node bin/shotflow.mjs blender render ./my-3d --final --export-glb
 ```
@@ -152,15 +156,22 @@ shotflow/
 ├── README.zh-TW.md              # Traditional Chinese documentation (繁體中文)
 ├── SKILL.md
 ├── bin/
-│   └── shotflow.mjs             # Native CLI: init | capture | render | check | doctor
+│   └── shotflow.mjs             # Native CLI (run `node bin/shotflow.mjs --help` for all commands)
 ├── engine/
 │   ├── presets.mjs              # Formats (product-launch, narrated-explainer, vertical-short), looks & safe zones
-│   ├── tts.mjs                  # edge-tts WordBoundary timing + macOS say fallback + SRT builder
+│   ├── project.mjs              # video.json / scenes.json loading and validation, fps parsing
+│   ├── encode.mjs               # Shared H.264 delivery profile (limited-range BT.709, 2 s GOP, faststart)
+│   ├── audio.mjs                # Single audio master, BGM discovery + sidechain ducking, two-pass loudness
+│   ├── tts.mjs                  # edge-tts / macOS say / piper narration, voice selection, captions + SRT builder
 │   ├── capture.mjs              # Playwright website screenshot & brand palette extractor
 │   ├── renderer.mjs             # Headless Chromium frame renderer + DOM overflow check + FFmpeg muxing
 │   ├── layers.mjs               # Generalized 2.5D RGBA layer splitting, directional inpainting, QC & 60fps parallax renderer
 │   ├── blender.mjs              # Mode 1D headless Blender (bpy) scaffolder, Eevee/Cycles GPU-CPU fallback renderer & GLB export
-│   ├── check.mjs                # Automated QC (black/freeze frames, loudness, 4x3 contact sheet)
+│   ├── check.mjs                # Automated QC (black/freeze frames, VFR, A/V length, loudness + true peak, format, contact sheet)
+│   ├── doctor.mjs               # Environment checks behind `shotflow doctor`
+│   ├── preview.mjs              # Look previews, storyboard, Mode 1C style gallery + video export
+│   ├── music.mjs / beats.mjs    # Procedural music + SFX synthesis, audio beat detection
+│   ├── record.mjs / variation.mjs / backends.mjs / photo_recreate.mjs   # Site recording, catalog variations, Remotion/HyperFrames export, photo recreate
 │   └── styles/
 │       ├── index.mjs            # 35 procedural 2D Canvas style recipes
 │       └── scene3d.mjs          # 10 curated 3D-native Three.js style profiles (STYLES_3D)
@@ -168,8 +179,10 @@ shotflow/
 │   ├── setup.sh                 # Cross-platform dependency checker & installer (auto-upgrades edge-tts)
 │   ├── segment_plates.swift     # Generic macOS Vision foreground instance segmentation (--split-instances)
 │   ├── analyze_ref_video.py     # Track C reference video frame + caption analyzer
-│   ├── render_ffmpeg.sh         # Mode 1A pure-FFmpeg 4x-supersampled Ken Burns renderer
+│   ├── render_ffmpeg.sh         # Mode 1A Ken Burns renderer (zoom/pan rotation, hard cuts, one audio master)
+│   ├── render_kenburns.swift    # macOS CoreGraphics zoom/pan frame generator used by render_ffmpeg.sh
+│   ├── lint.mjs                 # Dependency-free lint (npm run lint)
 │   └── render_subtitles.swift   # macOS CoreGraphics proportional subtitle & brand-highlight renderer
-└── test/
-    └── smoke.test.mjs           # Node.js built-in test suite
+└── test/                        # node --test suites: unit tests plus short real renders checked with ffprobe/FFmpeg
+    └── *.test.mjs               # npm test (render tests skip themselves when Chrome is unavailable)
 ```

@@ -48,6 +48,24 @@ Usage:
   shotflow --help
 `;
 
+/**
+ * Reads a story beat spec (`[{ title, narration, ... }]` or `{ title, beats: [...] }`).
+ * Rejects files that are not story specs, most commonly the audio-beat JSON written by `shotflow beats`.
+ */
+function loadBeatSpec(specPath) {
+  const raw = JSON.parse(fs.readFileSync(path.resolve(specPath), "utf8"));
+  const beats = Array.isArray(raw) ? raw : raw.beats;
+  if (!Array.isArray(beats) || beats.length === 0) {
+    throw new Error(`${specPath}: expected a list of story beats ([{ "title": ..., "narration": ... }]).`);
+  }
+  const usable = beats.filter((b) => b && typeof b === "object" && (b.title || b.headline || b.narration || b.subtitle));
+  if (usable.length === 0) {
+    const hint = beats.some((b) => b && typeof b === "object" && "timeSec" in b) ? " This looks like the output of 'shotflow beats' (audio beat times), which is a different file." : "";
+    throw new Error(`${specPath}: no beat has a title or narration, so there is nothing to show or say.${hint}`);
+  }
+  return { beats, title: !Array.isArray(raw) && raw.title ? raw.title : undefined };
+}
+
 async function runDoctor(asJson = false) {
   const checks = await collectDoctorChecks();
   console.log(asJson ? JSON.stringify({ checks, ok: doctorExitCode(checks) === 0 }, null, 2) : formatDoctorReport(checks));
@@ -476,9 +494,9 @@ async function main() {
     let beats = null;
     let specTitle = values.title;
     if (values["from-spec"]) {
-      const raw = JSON.parse(fs.readFileSync(path.resolve(values["from-spec"]), "utf8"));
-      beats = Array.isArray(raw) ? raw : raw.beats;
-      if (!specTitle && !Array.isArray(raw) && raw.title) specTitle = raw.title;
+      const spec = loadBeatSpec(values["from-spec"]);
+      beats = spec.beats;
+      if (!specTitle && spec.title) specTitle = spec.title;
     }
 
     if (values.render) {
@@ -533,9 +551,9 @@ async function main() {
       let beats = null;
       let specTitle = values.title;
       if (values["from-spec"]) {
-        const raw = JSON.parse(fs.readFileSync(path.resolve(values["from-spec"]), "utf8"));
-        beats = Array.isArray(raw) ? raw : raw.beats;
-        if (!specTitle && !Array.isArray(raw) && raw.title) specTitle = raw.title;
+        const spec = loadBeatSpec(values["from-spec"]);
+        beats = spec.beats;
+        if (!specTitle && spec.title) specTitle = spec.title;
       }
       const res = initBlenderProject(dir, {
         beats,
