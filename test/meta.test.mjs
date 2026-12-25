@@ -219,3 +219,14 @@ test("T7B-7-1 / FU-6-10: every scene key is documented, and unknown keys, effect
   assert.match(warnings[1], /unknown sfx 'boom' \(use pop, chime, whoosh\)/);
   assert.match(warnings[2], /Scene 2 \('b'\): imagePath 'assets\/missing\.png' does not exist/);
 });
+
+test("T6-7-1: SKILL.md has a Mode 1D procedure that matches the commands", () => {
+  const skill = fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8");
+  const section = skill.slice(skill.indexOf("- **Mode 1D (Blender 3D"), skill.indexOf("- **Mode 2 (Google Flow"));
+  assert.ok(section.length > 1500, "Mode 1D has its own procedure in Step 2");
+  for (const piece of ["blender init", "--stills", "--draft", "--final", "--samples", "--scale", "build_beat_geometry()", "add_text()", "word_time(", "subtitles.srt", "placeholder", "narrationStartSec"]) {
+    assert.ok(section.includes(piece), `the Mode 1D procedure does not mention ${piece}`);
+  }
+  const help = execFileSync(process.execPath, [CLI, "--help"], { encoding: "utf8" });
+  for (const flag of ["--stills", "--samples", "--scale", "--no-captions"]) assert.ok(help.includes(flag), `--help lacks ${flag}`);
+});

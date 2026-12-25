@@ -358,3 +358,42 @@ test("T2-7-1: Mode 1C renders 4:5 and refuses an aspect it does not know instead
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T6-7-1: captions are burned into a finished video on the exact frames of their cues", RENDER, async () => {
+  const { burnCaptions, captionGeometry } = await import("../engine/captions.mjs");
+  const { execFileSync, spawnSync } = await import("node:child_process");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { frameTimes, assertDeliveryProfile } = await import("./helpers.mjs");
+  const dir = tmpDir("burn");
+  try {
+    const src = path.join(dir, "src.mp4");
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x202830:s=640x360:r=30:d=4", "-f", "lavfi", "-i", "anoisesrc=color=pink:duration=4:seed=3,volume=0.2",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:a", "aac", "-ar", "44100", "-shortest", src]);
+    const out = path.join(dir, "out.mp4");
+    const cues = [{ text: "First line of captions", startSec: 0.5, endSec: 1.5 }, { text: "第二行字幕，中文也可以。", startSec: 2.0, endSec: 3.0 }];
+    const res = await burnCaptions(src, out, cues, { chromePath: findChrome() });
+    assert.equal(res.frames, 120);
+    assert.equal(frameTimes(out).length, 120, "no frame is added or dropped");
+
+    // Brightest pixel of the caption band, per frame: white text only while a cue is active.
+    const g = captionGeometry(640, 360, "bold");
+    const bandTop = 360 - g.bottom - Math.round(g.fontPx * 2.2);
+    const stats = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", out, "-vf", `crop=640:${Math.round(g.fontPx * 2.2)}:0:${bandTop},signalstats,metadata=print:key=lavfi.signalstats.YMAX:file=-`, "-f", "null", "-"], { encoding: "utf8" });
+    const ymax = [...stats.stdout.matchAll(/YMAX=(\d+)/g)].map((m) => Number(m[1]));
+    assert.equal(ymax.length, 120);
+    const shown = ymax.map((v) => v > 180);
+    const expected = ymax.map((_, f) => (f >= 15 && f <= 44) || (f >= 60 && f <= 89));
+    assert.deepEqual(shown, expected, `caption frames: ${shown.map((b, f) => (b ? f : null)).filter((f) => f !== null).join(",")}`);
+
+    const { video, audio } = probe(out);
+    assert.deepEqual([video.pix_fmt, video.color_range, video.color_space], ["yuv420p", "tv", "bt709"]);
+    assert.equal(audio.codec_name, "aac");
+    // The background keeps its level: the overlay must not shift the picture's colours.
+    const before = spawnSync("ffmpeg", ["-v", "error", "-ss", "3.5", "-i", src, "-frames:v", "1", "-vf", "crop=8:8:10:10,format=gray", "-f", "rawvideo", "-"]).stdout;
+    const after = spawnSync("ffmpeg", ["-v", "error", "-ss", "3.5", "-i", out, "-frames:v", "1", "-vf", "crop=8:8:10:10,format=gray", "-f", "rawvideo", "-"]).stdout;
+    assert.ok(Math.abs(before[0] - after[0]) <= 2, `background luma ${before[0]} -> ${after[0]}`);
+    void assertDeliveryProfile;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
