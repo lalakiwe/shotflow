@@ -92,3 +92,35 @@ test("UX-4: Mode 1A portrait subtitles sit above the bottom 20% UI zone", { skip
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("MP-12: Mode 1A rotates zoom and pan moves, warns about heavy crops, and no longer promises crossfades", () => {
+  const dir = tmpDir("pan1a");
+  try {
+    // A bright vertical bar in the middle of a wide (16:9) still: zooms keep it centered, pans move it sideways.
+    for (const id of ["01", "02", "03", "04"]) {
+      ff(["-f", "lavfi", "-i", "color=c=black:s=1280x720,drawbox=x=630:y=0:w=20:h=720:c=white:t=fill", "-frames:v", "1", path.join(dir, `p${id}.png`)]);
+    }
+    const log = execFileSync("bash", [SCRIPT, dir, "9:16", "1"], { env: { ...process.env, SHOTFLOW_RES: "360p" }, encoding: "utf8" });
+    assert.match(log, /Note: p01\.png is 1280x720; about \d+% of it falls outside the 9:16 frame/);
+    const file = path.join(dir, "final.mp4");
+    const barX = (t) => {
+      const row = execFileSync("ffmpeg", ["-v", "error", "-ss", String(t), "-i", file, "-frames:v", "1", "-vf", "scale=360:1,format=gray", "-f", "rawvideo", "-"]);
+      let best = 0;
+      for (let x = 1; x < row.length; x++) if (row[x] > row[best]) best = x;
+      return best;
+    };
+    // Sample around the middle of each 1 s segment, where a pan has the bar inside the frame.
+    const travel = (seg) => Math.abs(barX(seg + 0.58) - barX(seg + 0.42));
+    if (process.platform === "darwin") {
+      assert.ok(travel(0) <= 4, `segment 1 (zoom in) keeps the bar centered, moved ${travel(0)} px`);
+      assert.ok(travel(1) <= 4, `segment 2 (zoom out) keeps the bar centered, moved ${travel(1)} px`);
+      assert.ok(travel(2) >= 18, `segment 3 pans, bar moved ${travel(2)} px`);
+      assert.ok(travel(3) >= 18, `segment 4 pans back, bar moved ${travel(3)} px`);
+    }
+    const script = fs.readFileSync(SCRIPT, "utf8");
+    assert.doesNotMatch(script, /crossfade/i, "the script must not advertise crossfades it does not render");
+    assert.doesNotMatch(script, /FADE_SEC/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

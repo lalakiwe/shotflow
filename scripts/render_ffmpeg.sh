@@ -5,8 +5,9 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:${SHOTFLOW_VENV_DIR:-$HOME/.shotfl
 
 # ShotFlow Mode 1A Local Renderer (Pure FFmpeg)
 # Combines keyframe images (p01.png..pNN.png), optional per-segment audio (a01.mp3..aNN.mp3),
-# optional cover/outro images, optional subtitles.srt, and optional bgm.{mp3,wav,m4a,aac} into final.mp4
-# with smooth Ken Burns (zoompan) motion and crossfade transitions.
+# optional subtitles.srt, and optional bgm.{mp3,wav,m4a,aac} into final.mp4 with smooth
+# Ken Burns motion (zoom in, zoom out, pan right, pan left in rotation) and hard cuts between segments.
+# Images are scaled to fill the frame; anything outside the target aspect ratio is cropped or panned across.
 #
 # Usage:
 #   ./scripts/render_ffmpeg.sh <project_dir> [aspect_ratio] [default_sec]
@@ -17,7 +18,6 @@ PROJECT_DIR="${1:-.}"
 ASPECT="${2:-9:16}"
 DEFAULT_SEC="${3:-5}"
 FPS=30
-FADE_SEC=0.4
 
 if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
   echo "Error: ffmpeg and ffprobe are required. Run ./scripts/setup.sh --mode 1a first." >&2
@@ -138,13 +138,25 @@ for img in "${IMAGES[@]}"; do
   fi
   cum_frames=$((cum_frames + frames))
 
-  if [[ -n "$KB_BIN" ]]; then
-    if (( idx % 2 == 1 )); then
-      z0="1.0"; z1="1.18"
-    else
-      z0="1.18"; z1="1.0"
+  # Tell the user when a still will lose a lot of picture to the aspect-fill crop.
+  img_dims="$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "$img" 2>/dev/null | head -n 1 || true)"
+  if [[ "$img_dims" =~ ^([0-9]+)x([0-9]+)$ ]]; then
+    crop_pct="$(awk -v iw="${BASH_REMATCH[1]}" -v ih="${BASH_REMATCH[2]}" -v ow="$WIDTH" -v oh="$HEIGHT" 'BEGIN { a = iw / ih; b = ow / oh; r = (a > b) ? b / a : a / b; printf "%d", (1 - r) * 100 + 0.5 }')"
+    if (( crop_pct >= 20 )); then
+      echo "  Note: $(basename "$img") is ${img_dims}; about ${crop_pct}% of it falls outside the ${ASPECT} frame (pan segments sweep across it, zoom segments crop to the center)."
     fi
-    "$KB_BIN" "$img" "$WIDTH" "$HEIGHT" "$FPS" "$seg_dur" "$z0" "$z1" | \
+  fi
+
+  if [[ -n "$KB_BIN" ]]; then
+    # Motion rotates through zoom in, zoom out, pan right, pan left.
+    px0="0"; px1="0"
+    case $(( (idx - 1) % 4 )) in
+      0) z0="1.0";  z1="1.18" ;;
+      1) z0="1.18"; z1="1.0" ;;
+      2) z0="1.12"; z1="1.16"; px0="-1"; px1="1" ;;
+      3) z0="1.16"; z1="1.12"; px0="1";  px1="-1" ;;
+    esac
+    "$KB_BIN" "$img" "$WIDTH" "$HEIGHT" "$FPS" "$seg_dur" "$z0" "$z1" "$px0" "$px1" | \
       ffmpeg -y -v error -f rawvideo -pix_fmt bgra -s "${WIDTH}x${HEIGHT}" -r "$FPS" -i - \
         -frames:v "$frames" -vf "$COLOR_VF" "${X264_ARGS[@]}" -r "$FPS" -an \
         "$clip"
