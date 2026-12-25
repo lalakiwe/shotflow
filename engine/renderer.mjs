@@ -3,6 +3,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
 import { LOOKS, SIZES } from "./presets.mjs";
+import { loadProject } from "./project.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
 import { buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
 import {
@@ -298,14 +299,7 @@ ${fontAssets.headLinks}
 }
 
 export async function renderProject(projectDir, opts = {}) {
-  const videoJsonPath = path.join(projectDir, "video.json");
-  const scenesJsonPath = path.join(projectDir, "scenes.json");
-  if (!fs.existsSync(videoJsonPath) || !fs.existsSync(scenesJsonPath)) {
-    throw new Error(`Missing video.json or scenes.json in ${projectDir}. Run 'shotflow init ${projectDir}' first.`);
-  }
-
-  const config = JSON.parse(fs.readFileSync(videoJsonPath, "utf8"));
-  const scenes = JSON.parse(fs.readFileSync(scenesJsonPath, "utf8"));
+  const { config, scenes } = loadProject(projectDir);
 
   const sizeKey = opts.size || config.size || "16:9";
   const sizeCfg = SIZES[sizeKey];
