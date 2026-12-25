@@ -49,6 +49,27 @@ def fmt_ts(sec: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
 
+def fmt_ts_precise(sec: float) -> str:
+    """MM:SS.s (or HH:MM:SS.s) so frames less than a second apart get distinct labels."""
+    tenths = max(0, int(round(sec * 10)))
+    whole, frac = divmod(tenths, 10)
+    m, s = divmod(whole, 60)
+    h, m = divmod(m, 60)
+    return f"{h:02d}:{m:02d}:{s:02d}.{frac}" if h else f"{m:02d}:{s:02d}.{frac}"
+
+
+def detect_cuts(video_path: str, start_sec: float, clip_dur: float, threshold: float = 0.3) -> list[float]:
+    """Scene-change timestamps (seconds from the start of the source) inside the analyzed window."""
+    cmd = ["ffmpeg", "-hide_banner", "-nostats"]
+    if start_sec > 0:
+        cmd += ["-ss", f"{start_sec:.2f}"]
+    cmd += ["-t", f"{clip_dur:.2f}", "-i", video_path, "-an", "-vf", f"select='gt(scene,{threshold})',showinfo", "-f", "null", "-"]
+    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if res.returncode != 0:
+        return []
+    return [start_sec + float(m) for m in re.findall(r"pts_time:([0-9.]+)", res.stderr)]
+
+
 def check_bin(name: str) -> str:
     path = shutil.which(name)
     if not path:
@@ -129,7 +150,10 @@ def download_video(url: str, work_dir: Path) -> tuple[str, dict, list[tuple[str,
         out_tpl,
         url,
     ]
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if res.returncode != 0:
+        tail = "\n".join((res.stderr or "").strip().splitlines()[-5:])
+        sys.exit(f"Error: yt-dlp failed (exit {res.returncode}) for {url}:\n{tail}")
 
     videos = sorted(glob.glob(str(work_dir / "source*.mp4"))) + sorted(
         glob.glob(str(work_dir / "source*.mkv"))
@@ -221,6 +245,9 @@ def main() -> None:
             str(frames_dir / "frame_%03d.jpg"),
         ]
         subprocess.run(ff_cmd, check=True)
+        cuts = detect_cuts(video_path, start_sec, clip_dur)
+        # Only captions that start inside the analyzed window belong in the report.
+        subs = [(ts, line) for ts, line in subs if start_sec <= parse_timestamp(ts) < end_sec]
     except BaseException:
         if auto_temp:
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -241,7 +268,15 @@ def main() -> None:
     print("## Frames")
     for idx, fpath in enumerate(frames):
         ts = start_sec + idx * interval
-        print(f"- `{fpath}` (t={fmt_ts(ts)})")
+        print(f"- `{fpath}` (t={fmt_ts_precise(ts)})")
+    print()
+    print("## Cuts")
+    if cuts:
+        print(f"{len(cuts)} scene change(s) detected; average shot length {clip_dur / (len(cuts) + 1):.1f}s:")
+        for c in cuts:
+            print(f"- {fmt_ts_precise(c)}")
+    else:
+        print("_(No hard cuts detected in the analyzed window.)_")
     print()
     print("## Transcript")
     if subs:
@@ -250,7 +285,8 @@ def main() -> None:
     else:
         print("_(No captions found. Inspect the extracted frames for pacing, layout, motion, and typography.)_")
     print()
-    print(f"Work dir: {work_dir}")
+    kept = "kept until you delete it" if auto_temp else "your --out-dir"
+    print(f"Work dir: {work_dir} ({kept}; holds the frames listed above)")
 
 
 if __name__ == "__main__":
