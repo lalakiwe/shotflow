@@ -16,7 +16,7 @@ import { STYLE_KITS } from "./styles/index.mjs";
 import { synthesizeSceneAudio } from "./tts.mjs";
 import { writeMusicWav } from "./music.mjs";
 import { COLOR_VF, FASTSTART, h264Args, movieTimescaleArgs, muxDuration } from "./encode.mjs";
-import { loudnormFilter, measureLoudness, mixWithBgm } from "./audio.mjs";
+import { loudnessFilter, measureLoudness, mixWithBgm } from "./audio.mjs";
 import { safeJson } from "./html.mjs";
 import { ENV_WITH_PATH } from "./env.mjs";
 import { toSafeId } from "./project.mjs";
@@ -1444,7 +1444,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
   // Narration + ducked music bed as one track, then two-pass (measured, linear) loudness like Mode 1B.
   const mixPath = path.join(audioDir, "mix.wav");
   mixWithBgm(narrationMaster, bgmPath, mixPath, { volume: 0.22, totalSec: videoSec });
-  const audioFilter = loudnormFilter(measureLoudness(mixPath));
+  const audioFilter = loudnessFilter(measureLoudness(mixPath));
 
   // 4. Playwright headless render piped to FFmpeg
   // Output size: 720p by default for 9:16 and 16:9 (fast drafts); --res 1080 renders the same layout

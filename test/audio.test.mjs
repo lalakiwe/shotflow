@@ -73,7 +73,7 @@ test("RL-4: the music bed is ducked under the voice and comes back up in pauses"
 });
 
 test("RL-2: loudness is measured then applied linearly; silence is left alone", async () => {
-  const { measureLoudness, loudnormFilter } = await import("../engine/audio.mjs");
+  const { measureLoudness, loudnessFilter } = await import("../engine/audio.mjs");
   const { loudness } = await import("./helpers.mjs");
   const dir = tmpDir("lufs");
   try {
@@ -83,11 +83,11 @@ test("RL-2: loudness is measured then applied linearly; silence is left alone", 
     ff(["-f", "lavfi", "-i", "anoisesrc=color=pink:duration=8:seed=7", "-af", "volume=0.05", "-ar", "48000", "-ac", "2", quiet]);
     ff(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "3", silent]);
     assert.equal(measureLoudness(silent), null, "silence is reported as nothing to normalize");
-    assert.equal(loudnormFilter(null), null);
+    assert.equal(loudnessFilter(null), null);
     const measured = measureLoudness(quiet);
     assert.ok(Number(measured.input_i) < -25, `quiet input measured at ${measured.input_i} LUFS`);
-    const filter = loudnormFilter(measured);
-    assert.match(filter, /linear=true/);
+    const filter = loudnessFilter(measured);
+    assert.match(filter, /^volume=[\d.]+dB/, "one fixed gain");
     ff(["-i", quiet, "-af", filter, "-ar", "48000", out]);
     const after = loudness(out);
     assert.ok(Math.abs(after.lufs - -14) <= 1, `normalized to ${after.lufs} LUFS`);
@@ -123,6 +123,50 @@ test("RL-2: SFX-only renders keep their level, --no-lufs is accepted, and progra
     const raw = volume(file).mean;
     assert.ok(normalized - raw >= 6, `normalized mean ${normalized} dB vs --no-lufs ${raw} dB`);
     assert.ok(loudness(file).truePeak <= -1.0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("FU-6-1: normalized audio is continuous and full length whatever its dynamics", async () => {
+  const { measureLoudness, loudnessFilter } = await import("../engine/audio.mjs");
+  const { loudness } = await import("./helpers.mjs");
+  const dir = tmpDir("gapless");
+  const AAC_FRAME = 1024 / 44100;
+  // 12.33 s is deliberately not a whole number of 100 ms blocks: FFmpeg's dynamic loudnorm dropped the
+  // difference (67 ms in a 18.83 s video) about 3 s before the end.
+  try {
+    const fixtures = {
+      // Loudness range of about 17 LU (target 11): a quiet half, then a loud half.
+      wideRange: "anoisesrc=color=pink:duration=12.33:seed=3,volume='if(lt(t,6),0.045,0.3)':eval=frame",
+      // Short hits 8 dB over the bed: the gain needed for -14 LUFS would push them past the peak ceiling.
+      peaky: "anoisesrc=color=pink:duration=12.33:seed=4,volume='if(lt(mod(t,1.5),0.05),0.25,0.1)':eval=frame",
+      steady: "anoisesrc=color=pink:duration=12.33:seed=5,volume=0.05",
+    };
+    const usesLimiter = { wideRange: false, peaky: true, steady: false };
+    for (const [name, src] of Object.entries(fixtures)) {
+      const wav = path.join(dir, `${name}.wav`);
+      const out = path.join(dir, `${name}.m4a`);
+      ff(["-f", "lavfi", "-i", src, "-ar", "48000", "-ac", "2", wav]);
+      const measured = measureLoudness(wav);
+      if (name === "wideRange") assert.ok(Number(measured.input_lra) > 11, `fixture loudness range ${measured.input_lra} LU`);
+      const filter = loudnessFilter(measured);
+      assert.ok(!filter.includes("loudnorm"), "no second loudnorm pass");
+      assert.equal(filter.includes("alimiter"), usesLimiter[name], `${name}: ${filter}`);
+      ff(["-i", wav, "-af", filter, "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-t", "12.33", out]);
+
+      const packets = execFileSync("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", out], { encoding: "utf8" })
+        .trim().split("\n").map((l) => l.split(",").map(Number));
+      const long = packets.filter(([, d]) => d > AAC_FRAME * 1.5);
+      assert.deepEqual(long, [], `${name}: audio packets longer than one frame (a hole in the timestamps)`);
+      const pcmBytes = execFileSync("ffmpeg", ["-v", "error", "-i", out, "-f", "s16le", "-ac", "2", "-"], { maxBuffer: 64 * 1024 * 1024 }).length;
+      const seconds = pcmBytes / 4 / 44100;
+      assert.ok(seconds >= 12.33 - 2 * AAC_FRAME, `${name}: ${seconds.toFixed(4)} s of sound for 12.33 s of input`);
+      assert.equal(probe(out).audio.sample_rate, "44100");
+      const after = loudness(out);
+      assert.ok(Math.abs(after.lufs - -14) <= 1, `${name}: normalized to ${after.lufs} LUFS`);
+      assert.ok(after.truePeak <= -1.0, `${name}: true peak ${after.truePeak} dBFS`);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

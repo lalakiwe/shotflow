@@ -67,7 +67,7 @@ export function findBgm(projectDir, config = {}) {
 export const LOUDNESS_TARGET = { I: -14, TP: -1.5, LRA: 11 };
 
 /**
- * First loudnorm pass: measures a file against the target. Returns null for silence
+ * Measures a file against the target (FFmpeg loudnorm in analysis mode). Returns null for silence
  * (loudnorm reports -inf and, when applied to silence, emits NaN samples).
  */
 export function measureLoudness(file, target = LOUDNESS_TARGET) {
@@ -87,13 +87,32 @@ export function measureLoudness(file, target = LOUDNESS_TARGET) {
   return json;
 }
 
-/** Second loudnorm pass: linear gain from measured values (no dynamic pumping). Null when there is nothing to normalize. */
-export function loudnormFilter(measured, target = LOUDNESS_TARGET) {
+// Sample-peak ceiling of the limiter, this far under the true-peak target: inter-sample peaks and
+// the AAC encoder add up to about 1 dB on top of the sample peaks.
+const LIMITER_MARGIN_DB = 1.0;
+const LIMITER_ATTACK_MS = 5;
+
+/**
+ * Second pass: one fixed gain that brings the measured mix to the target loudness, so the balance set by
+ * the mix is kept. When that gain would push peaks past the ceiling, a look-ahead limiter catches them.
+ * (FFmpeg's two-pass `loudnorm` was used here before. It silently switches to its dynamic mode when the
+ * loudness range exceeds the target or the gain would exceed the peak target, and that mode rides the
+ * gain and drops up to 100 ms of audio near the end.)
+ * Returns null when there is nothing to normalize.
+ */
+export function loudnessFilter(measured, target = LOUDNESS_TARGET) {
   if (!measured) return null;
+  const gainDb = target.I - Number(measured.input_i);
+  if (!Number.isFinite(gainDb)) return null;
+  const volume = `volume=${gainDb.toFixed(2)}dB`;
+  if (Number(measured.input_tp) + gainDb <= target.TP) return volume;
+  const limit = 10 ** ((target.TP - LIMITER_MARGIN_DB) / 20);
+  // alimiter delays its output by the look-ahead (attack) minus one sample; pad and trim to keep the timing.
+  const delaySamples = Math.round((LIMITER_ATTACK_MS / 1000) * MASTER_SAMPLE_RATE) - 1;
   return (
-    `loudnorm=I=${target.I}:TP=${target.TP}:LRA=${target.LRA}` +
-    `:measured_I=${measured.input_i}:measured_TP=${measured.input_tp}:measured_LRA=${measured.input_lra}` +
-    `:measured_thresh=${measured.input_thresh}:offset=${measured.target_offset}:linear=true`
+    `${volume},aresample=${MASTER_SAMPLE_RATE},apad=pad_dur=${LIMITER_ATTACK_MS / 1000},` +
+    `alimiter=limit=${limit.toFixed(4)}:attack=${LIMITER_ATTACK_MS}:release=50:level=false,` +
+    `atrim=start_sample=${delaySamples},asetpts=PTS-STARTPTS`
   );
 }
 

@@ -202,3 +202,26 @@ test("PF-4: burned-in subtitles use one overlay stream, so many cues work under 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("FU-6-1 / TR-6-1: Mode 1A audio is continuous and full length when the mix has a wide loudness range", () => {
+  const dir = tmpDir("gap1a");
+  try {
+    still(path.join(dir, "p01.png"), "teal");
+    still(path.join(dir, "p02.png"), "maroon");
+    // 4.6 s of "narration" per still -> 2 x 5.1 s = 10.2 s... plus a bed that is quiet, then loud: range above 11 LU.
+    for (const id of ["01", "02"]) {
+      ff(["-f", "lavfi", "-i", `anoisesrc=color=pink:duration=4.63:seed=${id},volume=${id === "01" ? 0.03 : 0.3}`, "-ar", "44100", "-ac", "1", path.join(dir, `a${id}.wav`)]);
+    }
+    const file = render1a(dir);
+    const { video, audio } = probe(file);
+    const frame = 1024 / 44100;
+    const packets = execFileSync("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", file], { encoding: "utf8" })
+      .trim().split("\n").map((l) => l.split(",").map(Number));
+    assert.deepEqual(packets.filter(([, d]) => d > frame * 1.5), [], "no audio packet spans a hole");
+    const seconds = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-vn", "-f", "s16le", "-ac", "2", "-"], { maxBuffer: 64 * 1024 * 1024 }).length / 4 / 44100;
+    assert.ok(Math.abs(seconds - Number(video.duration)) <= 2 * frame, `${seconds.toFixed(4)} s of sound for ${video.duration} s of picture`);
+    assert.equal(audio.sample_rate, "44100");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

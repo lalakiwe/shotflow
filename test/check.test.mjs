@@ -107,3 +107,35 @@ test("NF-14: a silent audio track is reported as silent, not as something to nor
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("FU-6-1 / TR-6-1: check fails a file whose audio timestamps have a hole", () => {
+  const dir = tmpDir("audiogap");
+  try {
+    const noise = (seed, out) => ff(["-f", "lavfi", "-i", `anoisesrc=color=pink:duration=3:seed=${seed},volume=0.2`, "-c:a", "aac", "-ar", "44100", "-ac", "2", out]);
+    noise(1, path.join(dir, "a.m4a"));
+    noise(2, path.join(dir, "b.m4a"));
+    // The concat list claims the first part lasts 3.1 s, so the second part starts late: a hole of about 60 ms.
+    fs.writeFileSync(path.join(dir, "list.txt"), "file 'a.m4a'\nduration 3.1\nfile 'b.m4a'\n");
+    const gap = path.join(dir, "gap.mp4");
+    ff(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=6.1", "-f", "concat", "-safe", "0", "-i", path.join(dir, "list.txt"), "-map", "0:v", "-map", "1:a",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "60", ...TAGS, "-c:a", "copy", gap]);
+    const g = checkVideo(gap);
+    assert.ok(codes(g).includes("AUDIO_GAP"), `got ${codes(g)}`);
+    assert.equal(g.passed, false);
+    assert.equal(g.audio.gaps.length, 1);
+    assert.ok(Math.abs(g.audio.gaps[0].atSec - 3.02) < 0.05 && g.audio.gaps[0].missingMs > 40 && g.audio.gaps[0].missingMs < 80, JSON.stringify(g.audio.gaps));
+    assert.match(g.actionableIssues.find((i) => i.code === "AUDIO_GAP").fix, /skip \d+ ms at 3\.0\d? s/);
+    const cli = runCli(["check", gap]);
+    assert.equal(cli.status, 2);
+    assert.match(cli.stdout, /AUDIO_GAP/);
+
+    const clean = path.join(dir, "clean.mp4");
+    ff(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-f", "lavfi", "-i", "anoisesrc=color=pink:duration=4:seed=5,volume=0.25",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "60", ...TAGS, "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", clean]);
+    const ok = checkVideo(clean);
+    assert.deepEqual(ok.audio.gaps, []);
+    assert.equal(ok.passed, true, JSON.stringify(ok.actionableIssues));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

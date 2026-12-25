@@ -261,15 +261,22 @@ if [[ -n "$BGM" ]]; then
   HAS_SOUND=1
 fi
 
-# Loudness: measure first, then apply a linear gain (two-pass loudnorm, same as engine/audio.mjs).
-# Pure digital silence is left alone: loudnorm emits NaN on it and the AAC encoder aborts.
+# Loudness: measure first, then apply one fixed gain to reach -14 LUFS (same as engine/audio.mjs
+# loudnessFilter). When that gain would push peaks past -1.5 dBTP a look-ahead limiter catches them.
+# A second loudnorm pass is not used: it silently switches to a dynamic mode that rides the gain and
+# drops up to 100 ms of audio near the end. Pure digital silence is left alone.
 AUDIO_FILTER="anull"
 if (( HAS_SOUND == 1 )); then
   LN_JSON="$(ffmpeg -hide_banner -nostats -i "$AUDIO_SRC" -af "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json" -f null - 2>&1 | sed -n '/^{/,/^}/p')"
   ln_get() { printf '%s\n' "$LN_JSON" | sed -n "s/.*\"$1\" *: *\"\([^\"]*\)\".*/\1/p" | head -n 1; }
-  M_I="$(ln_get input_i)"; M_TP="$(ln_get input_tp)"; M_LRA="$(ln_get input_lra)"; M_TH="$(ln_get input_thresh)"; M_OFF="$(ln_get target_offset)"
-  if [[ -n "$M_I" && "$M_I" != "-inf" && -n "$M_TP" && -n "$M_LRA" && -n "$M_TH" && -n "$M_OFF" ]]; then
-    AUDIO_FILTER="loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=${M_I}:measured_TP=${M_TP}:measured_LRA=${M_LRA}:measured_thresh=${M_TH}:offset=${M_OFF}:linear=true"
+  M_I="$(ln_get input_i)"; M_TP="$(ln_get input_tp)"
+  if [[ -n "$M_I" && "$M_I" != "-inf" && -n "$M_TP" ]] && awk -v i="$M_I" 'BEGIN { exit !(i > -70) }'; then
+    GAIN_DB="$(awk -v i="$M_I" 'BEGIN { printf "%.2f", -14 - i }')"
+    AUDIO_FILTER="volume=${GAIN_DB}dB"
+    if awk -v tp="$M_TP" -v g="$GAIN_DB" 'BEGIN { exit !(tp + g > -1.5) }'; then
+      # limit at -2.5 dBFS (1 dB under the true-peak target); the limiter delays by its 5 ms look-ahead minus one sample
+      AUDIO_FILTER="${AUDIO_FILTER},aresample=48000,apad=pad_dur=0.005,alimiter=limit=0.7499:attack=5:release=50:level=false,atrim=start_sample=239,asetpts=PTS-STARTPTS"
+    fi
   fi
 fi
 AUDIO_ARGS=(-af "$AUDIO_FILTER" -c:a aac -b:a 192k -ar 44100 -ac 2)

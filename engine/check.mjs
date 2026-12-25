@@ -66,15 +66,6 @@ export function measureLufs(mediaPath) {
   };
 }
 
-export function normalizeAudioLufs(inPath, outPath, targetLufs = -14) {
-  execFileSync(
-    "ffmpeg",
-    ["-y", "-v", "error", "-i", inPath, "-c:v", "copy", "-af", `loudnorm=I=${targetLufs}:TP=-1.5:LRA=11`, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", outPath],
-    { env: ENV_WITH_PATH }
-  );
-  return { outPath, targetLufs };
-}
-
 export function measureDuckingDb(voicePath, bgmPath) {
   const probeMean = (p) => {
     const r = spawnSync(
@@ -248,6 +239,7 @@ export function checkVideo(videoPath, opts = {}) {
   let maxVolumeDb = null;
   let lufs = null;
   let silenceSegments = [];
+  const audioGaps = [];
   if (aStream) {
     const afRun = spawnSync(
       "ffmpeg",
@@ -267,6 +259,29 @@ export function checkVideo(videoPath, opts = {}) {
       end: Number(m.end),
       duration: Number(m.duration),
     }));
+    // Packet continuity: every audio packet should start where the previous one ended. A hole shows up as
+    // one packet "lasting" much longer than the rest (containers store the jump as a longer duration).
+    const pkRun = spawnSync(
+      "ffprobe",
+      ["-v", "error", "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", videoPath],
+      { encoding: "utf8", env: ENV_WITH_PATH, maxBuffer: MAX_FFMPEG_BUFFER }
+    );
+    if (pkRun.error || pkRun.status !== 0) {
+      probeErrors.push(formatProbeError("audio packets", pkRun));
+    } else {
+      const packets = pkRun.stdout
+        .split("\n")
+        .map((line) => line.split(",").map(Number))
+        .filter(([pts, dur]) => Number.isFinite(pts) && Number.isFinite(dur) && dur > 0);
+      const nominal = packets.map(([, dur]) => dur).sort((x, y) => x - y)[Math.floor(packets.length / 2)] || 0;
+      for (let i = 0; i < packets.length - 1 && nominal > 0; i++) {
+        const [pts, dur] = packets[i];
+        const step = Math.max(dur, packets[i + 1][0] - pts);
+        if (step > nominal * 1.5) {
+          audioGaps.push({ atSec: Number(pts.toFixed(3)), missingMs: Math.round((step - nominal) * 1000) });
+        }
+      }
+    }
     // Loudness and true peak are always measured; --strict-lufs only tightens the pass criteria.
     if (opts.checkLufs !== false) {
       try {
@@ -367,6 +382,7 @@ export function checkVideo(videoPath, opts = {}) {
     freezeSegments.length === 0 &&
     !audioTooQuiet &&
     !audioSilent &&
+    audioGaps.length === 0 &&
     complianceIssues.length === 0 &&
     (beatAudit ? beatAudit.aligned : true) &&
     (duckingAudit ? duckingAudit.passed : true) &&
@@ -450,6 +466,13 @@ export function checkVideo(videoPath, opts = {}) {
       fix: `Longest keyframe interval is ${maxKeyframeIntervalSec}s; use a GOP of about 2 s (-g 2*fps).`,
     });
   }
+  if (audioGaps.length > 0) {
+    actionableIssues.push({
+      code: "AUDIO_GAP",
+      severity: "error",
+      fix: `Audio timestamps ${audioGaps.map((g) => `skip ${g.missingMs} ms at ${g.atSec.toFixed(2)} s`).join(", ")}: the track holds less sound than its length. Re-encode the audio from a continuous source.`,
+    });
+  }
   if (audioSilent) {
     // One message for one problem: gaps, level and loudness advice do not apply to a track with no signal.
     actionableIssues.push({
@@ -483,7 +506,7 @@ export function checkVideo(videoPath, opts = {}) {
     actionableIssues.push({
       code: "LUFS_OUT_OF_RANGE",
       severity: "warn",
-      fix: "Run loudnorm=I=-14:TP=-1.5:LRA=11 during final mux.",
+      fix: `Integrated loudness is ${lufs.integratedLufs} LUFS; the target is -14. Render again without --no-lufs, or apply a fixed gain of ${(-14 - lufs.integratedLufs).toFixed(1)} dB (with a limiter if peaks would pass -1.5 dBTP).`,
     });
   }
   if (complianceIssues.length > 0) {
@@ -530,6 +553,7 @@ export function checkVideo(videoPath, opts = {}) {
       maxVolumeDb,
       tooQuiet: Boolean(audioTooQuiet),
       silent: audioSilent,
+      gaps: audioGaps,
       lufs,
     },
     beatAudit,

@@ -6,7 +6,7 @@ import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { loadProject, resolveFps } from "./project.mjs";
 import { COLOR_VF, FASTSTART, h264Args, movieTimescaleArgs, muxDuration } from "./encode.mjs";
-import { buildAudioMaster, findBgm, loudnormFilter, measureLoudness, mixWithBgm } from "./audio.mjs";
+import { buildAudioMaster, findBgm, loudnessFilter, measureLoudness, mixWithBgm } from "./audio.mjs";
 import { pickTextColor } from "./color.mjs";
 import { createFrameGrabber, openFramePipe } from "./framepipe.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
@@ -646,12 +646,12 @@ export async function renderProject(projectDir, opts = {}) {
         mixWithBgm(masterPath, bgmPath, mixPath, { volume: config.bgmVolume ?? 0.16, totalSec });
       }
 
-      // Loudness: two-pass linear normalization of program material (narration and/or music).
-      // SFX-only and silent mixes are left alone: normalizing them only amplifies sparse effects,
-      // and loudnorm emits NaN samples on pure silence.
+      // Loudness: measure, then one fixed gain (plus a limiter only if peaks would exceed the ceiling)
+      // for program material (narration and/or music). SFX-only and silent mixes are left alone:
+      // normalizing them only amplifies sparse effects.
       const hasProgram = Boolean(bgmPath) || audioTracks.some((t) => t.kind === "narration");
       const measured = opts.normalizeLufs !== false && hasProgram ? measureLoudness(mixPath) : null;
-      const audioFilter = loudnormFilter(measured);
+      const audioFilter = loudnessFilter(measured);
 
       // The mix is exactly as long as the picture; -t trims the AAC encoder's end padding.
       const ffArgs = ["-y", "-v", "error", "-i", mergedPath, "-i", mixPath, "-map", "0:v", "-map", "1:a"];
