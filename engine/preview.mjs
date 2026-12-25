@@ -757,8 +757,15 @@ ${inlineStylesCode}
   const TOTAL_DUR = ${Number(durationSec.toFixed(3))};
   const MORPH_SEC = 0.45;
 
+  // Title of the video, shown as a small heading above every beat ("" when none was given).
+  const VIDEO_TITLE = ${safeJson(opts.title ? String(opts.title) : "")};
+
   const canvas = document.getElementById("stage");
-  const ctx = canvas.getContext("2d");
+  const stageCtx = canvas.getContext("2d");
+  // Drawing goes through \`ctx\`, which points at the stage or, during a beat change, at an offscreen buffer.
+  let ctx = stageCtx;
+  const ghostCanvas = document.createElement("canvas");
+  const ghostCtx = ghostCanvas.getContext("2d");
 
   function applyCanvasSize() {
     W = ASPECTS[activeAspect].w;
@@ -903,13 +910,6 @@ ${inlineStylesCode}
       ctx.fill();
     }
     ctx.restore();
-  }
-
-  // Style labels are bilingual ("孔版印刷 (Risograph)"); a video whose beat text has no CJK shows the Latin name only.
-  function styleLabelFor(label, beat) {
-    const latin = /\\(([^)]+)\\)\\s*$/.exec(label || "");
-    const beatText = (beat.title || "") + (beat.subtitle || "");
-    return latin && !/[\\u3040-\\u30ff\\u3400-\\u9fff\\uac00-\\ud7af]/.test(beatText) ? latin[1] : label;
   }
 
   function wrapLines(text, maxWidth, font) {
@@ -1097,19 +1097,24 @@ ${inlineStylesCode}
     }
     ctx.restore();
 
-    // Layer 3: Typography & Beat Header inside safe zone
-    const b3 = easeOutExpo(clamp((p - 0.08) / 0.35, 0, 1));
+    // Layer 3: Typography inside safe zone. The card fades in over the first half second of the beat
+    // (by time, not by share of the beat), so it is on screen when the narration starts.
+    const b3 = easeOutExpo(clamp((localT - 0.12) / 0.38, 0, 1));
     if (b3 > 0.01) {
       ctx.save();
       ctx.globalAlpha = b3;
       const padX = W * 0.09;
       const topY = H * (W < H ? 0.11 : 0.1);
 
-      // Top style + beat badge
-      ctx.fillStyle = pal.accent;
-      ctx.font = "700 " + Math.round(W * 0.028) + "px -apple-system, BlinkMacSystemFont, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(beat.tag + " · " + styleLabelFor(kit.label, beat), W * 0.5, topY);
+      // Top heading: the video's title (tool vocabulary such as beat numbers and style names stays out of the picture)
+      if (VIDEO_TITLE) {
+        const kickerFont = "700 " + Math.round(W * 0.034) + "px -apple-system, BlinkMacSystemFont, 'PingFang TC', sans-serif";
+        const kickerLines = wrapLines(VIDEO_TITLE, W - padX * 2, kickerFont).slice(0, 2);
+        ctx.fillStyle = pal.accent;
+        ctx.font = kickerFont;
+        ctx.textAlign = "center";
+        kickerLines.forEach((line, idx) => ctx.fillText(line, W * 0.5, topY + idx * Math.round(W * 0.045)));
+      }
 
       // Bottom narration card
       const titleFont = "700 " + Math.round(Math.min(W, H) * 0.05) + "px 'PingFang TC', 'Noto Sans TC', sans-serif";
@@ -1162,13 +1167,28 @@ ${inlineStylesCode}
     ctx.clearRect(0, 0, W, H);
     drawBeatFrame(kit, state.beat, state.local, state.dur, t, boil);
 
+    // Beat change: the finished previous beat is drawn whole into an offscreen buffer and dissolved out over
+    // the new one, so the drawing and its caption card fade together from 100 % (no snap, no one-frame pop).
     if (state.index > 0 && state.local < MORPH_SEC) {
       const alpha = 1 - clamp(state.local / MORPH_SEC, 0, 1);
-      if (alpha > 0.02) {
-        ctx.save();
-        ctx.globalAlpha = alpha * 0.35;
+      if (alpha > 0.004) {
+        if (ghostCanvas.width !== canvas.width || ghostCanvas.height !== canvas.height) {
+          ghostCanvas.width = canvas.width;
+          ghostCanvas.height = canvas.height;
+        }
         const prev = BEATS[state.index - 1];
-        drawBeatFrame(kit, prev, prev.end - prev.start, prev.end - prev.start, t, boil);
+        ctx = ghostCtx;
+        try {
+          ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
+          ctx.clearRect(0, 0, W, H);
+          drawBeatFrame(kit, prev, prev.end - prev.start, prev.end - prev.start, t, boil);
+        } finally {
+          ctx = stageCtx;
+        }
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(ghostCanvas, 0, 0);
         ctx.restore();
       }
     }
@@ -1418,7 +1438,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
   buildMode1CStyleGalleryHtml(htmlPath, {
     defaultStyle: style,
     aspect,
-    title: opts.title || "ShotFlow Mode 1C",
+    title: opts.title, // shown above each beat; no title, no heading
     beats: syncedBeats,
     durationSec: totalSec
   });

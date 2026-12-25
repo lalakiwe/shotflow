@@ -116,7 +116,7 @@ test("NF-1: shotflow record captures a page, or explains exactly what is missing
   }
 });
 
-test("GN-7: Mode 1C captions wrap on word boundaries and English videos show the Latin style name", async () => {
+test("GN-7 / FU-6-3: Mode 1C captions wrap on word boundaries; the picture shows the title, not beat numbers or style names", async () => {
   const { buildMode1CStyleGalleryHtml } = await import("../engine/preview.mjs");
   const dir = tmpDir("wrap");
   try {
@@ -140,9 +140,15 @@ test("GN-7: Mode 1C captions wrap on word boundaries and English videos show the
     assert.ok(zh.length >= 2 && zh.every((l) => Array.from(l).length <= 11), `zh lines: ${JSON.stringify(zh)}`);
     assert.deepEqual(wrapLines("Supercalifragilisticexpialidocious", 100, "x").join(""), "Supercalifragilisticexpialidocious");
 
-    const styleLabelFor = new Function(`${src("styleLabelFor")}; return styleLabelFor;`)();
-    assert.equal(styleLabelFor("孔版印刷 (Risograph)", { title: "Slow spiral", subtitle: "Pour slowly." }), "Risograph");
-    assert.equal(styleLabelFor("孔版印刷 (Risograph)", { title: "慢慢注水", subtitle: "" }), "孔版印刷 (Risograph)");
+    // The heading above each beat is the video's title; tool vocabulary is not drawn into the frame.
+    assert.match(page, /const VIDEO_TITLE = "";/, "no title given: no heading");
+    assert.ok(!/fillText\(beat\.tag/.test(page), "beat numbers are not drawn");
+    assert.ok(!/styleLabelFor|kit\.label, beat/.test(page), "style names are not drawn");
+    assert.match(page, /wrapLines\(VIDEO_TITLE,/);
+    buildMode1CStyleGalleryHtml(out, { defaultStyle: "riso", aspect: "9:16", title: 'Why "pour-over" tastes sweeter </script>', beats: [{ id: "01", title: "Slow spiral", subtitle: "x", start: 0, end: 2 }] });
+    const titled = fs.readFileSync(out, "utf8");
+    assert.ok(titled.includes('const VIDEO_TITLE = "Why \\"pour-over\\" tastes sweeter \\u003c/script>";') || /const VIDEO_TITLE = "Why \\"pour-over\\" tastes sweeter [^\n]*script/.test(titled), "the title is embedded safely");
+    assert.ok(!titled.includes('sweeter </script>";'), "a title cannot close the script element");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -279,6 +285,45 @@ test("NF-12: --offline also keeps Mode 1C and Blender scaffolds on local voices"
       assert.equal(res.status, 0, res.stderr);
       assert.equal(fs.existsSync(marker), false, "style-gallery --render --offline must not start the online TTS engine");
     }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("TR-6-2 / FU-6-3: a Mode 1C beat change dissolves without a one-frame pop, and the title is in the picture", RENDER, async () => {
+  const { exportMode1CVideo } = await import("../engine/preview.mjs");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { execFileSync, spawnSync } = await import("node:child_process");
+  const dir = tmpDir("c-beatchange");
+  const beats = [
+    { id: "01", title: "First beat", narration: "The first card has its own line of text.", durationSec: 2.4, motif: "wave" },
+    { id: "02", title: "Second beat", narration: "The second card replaces it without a pop.", durationSec: 2.4, motif: "network" },
+  ];
+  // Mean luma change from each frame to the next, at 160 px wide.
+  const frameSteps = (file) => {
+    const res = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-vf", "scale=160:-2,tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-", "-f", "null", "-"], { encoding: "utf8" });
+    return [...res.stdout.matchAll(/YAVG=([\d.]+)/g)].map((m) => Number(m[1]));
+  };
+  const topBand = (file, out) => execFileSync("ffmpeg", ["-y", "-v", "error", "-ss", "1.5", "-i", file, "-frames:v", "1", "-vf", "crop=iw:ih*0.08:0:ih*0.07,format=gray", "-f", "rawvideo", out]);
+  try {
+    const titled = await exportMode1CVideo(path.join(dir, "titled"), { title: "Kicker Title", beats, style: "riso", aspect: "9:16", noTts: true, fps: 24, chromePath: findChrome() });
+    const steps = frameSteps(titled.finalMp4);
+    // Beat 2 starts near frame 69 of 136. Around it the largest single-frame change used to be 2.3 (the card
+    // vanishing in one frame) against 0.5 for normal motion; a dissolve stays close to normal motion.
+    const around = steps.slice(60, 95);
+    const normal = steps.slice(30, 60).reduce((a, b) => a + b, 0) / 30;
+    assert.ok(Math.max(...around) < Math.max(1.2, normal * 2.2), `largest frame-to-frame change at the beat change is ${Math.max(...around)} (normal motion ${normal.toFixed(2)})`);
+
+    const plain = await exportMode1CVideo(path.join(dir, "plain"), { beats, style: "riso", aspect: "9:16", noTts: true, fps: 24, chromePath: findChrome() });
+    topBand(titled.finalMp4, path.join(dir, "titled.gray"));
+    topBand(plain.finalMp4, path.join(dir, "plain.gray"));
+    const a = fs.readFileSync(path.join(dir, "titled.gray"));
+    const b = fs.readFileSync(path.join(dir, "plain.gray"));
+    let darkerWithTitle = 0;
+    for (let i = 0; i < a.length; i++) if (b[i] - a[i] > 40) darkerWithTitle++;
+    assert.ok(darkerWithTitle > 150, `the title is drawn in the top band (${darkerWithTitle} pixels differ)`);
+    const spread = (buf) => Math.max(...buf) - Math.min(...buf);
+    assert.ok(spread(b) < 40, `without a title the top band is empty (luma spread ${spread(b)})`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
