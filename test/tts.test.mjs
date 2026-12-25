@@ -259,3 +259,66 @@ test("FU-6-5: estimated word timings follow the pauses in the recording instead 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T3-7-1: edge-tts narration gets real word times, and the timing label says what was actually delivered", async () => {
+  const { cueGrain, findTriggerTime } = await import("../engine/tts.mjs");
+  const ZH = "模式有四種。外觀可以換。";
+  const words = [
+    { text: "模式", startSec: 0.1, endSec: 0.5 }, { text: "有", startSec: 0.5, endSec: 0.6 }, { text: "四種", startSec: 0.6, endSec: 1.0 },
+    { text: "外觀", startSec: 1.4, endSec: 1.8 }, { text: "可以", startSec: 1.8, endSec: 2.0 }, { text: "換", startSec: 2.0, endSec: 2.2 },
+  ];
+  const sentences = [{ text: "模式有四種。", startSec: 0.1, endSec: 1.0 }, { text: "外觀可以換。", startSec: 1.4, endSec: 2.2 }];
+  assert.equal(cueGrain(ZH, words), "word");
+  assert.equal(cueGrain(ZH, sentences), "sentence");
+  assert.equal(cueGrain("Water at ninety two degrees. Then bloom.", [{ text: "Water at ninety two degrees.", startSec: 0, endSec: 2 }, { text: "Then bloom.", startSec: 2.3, endSec: 3 }]), "sentence");
+  assert.equal(cueGrain("anything", []), "none");
+  // A trigger is found at its own word, also when it spans two cues ("四種" + "外觀" never; "可以換" = 可以 + 換).
+  assert.equal(findTriggerTime("外觀", words, ZH, 2.65), 1.4);
+  assert.equal(findTriggerTime("可以換", words, ZH, 2.65), 1.8);
+
+  const dir = tmpDir("edgewords");
+  try {
+    const venv = path.join(dir, "venv");
+    const log = path.join(dir, "calls.log");
+    fs.mkdirSync(path.join(venv, "bin"), { recursive: true });
+    // Stand-in for the edge-tts command: one cue per sentence, as edge-tts 7.x writes.
+    fs.writeFileSync(path.join(venv, "bin", "edge-tts"), `#!/bin/bash
+media=""; subs=""
+while [ $# -gt 0 ]; do case "$1" in --write-media) media="$2"; shift;; --write-subtitles) subs="$2"; shift;; esac; shift; done
+echo "cli" >> "${log}"
+ffmpeg -y -v error -f lavfi -i "sine=frequency=330:duration=2.3" -c:a libmp3lame "$media"
+printf 'WEBVTT\\n\\n00:00:00.100 --> 00:00:01.000\\n模式有四種。\\n\\n00:00:01.400 --> 00:00:02.200\\n外觀可以換。\\n' > "$subs"
+`, { mode: 0o755 });
+    const env = { ...process.env, SHOTFLOW_VENV_DIR: venv, SHOTFLOW_PIPER_DIR: path.join(dir, "no-voices") };
+    const wordsFile = path.join(dir, "words.json");
+    const tts = () => {
+      const res = runCli(["tts", ZH, "--out", path.join(dir, "zh.mp3"), "--words", wordsFile], { env });
+      assert.equal(res.status, 0, res.stderr);
+      return { stdout: res.stdout, cues: JSON.parse(fs.readFileSync(wordsFile, "utf8")) };
+    };
+
+    // Only the command line is available: sentence times, said so, with the words placed inside their sentence.
+    const viaCli = tts();
+    assert.match(viaCli.stdout, /timing: sentence/);
+    const second = viaCli.cues.find((c) => c.text.startsWith("外"));
+    assert.ok(second.startSec >= 1.4 - 0.001 && second.startSec < 1.6, `second sentence starts at ${second.startSec}`);
+    assert.ok(viaCli.cues.every((c) => c.endSec <= 2.2 + 0.001), "no word runs past the last sentence");
+
+    // With the Python that has edge-tts installed next to the command, the helper returns a time for every word.
+    fs.writeFileSync(path.join(venv, "bin", "python"), `#!/bin/bash
+media=""; words=""; args="$*"
+while [ $# -gt 0 ]; do case "$1" in --write-media) media="$2"; shift;; --write-words) words="$2"; shift;; esac; shift; done
+echo "helper $args" >> "${log}"
+ffmpeg -y -v error -f lavfi -i "sine=frequency=330:duration=2.3" -c:a libmp3lame "$media"
+cat > "$words" <<'JSON'
+${JSON.stringify(words)}
+JSON
+`, { mode: 0o755 });
+    const viaHelper = tts();
+    assert.match(fs.readFileSync(log, "utf8").trim().split("\n").at(-1), /^helper \S*edge_tts_words\.py --voice zh-TW-HsiaoChenNeural /);
+    assert.match(viaHelper.stdout, /timing: word/);
+    assert.deepEqual(viaHelper.cues, words);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

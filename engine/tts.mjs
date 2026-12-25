@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { ENV_WITH_PATH, which } from "./env.mjs";
 
 export function probeAudioDuration(audioPath) {
@@ -70,6 +71,20 @@ export function estimateWordTimings(text, durationSec) {
     cursor += span;
     return item;
   });
+}
+
+/**
+ * How fine a cue list is for a narration: "word" when there is roughly a cue per word (per two characters
+ * for Chinese, Japanese and Korean), "sentence" for coarser cues, "none" without cues.
+ */
+export function cueGrain(text, cues) {
+  const timed = (cues || []).filter((c) => typeof c.startSec === "number" && typeof c.endSec === "number");
+  if (timed.length === 0) return "none";
+  const clean = String(text || "").trim();
+  const cjkChars = (clean.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g) || []).length;
+  const latinWords = clean.replace(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g, " ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  const expected = latinWords + cjkChars / 2.5;
+  return timed.length >= Math.max(2, expected * 0.6) ? "word" : "sentence";
 }
 
 /** Voiced stretches of a narration recording as `[{ startSec, endSec }]`, found from its silences. */
@@ -199,6 +214,19 @@ export function findTriggerTime(triggerWord, cues, narration, durationSec, fallb
       }
       return c.startSec;
     }
+  }
+
+  // A trigger made of several word cues ("可以換" spoken as 可以 + 換): find it in the cues read together.
+  if (cues.length > 1) {
+    let joined = "";
+    const starts = [];
+    for (const c of cues) {
+      const piece = String(c.text || c.word || "").toLowerCase().replace(/\s+/g, "");
+      for (let k = 0; k < piece.length; k++) starts.push(c.startSec);
+      joined += piece;
+    }
+    const at = joined.indexOf(needle.replace(/\s+/g, ""));
+    if (at >= 0) return starts[at];
   }
 
   const idx = (narration || "").toLowerCase().indexOf(needle);
@@ -512,6 +540,67 @@ function synthesizeFresh(scene, outDir, opts = {}) {
   throw new Error(`No TTS engine could speak this narration (piper, edge-tts or macOS 'say').${hints} Run './scripts/setup.sh --mode 1b' or pass --no-tts.${detail}`);
 }
 
+const EDGE_WORDS_HELPER = fileURLToPath(new URL("../scripts/edge_tts_words.py", import.meta.url));
+
+/** The Python interpreter that has edge-tts installed: the one next to the `edge-tts` command. */
+function edgePython(edgeTtsPath) {
+  if (!edgeTtsPath) return null;
+  const dirs = [path.dirname(edgeTtsPath)];
+  try {
+    dirs.push(path.dirname(fs.realpathSync(edgeTtsPath)));
+  } catch {
+    // keep the first directory
+  }
+  for (const dir of dirs) {
+    const python = path.join(dir, "python");
+    if (fs.existsSync(python)) return python;
+  }
+  return null;
+}
+
+/**
+ * Turns whatever cues an engine returned into word cues, and says how good they are:
+ * "word" (the engine timed every word), "sentence" (words spread inside each timed sentence),
+ * or "pauses" (words placed between the pauses found in the recording).
+ */
+function toWordCues(text, cues, audioPath, durationSec) {
+  const grain = cueGrain(text, cues);
+  if (grain === "word") return { cues, source: "word" };
+  if (grain === "sentence") {
+    const sentences = splitSentences(estimateWordTimings(text, durationSec).map((c) => c.word));
+    if (sentences.length === cues.length) {
+      const out = [];
+      sentences.forEach((words, i) => {
+        const chars = words.reduce((n, w) => n + w.length, 0) || 1;
+        const span = cues[i].endSec - cues[i].startSec;
+        let done = 0;
+        for (const word of words) {
+          const from = cues[i].startSec + (done / chars) * span;
+          done += word.length;
+          out.push({ text: word, startSec: Number(from.toFixed(3)), endSec: Number((cues[i].startSec + (done / chars) * span).toFixed(3)) });
+        }
+      });
+      return { cues: out, source: "sentence" };
+    }
+  }
+  return { cues: alignWordTimings(text, detectSpeechSegments(audioPath), durationSec), source: "pauses" };
+}
+
+/** Groups a word list into sentences (a sentence ends with . ! ? or their full-width forms). */
+function splitSentences(words) {
+  const groups = [];
+  let current = [];
+  for (const w of words) {
+    current.push(w);
+    if (SENTENCE_END.test(w)) {
+      groups.push(current);
+      current = [];
+    }
+  }
+  if (current.length) groups.push(current);
+  return groups;
+}
+
 /** Seconds of silence piper leaves after each sentence: long enough to find the sentence boundaries again. */
 const PIPER_SENTENCE_SILENCE_SEC = 0.3;
 
@@ -537,12 +626,40 @@ const RUNNERS = {
 
   "edge-tts"({ attempt, text, pace, mp3Path, vttPath, textPath }) {
     const edgeTts = which("edge-tts");
+    const python = edgePython(edgeTts);
+    const wordsPath = `${mp3Path}.words.json`;
     const ratePct = Math.round((pace - 1) * 100);
     const rateArg = `${ratePct >= 0 ? "+" : ""}${ratePct}%`;
     fs.writeFileSync(textPath, text + "\n", "utf8");
+    const finish = (candidate, rawCues, source) => {
+      const speechSec = probeAudioDuration(mp3Path);
+      assertPlausibleSpeech(text, speechSec, candidate);
+      for (const leftover of [textPath, wordsPath]) fs.rmSync(leftover, { force: true });
+      const durationSec = speechSec + 0.45;
+      const timed = toWordCues(text, rawCues, mp3Path, durationSec);
+      return { durationSec, cues: timed.cues, cueSource: source || timed.source, voiceUsed: candidate };
+    };
     let lastError = "edge-tts produced empty or truncated audio";
     for (const candidate of [attempt.voice, fallbackVoiceFor(attempt.voice)].filter(Boolean)) {
       for (let tryNo = 0; tryNo < 2; tryNo++) {
+        // 1. The Python API, which returns a time for every word (the command line only gives sentences).
+        if (python && fs.existsSync(EDGE_WORDS_HELPER)) {
+          try {
+            execFileSync(python, [EDGE_WORDS_HELPER, "--voice", candidate, "--rate", rateArg, "--file", textPath, "--write-media", mp3Path, "--write-words", wordsPath], {
+              env: ENV_WITH_PATH,
+              stdio: "pipe",
+              timeout: ttsTimeoutMs(text),
+            });
+            if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 512) {
+              const words = JSON.parse(fs.readFileSync(wordsPath, "utf8"));
+              if (Array.isArray(words) && words.length > 0) return finish(candidate, words, "word");
+            }
+          } catch (err) {
+            lastError = err?.stderr?.toString()?.trim() || err?.message || String(err);
+            for (const leftover of [mp3Path, wordsPath]) fs.rmSync(leftover, { force: true });
+          }
+        }
+        // 2. The command line.
         try {
           execFileSync(
             edgeTts,
@@ -550,12 +667,7 @@ const RUNNERS = {
             { env: ENV_WITH_PATH, stdio: "pipe", timeout: ttsTimeoutMs(text) }
           );
           if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 512) {
-            const speechSec = probeAudioDuration(mp3Path);
-            assertPlausibleSpeech(text, speechSec, candidate);
-            fs.rmSync(textPath, { force: true });
-            const durationSec = speechSec + 0.45;
-            const cues = fs.existsSync(vttPath) ? parseVttCues(fs.readFileSync(vttPath, "utf8")) : estimateWordTimings(text, durationSec);
-            return { durationSec, cues, voiceUsed: candidate };
+            return finish(candidate, fs.existsSync(vttPath) ? parseVttCues(fs.readFileSync(vttPath, "utf8")) : [], null);
           }
         } catch (err) {
           lastError = err?.stderr?.toString()?.trim() || err?.message || String(err);
@@ -754,7 +866,8 @@ export function narrateToFile(text, outPath, opts = {}) {
   const res = synthesizeSceneAudio({ id, narration: text }, outDir, { voice: opts.voice, pace: opts.pace || 1.0, offline: Boolean(opts.offline) });
   fs.renameSync(res.audioPath, outPath);
   fs.rmSync(path.join(outDir, `${id}.vtt`), { force: true });
-  return { engine: res.engine, voiceUsed: res.voiceUsed, speechSec: probeAudioDuration(outPath), notices: res.notices || [] };
+  const cues = (res.cues || []).map((c) => ({ text: c.text || c.word, startSec: c.startSec, endSec: c.endSec }));
+  return { engine: res.engine, voiceUsed: res.voiceUsed, speechSec: probeAudioDuration(outPath), notices: res.notices || [], cues, timing: res.cueSource || "estimated" };
 }
 
 /** Downloads a piper voice into the voice folder with piper's own downloader (from Hugging Face). */

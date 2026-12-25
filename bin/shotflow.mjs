@@ -29,7 +29,7 @@ Usage:
   shotflow capture <url> --out <dir>
   shotflow record <url> --out <dir> [--steps steps.json] [--duration 6]
   shotflow render <dir> [--size 16:9|9:16|4:5|1:1] [--format mp4|gif|mov] [--transparent] [--fps 30] [--voice <voice>] [--no-tts] [--no-tts-cache] [--no-lufs] [--offline] [--workers <1-8>] [--quiet] [--keep-temp] [--gif-width <px>] [--gif-fps <n>]
-  shotflow tts <text> --out <file.mp3> [--file <text-file>] [--voice <voice>] [--pace 1.0] [--offline]
+  shotflow tts <text> --out <file.mp3> [--words <times.json>] [--file <text-file>] [--voice <voice>] [--pace 1.0] [--offline]
   shotflow voices [install <piper-voice>]
   shotflow music [--style <21-styles>] [--sfx digital|organico|cinematico|minimo|juguete] [--duration 20] [--seed 1024] [--out bgm.wav]
   shotflow beats <audio-file> [--count 8] [--min-gap 1.2] [--out beats.json]
@@ -218,6 +218,7 @@ async function main() {
         voice: { type: "string" },
         pace: { type: "string", default: "1.0" },
         offline: { type: "boolean", default: false },
+        words: { type: "string" },
       },
     });
     const text = (values.file ? fs.readFileSync(path.resolve(values.file), "utf8") : positionals.join(" ")).trim();
@@ -228,7 +229,8 @@ async function main() {
     const outPath = path.resolve(values.out);
     const res = narrateToFile(text, outPath, { voice: values.voice, pace, offline: values.offline });
     for (const notice of res.notices) console.error(`Note: ${notice}`);
-    console.log(`${outPath}: ${res.engine} (${res.voiceUsed}), ${res.speechSec.toFixed(2)}s`);
+    if (values.words) fs.writeFileSync(path.resolve(values.words), JSON.stringify(res.cues, null, 1));
+    console.log(`${outPath}: ${res.engine} (${res.voiceUsed}), ${res.speechSec.toFixed(2)}s, timing: ${res.timing}`);
     return;
   }
 
