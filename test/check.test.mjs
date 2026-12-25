@@ -165,3 +165,26 @@ test("T5-7-1: an intentionally silent video passes check with --silent-ok, and t
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T7A-7-8: the triplet sheet covers every cut asked for and the report says how many", () => {
+  const dir = tmpDir("triplets");
+  try {
+    const video = path.join(dir, "v.mp4");
+    ff(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=12", "-f", "lavfi", "-i", "anoisesrc=color=pink:duration=12:seed=5,volume=0.25",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "60", ...TAGS, "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", video]);
+    const sheet = path.join(dir, "triplets.jpg");
+    const cuts = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const report = checkVideo(video, { tripletsPath: sheet, cutTimes: cuts });
+    assert.deepEqual(report.tripletCuts, { inspected: 9, requested: 9 });
+    const size = execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", sheet], { encoding: "utf8" }).trim().split(",").map(Number);
+    assert.equal(size[1], 9 * 180, `nine rows of 180 px, got ${size}`);
+    const cli = runCli(["check", video, "--triplets", sheet, "--cuts", cuts.join(",")]);
+    assert.match(cli.stdout, /Triplets:\s+\S+triplets\.jpg \(9 of 9 cuts\)/);
+    // More cuts than a sheet holds: said plainly.
+    const many = Array.from({ length: 30 }, (_, i) => 0.3 + i * 0.38);
+    const capped = runCli(["check", video, "--triplets", sheet, "--cuts", many.join(",")]);
+    assert.match(capped.stdout, /\(24 of 30 cuts; the sheet holds at most 24/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -716,6 +716,10 @@ async function main() {
       for (const issue of report.actionableIssues) console.log(`  [${issue.severity}] ${issue.code}: ${issue.fix}`);
       console.log(`  Status:     ${report.passed ? "PASS" : "ISSUES FOUND"}`);
       if (report.contactSheetPath) console.log(`  Sheet:      ${report.contactSheetPath}`);
+      if (report.tripletsPath) {
+        const { inspected, requested } = report.tripletCuts;
+        console.log(`  Triplets:   ${report.tripletsPath} (${inspected} of ${requested} cuts${inspected < requested ? `; the sheet holds at most ${inspected}, run check again with the remaining --cuts` : ""})`);
+      }
     }
     process.exitCode = report.passed ? 0 : 2;
     return;

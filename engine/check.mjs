@@ -100,16 +100,17 @@ export function checkTextOverArt(textBoxes = [], artBoxes = []) {
 }
 
 /**
- * Generates a 3-column transition-triplet contact sheet for up to 6 cut timestamps:
+ * Generates a 3-column transition-triplet contact sheet, one row per cut (at most MAX_TRIPLET_CUTS):
  * each row captures [t-0.15s | t+0.05s | t+0.25s] to catch crossfade ghosting or jump cuts.
+ * `cutsRequested` and `cutsInspected` say whether any cut was left out.
  */
+export const MAX_TRIPLET_CUTS = 24;
+
 export function generateTransitionTriplets(videoPath, cutTimes = [], outPath, opts = {}) {
   if (!fs.existsSync(videoPath)) throw new Error(`Video file not found: ${videoPath}`);
-  const cuts = cutTimes
-    .map(Number)
-    .filter((n) => Number.isFinite(n) && n >= 0)
-    .slice(0, opts.maxCuts || 6);
-  if (cuts.length === 0) return { tripletsPath: null, cutsInspected: 0 };
+  const requested = cutTimes.map(Number).filter((n) => Number.isFinite(n) && n >= 0);
+  const cuts = requested.slice(0, opts.maxCuts || MAX_TRIPLET_CUTS);
+  if (cuts.length === 0) return { tripletsPath: null, cutsInspected: 0, cutsRequested: 0 };
 
   let durationSec = opts.durationSec;
   if (!Number.isFinite(durationSec) || durationSec <= 0) {
@@ -160,7 +161,7 @@ export function generateTransitionTriplets(videoPath, cutTimes = [], outPath, op
       ],
       { env: ENV_WITH_PATH }
     );
-    return { tripletsPath: outPath, cutsInspected: cuts.length };
+    return { tripletsPath: outPath, cutsInspected: cuts.length, cutsRequested: requested.length };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -316,9 +317,11 @@ export function checkVideo(videoPath, opts = {}) {
 
   // Optional transition-triplet contact sheet for ghosting/cut inspection
   let tripletsPath = null;
+  let tripletCuts = null;
   if (opts.tripletsPath && Array.isArray(opts.cutTimes) && opts.cutTimes.length > 0) {
     const tripRes = generateTransitionTriplets(videoPath, opts.cutTimes, opts.tripletsPath, { durationSec });
     tripletsPath = tripRes.tripletsPath;
+    tripletCuts = { inspected: tripRes.cutsInspected, requested: tripRes.cutsRequested };
   }
 
   const audioTooQuiet = aStream && meanVolumeDb !== null && meanVolumeDb < -45;
@@ -575,6 +578,7 @@ export function checkVideo(videoPath, opts = {}) {
     actionableIssues,
     contactSheetPath,
     tripletsPath,
+    tripletCuts,
     passed,
   };
 }
