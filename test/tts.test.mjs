@@ -66,3 +66,29 @@ test("GN-3: narration that starts with a dash is spoken, not parsed as an option
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("GN-4: a trigger word matches the spoken word itself, not a longer word that contains it", async () => {
+  const { estimateWordTimings, findTriggerTime } = await import("../engine/tts.mjs");
+  const narration = "Render every frame locally, then confirm it runs completely local.";
+  const cues = estimateWordTimings(narration, 6);
+  const locally = cues.find((c) => c.word.startsWith("locally")).startSec;
+  const local = cues.find((c) => c.word === "local.").startSec;
+  assert.ok(local > locally);
+  assert.equal(findTriggerTime("local", cues, narration, 6), local);
+  assert.equal(findTriggerTime("Locally", cues, narration, 6), locally);
+  // Phrases and sentence-level cues keep the previous substring behavior.
+  assert.equal(findTriggerTime("MP4", [{ startSec: 1.1, endSec: 2.4, text: "and render your MP4" }], "x", 3), 1.1);
+});
+
+test("RL-8: an unreadable audio file fails with a clear duration error", async () => {
+  const { probeAudioDuration } = await import("../engine/tts.mjs");
+  const dir = tmpDir("probe");
+  try {
+    const { execFileSync } = await import("node:child_process");
+    const empty = `${dir}/empty.wav`;
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "0", empty]);
+    assert.throws(() => probeAudioDuration(empty), /Could not read audio duration/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

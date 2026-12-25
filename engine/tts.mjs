@@ -9,7 +9,11 @@ export function probeAudioDuration(audioPath) {
     ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", audioPath],
     { encoding: "utf8", env: ENV_WITH_PATH }
   ).trim();
-  return Number.parseFloat(out);
+  const seconds = Number.parseFloat(out);
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    throw new Error(`Could not read audio duration of ${audioPath} (ffprobe returned '${out}'). The file is empty or not audio.`);
+  }
+  return seconds;
 }
 
 function parseSrtTimestamp(ts) {
@@ -72,6 +76,11 @@ export function estimateWordTimings(text, durationSec) {
 export function findTriggerTime(triggerWord, cues, narration, durationSec, fallbackRatio = 0.25) {
   if (!triggerWord) return Number((durationSec * fallbackRatio).toFixed(3));
   const needle = triggerWord.toLowerCase();
+
+  // Word-grained cues: prefer the cue that IS the word ("local"), not one that merely contains it ("locally").
+  const bare = (w) => String(w || "").toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  const exact = cues.find((c) => bare(c.text || c.word) === bare(needle));
+  if (exact) return exact.startSec;
 
   for (const c of cues) {
     const hay = (c.text || c.word || "").toLowerCase();
