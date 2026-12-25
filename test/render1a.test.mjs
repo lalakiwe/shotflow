@@ -124,3 +124,44 @@ test("MP-12: Mode 1A rotates zoom and pan moves, warns about heavy crops, and no
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("NF-5: Mode 1A keeps an exact frame rate when the total length is not a round number", () => {
+  const dir = tmpDir("exact1a");
+  try {
+    still(path.join(dir, "p01.png"), "navy");
+    const file = render1a(dir, "0.3334"); // 10 frames = 0.333333... s
+    const { video } = probe(file);
+    assert.equal(Number(video.nb_frames), 10);
+    assert.equal(video.avg_frame_rate, "30/1");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("PF-3 / NF-4: the Swift helpers are compiled once and reused from the cache", { skip: process.platform !== "darwin" ? "macOS only" : false }, () => {
+  const dir = tmpDir("swiftcache");
+  try {
+    const cache = path.join(dir, "cache");
+    const proj = path.join(dir, "proj");
+    fs.mkdirSync(proj);
+    still(path.join(proj, "p01.png"), "navy");
+    fs.writeFileSync(path.join(proj, "subtitles.srt"), "1\n00:00:00,100 --> 00:00:00,900\nCache probe\n");
+    render1a(proj, "1", { SHOTFLOW_CACHE_DIR: cache });
+    const bins = fs.readdirSync(path.join(cache, "bin"));
+    assert.ok(bins.some((b) => b.startsWith("render_kenburns-")), `cached binaries: ${bins}`);
+    // Second run: a swiftc that always fails proves nothing is recompiled.
+    const shim = path.join(dir, "shim");
+    fs.mkdirSync(shim);
+    fs.writeFileSync(path.join(shim, "swiftc"), "#!/bin/bash\necho 'swiftc must not run' >&2\nexit 9\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(shim, "swift"), "#!/bin/bash\necho 'swift must not run' >&2\nexit 9\n", { mode: 0o755 });
+    fs.rmSync(path.join(proj, "final.mp4"));
+    const script = fs.readFileSync(SCRIPT, "utf8").replace(/^export PATH=.*$/m, `export PATH="${shim}:$PATH"`);
+    const patched = path.join(dir, "render_ffmpeg.sh");
+    fs.writeFileSync(patched, script, { mode: 0o755 });
+    for (const f of ["render_kenburns.swift", "render_subtitles.swift"]) fs.copyFileSync(path.join(ROOT, "scripts", f), path.join(dir, f));
+    execFileSync("bash", [patched, proj, "9:16", "1"], { env: { ...process.env, SHOTFLOW_RES: "360p", SHOTFLOW_CACHE_DIR: cache }, stdio: "pipe" });
+    assert.ok(fs.existsSync(path.join(proj, "final.mp4")));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -5,6 +5,9 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { findChrome } from "../engine/env.mjs";
 
+// Keep compiled helper binaries out of the user's real ~/.shotflow-cache while testing.
+process.env.SHOTFLOW_CACHE_DIR ??= path.join(os.tmpdir(), "shotflow-test-cache");
+
 export const ROOT = path.resolve(import.meta.dirname, "..");
 export const CLI = path.join(ROOT, "bin", "shotflow.mjs");
 

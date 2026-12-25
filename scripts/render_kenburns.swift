@@ -30,6 +30,18 @@ guard let nsImage = NSImage(contentsOfFile: imagePath),
     exit(2)
 }
 
+// Tell the user when a still loses a lot of picture to the aspect-fill crop (stderr; stdout carries raw frames).
+if let label = ProcessInfo.processInfo.environment["SHOTFLOW_CROP_NOTE"], !label.isEmpty {
+    let srcAspect = Double(cgImage.width) / Double(cgImage.height)
+    let outAspect = Double(width) / Double(height)
+    let kept = srcAspect > outAspect ? outAspect / srcAspect : srcAspect / outAspect
+    let cropPct = Int(((1.0 - kept) * 100.0).rounded())
+    if cropPct >= 20 {
+        let name = (imagePath as NSString).lastPathComponent
+        fputs("  Note: \(name) is \(cgImage.width)x\(cgImage.height); about \(cropPct)% of it falls outside the \(label) frame (pan segments sweep across it, zoom segments crop to the center).\n", stderr)
+    }
+}
+
 let totalFrames = max(1, Int(round(duration * fps)))
 let bytesPerRow = width * 4
 let colorSpace = CGColorSpaceCreateDeviceRGB()

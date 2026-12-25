@@ -376,7 +376,7 @@ test("render_ffmpeg.sh handles paths with spaces/apostrophes, odd-dim clamping, 
 
     const scriptPath = path.resolve(import.meta.dirname, "../scripts/render_ffmpeg.sh");
     execFileSync("bash", [scriptPath, projDir, "9:16"], {
-      env: { ...process.env, SHOTFLOW_WIDTH: "361", SHOTFLOW_HEIGHT: "641" },
+      env: { ...process.env, SHOTFLOW_WIDTH: "361", SHOTFLOW_HEIGHT: "641", SHOTFLOW_CACHE_DIR: path.join(os.tmpdir(), "shotflow-test-cache") },
       stdio: "pipe",
     });
 

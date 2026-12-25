@@ -81,10 +81,36 @@ get_duration() {
 echo "Rendering ${#IMAGES[@]} segments at ${WIDTH}x${HEIGHT} (${FPS}fps)..."
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Compiles a Swift helper once and reuses it: the binary is cached under
+# ${SHOTFLOW_CACHE_DIR:-~/.shotflow-cache}/bin, keyed by the source file's hash.
+# Prints the binary path, or nothing when it cannot be built.
+swift_cached_bin() {
+  local src="$1"
+  local name hash cache_dir bin tmp
+  name="$(basename "${src%.swift}")"
+  hash="$(shasum -a 256 "$src" 2>/dev/null | cut -c1-16)"
+  cache_dir="${SHOTFLOW_CACHE_DIR:-$REAL_HOME/.shotflow-cache}/bin"
+  bin="$cache_dir/${name}-${hash}"
+  if [[ -n "$hash" && -x "$bin" ]]; then
+    printf '%s' "$bin"
+    return 0
+  fi
+  command -v swiftc >/dev/null 2>&1 || return 0
+  if [[ -z "$hash" ]] || ! mkdir -p "$cache_dir" 2>/dev/null; then
+    bin="$WORK_DIR/$name" # cache unavailable: build into the work dir for this run only
+  fi
+  tmp="${bin}.tmp.$$"
+  if swiftc -O "$src" -o "$tmp" >&2 && mv "$tmp" "$bin"; then
+    printf '%s' "$bin"
+  else
+    rm -f "$tmp"
+  fi
+}
+
 KB_BIN=""
-if [[ "$(uname -s)" == "Darwin" ]] && command -v swiftc >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/render_kenburns.swift" ]]; then
-  KB_BIN="$WORK_DIR/render_kenburns"
-  swiftc -O "$SCRIPT_DIR/render_kenburns.swift" -o "$KB_BIN"
+if [[ "$(uname -s)" == "Darwin" ]] && [[ -f "$SCRIPT_DIR/render_kenburns.swift" ]]; then
+  KB_BIN="$(swift_cached_bin "$SCRIPT_DIR/render_kenburns.swift")"
 fi
 
 # Shared encode settings (keep in sync with engine/encode.mjs): limited-range BT.709 yuv420p,
@@ -92,11 +118,13 @@ fi
 COLOR_VF="scale=out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
 GOP=$((FPS * 2))
 X264_ARGS=(-c:v libx264 -preset medium -crf 18 -profile:v high -pix_fmt yuv420p -g "$GOP" -keyint_min "$GOP" -sc_threshold 0
+  -x264-params rc-lookahead=20
   -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709)
 AUDIO_RATE=48000
 
 # Segment clips are video-only. Every segment's audio is placed on one master track at the
 # exact frame-derived start of its segment, so audio cannot drift at cuts.
+exec 3>&1 # lets helper processes inside pipelines write notes to this script's stdout
 idx=0
 cum_frames=0
 audio_count=0
@@ -138,15 +166,6 @@ for img in "${IMAGES[@]}"; do
   fi
   cum_frames=$((cum_frames + frames))
 
-  # Tell the user when a still will lose a lot of picture to the aspect-fill crop.
-  img_dims="$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "$img" 2>/dev/null | head -n 1 || true)"
-  if [[ "$img_dims" =~ ^([0-9]+)x([0-9]+)$ ]]; then
-    crop_pct="$(awk -v iw="${BASH_REMATCH[1]}" -v ih="${BASH_REMATCH[2]}" -v ow="$WIDTH" -v oh="$HEIGHT" 'BEGIN { a = iw / ih; b = ow / oh; r = (a > b) ? b / a : a / b; printf "%d", (1 - r) * 100 + 0.5 }')"
-    if (( crop_pct >= 20 )); then
-      echo "  Note: $(basename "$img") is ${img_dims}; about ${crop_pct}% of it falls outside the ${ASPECT} frame (pan segments sweep across it, zoom segments crop to the center)."
-    fi
-  fi
-
   if [[ -n "$KB_BIN" ]]; then
     # Motion rotates through zoom in, zoom out, pan right, pan left.
     px0="0"; px1="0"
@@ -156,11 +175,20 @@ for img in "${IMAGES[@]}"; do
       2) z0="1.12"; z1="1.16"; px0="-1"; px1="1" ;;
       3) z0="1.16"; z1="1.12"; px0="1";  px1="-1" ;;
     esac
-    "$KB_BIN" "$img" "$WIDTH" "$HEIGHT" "$FPS" "$seg_dur" "$z0" "$z1" "$px0" "$px1" | \
+    # The helper reports heavy aspect crops on stderr (fd 3 is this script's stdout); no extra probe process needed.
+    SHOTFLOW_CROP_NOTE="$ASPECT" "$KB_BIN" "$img" "$WIDTH" "$HEIGHT" "$FPS" "$seg_dur" "$z0" "$z1" "$px0" "$px1" 2>&3 | \
       ffmpeg -y -v error -f rawvideo -pix_fmt bgra -s "${WIDTH}x${HEIGHT}" -r "$FPS" -i - \
         -frames:v "$frames" -vf "$COLOR_VF" "${X264_ARGS[@]}" -r "$FPS" -an \
         "$clip"
   else
+    # Tell the user when a still will lose a lot of picture to the aspect-fill crop.
+    img_dims="$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "$img" 2>/dev/null | head -n 1 || true)"
+    if [[ "$img_dims" =~ ^([0-9]+)x([0-9]+)$ ]]; then
+      crop_pct="$(awk -v iw="${BASH_REMATCH[1]}" -v ih="${BASH_REMATCH[2]}" -v ow="$WIDTH" -v oh="$HEIGHT" 'BEGIN { a = iw / ih; b = ow / oh; r = (a > b) ? b / a : a / b; printf "%d", (1 - r) * 100 + 0.5 }')"
+      if (( crop_pct >= 20 )); then
+        echo "  Note: $(basename "$img") is ${img_dims}; about ${crop_pct}% of it falls outside the ${ASPECT} frame (pan segments sweep across it, zoom segments crop to the center)."
+      fi
+    fi
     # Fallback: Supersample 4x before zoompan when Swift/CoreGraphics is unavailable
     UP_W=$((WIDTH * 4))
     UP_H=$((HEIGHT * 4))
@@ -186,6 +214,8 @@ for img in "${IMAGES[@]}"; do
 done
 
 TOTAL_SEC="$(awk -v n="$cum_frames" -v f="$FPS" 'BEGIN { printf "%.6f", n / f }')"
+# -t for the final mux: one millisecond of slack so rounding never trims the last frame
+MUX_T="$(awk -v n="$cum_frames" -v f="$FPS" 'BEGIN { printf "%.6f", n / f + 0.001 }')"
 MERGED="$WORK_DIR/merged.mp4"
 ffmpeg -y -v error -f concat -safe 0 -i "$CONCAT_LIST" -c copy "$MERGED"
 
@@ -226,18 +256,23 @@ if [[ -n "$BGM" ]]; then
   HAS_SOUND=1
 fi
 
-# loudnorm emits NaN on pure digital silence (the AAC encoder then aborts), so only normalize real audio.
+# Loudness: measure first, then apply a linear gain (two-pass loudnorm, same as engine/audio.mjs).
+# Pure digital silence is left alone: loudnorm emits NaN on it and the AAC encoder aborts.
+AUDIO_FILTER="anull"
 if (( HAS_SOUND == 1 )); then
-  AUDIO_FILTER="loudnorm=I=-14:TP=-1.5:LRA=11"
-else
-  AUDIO_FILTER="anull"
+  LN_JSON="$(ffmpeg -hide_banner -nostats -i "$AUDIO_SRC" -af "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json" -f null - 2>&1 | sed -n '/^{/,/^}/p')"
+  ln_get() { printf '%s\n' "$LN_JSON" | sed -n "s/.*\"$1\" *: *\"\([^\"]*\)\".*/\1/p" | head -n 1; }
+  M_I="$(ln_get input_i)"; M_TP="$(ln_get input_tp)"; M_LRA="$(ln_get input_lra)"; M_TH="$(ln_get input_thresh)"; M_OFF="$(ln_get target_offset)"
+  if [[ -n "$M_I" && "$M_I" != "-inf" && -n "$M_TP" && -n "$M_LRA" && -n "$M_TH" && -n "$M_OFF" ]]; then
+    AUDIO_FILTER="loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=${M_I}:measured_TP=${M_TP}:measured_LRA=${M_LRA}:measured_thresh=${M_TH}:offset=${M_OFF}:linear=true"
+  fi
 fi
 AUDIO_ARGS=(-af "$AUDIO_FILTER" -c:a aac -b:a 192k -ar 44100 -ac 2)
 TAG_VF="setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
 
 mux_copy() {
   ffmpeg -y -v error -i "$MERGED" -i "$AUDIO_SRC" -map 0:v -map 1:a \
-    -c:v copy "${AUDIO_ARGS[@]}" -t "$TOTAL_SEC" -movflags +faststart "$FINAL_OUT"
+    -c:v copy "${AUDIO_ARGS[@]}" -t "$MUX_T" -movflags +faststart "$FINAL_OUT"
 }
 
 # Optional SRT subtitle burn-in (libass -> macOS Swift PNG overlay -> soft mov_text fallback).
@@ -252,13 +287,13 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
       cd "$PROJECT_DIR"
       ffmpeg -y -v error -i "$MERGED_ABS" -i "$AUDIO_ABS" -map 0:v -map 1:a \
         -vf "subtitles=subtitles.srt:force_style='FontSize=14,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1.5,MarginV=70',${TAG_VF}" \
-        "${X264_ARGS[@]}" "${AUDIO_ARGS[@]}" -t "$TOTAL_SEC" -movflags +faststart \
+        "${X264_ARGS[@]}" "${AUDIO_ARGS[@]}" -t "$MUX_T" -movflags +faststart \
         "final.mp4"
     )
-  elif [[ "$(uname -s)" == "Darwin" ]] && command -v swift >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/render_subtitles.swift" ]]; then
+  elif [[ "$(uname -s)" == "Darwin" ]] && [[ -f "$SCRIPT_DIR/render_subtitles.swift" ]] && SUB_BIN="$(swift_cached_bin "$SCRIPT_DIR/render_subtitles.swift")" && [[ -n "$SUB_BIN" ]]; then
     echo "Burning in proportional subtitles via CoreGraphics overlay..."
     SUB_DIR="$WORK_DIR/subs"
-    MANIFEST_JSON="$(swift "$SCRIPT_DIR/render_subtitles.swift" "$PROJECT_DIR/subtitles.srt" "$SUB_DIR" "$WIDTH" "$HEIGHT")"
+    MANIFEST_JSON="$("$SUB_BIN" "$PROJECT_DIR/subtitles.srt" "$SUB_DIR" "$WIDTH" "$HEIGHT")"
     OVERLAY_ARGS=()
     FILTER_COMPLEX=""
     PREV_LABEL="0:v"
@@ -280,7 +315,7 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
       ffmpeg -y -v error -i "$MERGED_ABS" "${OVERLAY_ARGS[@]}" -i "$AUDIO_ABS" \
         -filter_complex "$FILTER_COMPLEX" \
         -map "[vfinal]" -map "${IDX}:a" \
-        "${X264_ARGS[@]}" "${AUDIO_ARGS[@]}" -t "$TOTAL_SEC" \
+        "${X264_ARGS[@]}" "${AUDIO_ARGS[@]}" -t "$MUX_T" \
         -movflags +faststart \
         "$FINAL_OUT"
     else
@@ -291,7 +326,7 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
     ffmpeg -y -v error -i "$MERGED_ABS" -i "$AUDIO_ABS" -i "$PROJECT_DIR/subtitles.srt" \
       -map 0:v -map 1:a -map 2:s \
       -c:v copy "${AUDIO_ARGS[@]}" \
-      -c:s mov_text -metadata:s:s:0 language=eng -t "$TOTAL_SEC" -movflags +faststart \
+      -c:s mov_text -metadata:s:s:0 language=eng -t "$MUX_T" -movflags +faststart \
       "$FINAL_OUT"
   fi
 else
