@@ -18,6 +18,7 @@ import { exportRemotionProject, exportHyperFramesManifest } from "../engine/back
 import { assembleSemanticLayers, prepareLayersProject, renderParallaxProject } from "../engine/layers.mjs";
 import { initBlenderProject, renderBlenderProject } from "../engine/blender.mjs";
 import { collectDoctorChecks, doctorExitCode, formatDoctorReport } from "../engine/doctor.mjs";
+import { narrateMode1a, writeMode1aSubtitles } from "../engine/mode1a.mjs";
 import { PIPER_DEFAULT_VOICES, findPiperBinary, installPiperVoice, listPiperVoices, narrateToFile, piperVoiceDir } from "../engine/tts.mjs";
 
 const PKG_VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -31,6 +32,8 @@ Usage:
   shotflow render <dir> [--size 16:9|9:16|4:5|1:1] [--format mp4|gif|mov] [--transparent] [--fps 30] [--voice <voice>] [--no-tts] [--no-tts-cache] [--no-lufs] [--offline] [--workers <1-8>] [--quiet] [--keep-temp] [--gif-width <px>] [--gif-fps <n>]
   shotflow tts <text> --out <file.mp3> [--words <times.json>] [--file <text-file>] [--voice <voice>] [--pace 1.0] [--offline]
   shotflow voices [install <piper-voice>]
+  shotflow narrate <mode-1a-dir> [--voice <voice>] [--pace 1.0] [--offline] [--force] [--default-sec 5]   (a01.txt... -> a01.mp3..., then subtitles.srt)
+  shotflow subtitles <mode-1a-dir> [--default-sec 5]   (rebuilds subtitles.srt from the clips and their word times)
   shotflow music [--style <21-styles>] [--sfx digital|organico|cinematico|minimo|juguete] [--duration 20] [--seed 1024] [--out bgm.wav]
   shotflow beats <audio-file> [--count 8] [--min-gap 1.2] [--out beats.json]
   shotflow vary [--catalog items.json] [--variants 3] [--sensitive] [--prefer musica=tranquila,colores=claro] [--seed 2026] [--out variations.json] [--batch-out <dir>] [--options]
@@ -231,6 +234,33 @@ async function main() {
     for (const notice of res.notices) console.error(`Note: ${notice}`);
     if (values.words) fs.writeFileSync(path.resolve(values.words), JSON.stringify(res.cues, null, 1));
     console.log(`${outPath}: ${res.engine} (${res.voiceUsed}), ${res.speechSec.toFixed(2)}s, timing: ${res.timing}`);
+    return;
+  }
+
+  if (command === "narrate" || command === "subtitles") {
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        voice: { type: "string" },
+        pace: { type: "string", default: "1.0" },
+        offline: { type: "boolean", default: false },
+        force: { type: "boolean", default: false },
+        "default-sec": { type: "string", default: "5" },
+      },
+    });
+    const dir = positionals[0];
+    if (!dir) throw new Error(`Usage: shotflow ${command} <mode-1a-project-dir>`);
+    if (command === "narrate") {
+      const pace = Number(values.pace);
+      if (!(pace >= 0.5 && pace <= 2)) throw new Error(`--pace must be between 0.5 and 2 (got '${values.pace}').`);
+      for (const clip of narrateMode1a(dir, { voice: values.voice, pace, offline: values.offline, force: values.force })) {
+        for (const notice of clip.notices || []) console.error(`Note: ${notice}`);
+        console.log(clip.reused ? `a${clip.num}.mp3: kept (newer than a${clip.num}.txt; --force speaks it again)` : `a${clip.num}.mp3: ${clip.engine} (${clip.voiceUsed}), ${clip.speechSec.toFixed(2)}s, timing: ${clip.timing}`);
+      }
+    }
+    const res = writeMode1aSubtitles(dir, { defaultSec: Number(values["default-sec"]) || 5 });
+    console.log(`${res.srtPath}: ${res.cueCount} cues over ${res.segments.length} segments (${(res.segments.at(-1).startSec + res.segments.at(-1).durationSec).toFixed(2)}s)`);
     return;
   }
 

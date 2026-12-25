@@ -251,3 +251,59 @@ test("FU-6-7 / TR-6-3: a Mode 1A music bed longer than the video fades out; a sh
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T7A-7-3: 'shotflow narrate' speaks a Mode 1A folder and writes subtitles that land on the script's cuts", () => {
+  const dir = tmpDir("narrate1a");
+  const { CLI } = { CLI: path.join(ROOT, "bin", "shotflow.mjs") };
+  try {
+    // Stand-in piper: 1.0 s of tone, a 0.4 s pause, 1.2 s of tone (two sentences).
+    const venv = path.join(dir, "venv");
+    const voices = path.join(dir, "voices");
+    fs.mkdirSync(path.join(venv, "bin"), { recursive: true });
+    fs.mkdirSync(voices, { recursive: true });
+    fs.writeFileSync(path.join(voices, "en_US-lessac-high.onnx"), "stand-in");
+    fs.writeFileSync(path.join(voices, "en_US-lessac-high.onnx.json"), "{}");
+    fs.writeFileSync(path.join(venv, "bin", "piper"), `#!/bin/bash
+out=""
+while [ $# -gt 0 ]; do case "$1" in --output_file) out="$2"; shift;; esac; shift; done
+ffmpeg -y -v error -f lavfi -i "sine=frequency=220:duration=2.6" -af "volume='if(between(t,1.0,1.4),0,1)':eval=frame" -ar 22050 -ac 1 "$out"
+`, { mode: 0o755 });
+    const env = { ...process.env, SHOTFLOW_VENV_DIR: venv, SHOTFLOW_PIPER_DIR: voices };
+    const proj = path.join(dir, "proj");
+    fs.mkdirSync(proj);
+    for (const id of ["01", "02", "03"]) still(path.join(proj, `p${id}.png`), id === "02" ? "navy" : "teal");
+    fs.writeFileSync(path.join(proj, "a01.txt"), "The old house wakes up slowly. Steam rises from the first cup.\n");
+    fs.writeFileSync(path.join(proj, "a02.txt"), "A cat watches from the window. Rain taps on the glass.\n");
+
+    const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env });
+    const first = run("narrate", proj, "--default-sec", "2");
+    assert.equal(first.status, 0, first.stderr);
+    assert.match(first.stdout, /a01\.mp3: piper \(en_US-lessac-high\), 2\.6\ds, timing: pauses/);
+    assert.match(first.stdout, /subtitles\.srt: \d+ cues over 3 segments \(8\.27s\)/, first.stdout); // the 2.62 s clips make two segments of 94 frames, then 2 s
+    for (const f of ["a01.mp3", "a01.words.json", "a02.mp3", "a02.words.json", "subtitles.srt"]) assert.ok(fs.existsSync(path.join(proj, f)), f);
+
+    const cues = fs.readFileSync(path.join(proj, "subtitles.srt"), "utf8").trim().split(/\n\n+/).map((block) => {
+      const [, time, ...text] = block.split("\n");
+      const [from, to] = time.split(" --> ").map((t) => { const [h, m, s] = t.replace(",", ".").split(":").map(Number); return h * 3600 + m * 60 + s; });
+      return { from, to, text: text.join(" ") };
+    });
+    const at = (needle) => cues.find((c) => c.text.includes(needle));
+    assert.ok(at("old house").from < 0.2, JSON.stringify(cues));
+    assert.ok(Math.abs(at("Steam").from - 1.4) < 0.1, `second sentence of clip 1 appears at ${at("Steam").from}s, spoken at 1.4s`);
+    assert.ok(Math.abs(at("cat watches").from - 3.133) < 0.15, `clip 2 starts at ${at("cat watches").from}s; its segment starts at 3.133s`);
+    assert.ok(Math.abs(at("Rain").from - 4.533) < 0.1, JSON.stringify(cues));
+    assert.ok(cues.every((c) => c.to <= 6.267 + 0.01), "no cue runs into the silent third segment");
+
+    // The render script cuts exactly where the subtitles assume.
+    const file = render1a(proj, "2");
+    const { video } = probe(file);
+    assert.equal(Number(video.nb_frames), 94 + 94 + 60, "segments of 94, 94 and 60 frames, as the subtitles assumed");
+
+    // Unchanged texts are not spoken again.
+    const again = run("narrate", proj, "--default-sec", "2");
+    assert.match(again.stdout, /a01\.mp3: kept/);
+    assert.equal(run("subtitles", proj, "--default-sec", "2").status, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
