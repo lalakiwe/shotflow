@@ -109,7 +109,7 @@ test("RL-2: SFX-only renders keep their level, --no-lufs is accepted, and progra
     let res = runCli(["render", dir, "--no-tts"]);
     assert.equal(res.status, 0, res.stderr);
     const sfxPeak = volume(file).max;
-    assert.ok(sfxPeak < -20 && sfxPeak > -32, `SFX-only peak ${sfxPeak} dBFS should stay near the -27 dBFS source level`);
+    assert.ok(sfxPeak < -6 && sfxPeak > -16, `SFX-only peak ${sfxPeak} dBFS should stay near the -10 dBFS source level (not normalized up)`);
 
     // Program material (a music bed) is normalized by default and left alone with --no-lufs.
     fs.mkdirSync(path.join(dir, "assets"), { recursive: true });
@@ -224,6 +224,32 @@ test("FU-6-4 / TR-6-3 / TR-6-4: the music bed fills the video without a restart 
     tone(2.5, short);
     mixWithBgm(voice, short, shortOut, { volume: 0.16, totalSec: 6 });
     for (const t of [1, 3, 5.2]) assert.ok(level(shortOut, t, t + 0.2) > -30, `looped bed is silent at ${t} s`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("FU-6-2 / TR-6-6: sound effects are loud enough to hear next to a voice, and an effects-only render passes check", RENDER, async () => {
+  const { generateProceduralSfx } = await import("../engine/assets.mjs");
+  const { checkVideo } = await import("../engine/check.mjs");
+  const dir = tmpDir("sfxlevel");
+  try {
+    // Narration peaks sit near 0 dBFS before the mix is normalized; effects should peak 8 to 14 dB under that.
+    for (const kind of ["pop", "chime", "whoosh"]) {
+      const file = generateProceduralSfx(kind, path.join(dir, `${kind}.mp3`));
+      const peak = volume(file).max;
+      assert.ok(peak <= -8 && peak >= -14, `${kind} peaks at ${peak} dBFS`);
+    }
+    writeProject(dir, { title: "Sfx", look: "studio", size: "1:1" }, [
+      { layout: "hero", headline: "pop", sfx: "pop", durationSec: 1.5 },
+      { layout: "cta", headline: "chime", sfx: "chime", durationSec: 1.5 },
+      { layout: "hero", headline: "whoosh", sfx: "whoosh", durationSec: 1.5 },
+    ]);
+    const res = runCli(["render", dir, "--no-tts", "--quiet"]);
+    assert.equal(res.status, 0, res.stderr);
+    const report = checkVideo(path.join(dir, "out", "final.mp4"));
+    assert.ok(!report.actionableIssues.some((i) => i.code === "AUDIO_TOO_QUIET"), JSON.stringify(report.actionableIssues));
+    assert.ok(report.audio.maxVolumeDb >= -15, `effects-only video peaks at ${report.audio.maxVolumeDb} dBFS`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

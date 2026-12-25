@@ -137,13 +137,16 @@ export function loadCachedFontCss(googleFontFamilies = []) {
  * Supported kinds: "whoosh" | "pop" | "chime"
  */
 export function generateProceduralSfx(kind, outPath) {
+  // Levels: narration peaks sit near 0 dBFS before the mix is normalized, so effects peak about 10 dB under
+  // that (pop -10, chime -12, whoosh -11 dBFS). They were near -27 dBFS before and could not be heard.
+  // FFmpeg's `sine` source has an amplitude of 0.125, hence the gains above 1.
   let filter;
   if (kind === "pop") {
-    filter = "sine=frequency=520:duration=0.09,afade=t=in:d=0.01,afade=t=out:st=0.03:d=0.06,volume=0.35";
+    filter = "sine=frequency=520:duration=0.09,afade=t=in:d=0.01,afade=t=out:st=0.03:d=0.06,volume=2.5";
   } else if (kind === "chime") {
-    filter = "sine=frequency=880:duration=0.35,afade=t=in:d=0.02,afade=t=out:st=0.10:d=0.25,volume=0.28";
+    filter = "sine=frequency=880:duration=0.35,afade=t=in:d=0.02,afade=t=out:st=0.10:d=0.25,volume=2.0";
   } else {
-    filter = "anoisesrc=color=pink:duration=0.35,lowpass=f=900,highpass=f=180,afade=t=in:d=0.10,afade=t=out:st=0.18:d=0.17,volume=0.22";
+    filter = "anoisesrc=color=pink:duration=0.35,lowpass=f=900,highpass=f=180,afade=t=in:d=0.10,afade=t=out:st=0.18:d=0.17,volume=1.1";
   }
 
   execFileSync(
