@@ -256,6 +256,7 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
           if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 512) {
             const speechSec = probeAudioDuration(mp3Path);
             assertPlausibleSpeech(text, speechSec, candidate);
+            fs.rmSync(textPath, { force: true });
             const durationSec = speechSec + 0.45;
             const cues = fs.existsSync(vttPath) ? parseVttCues(fs.readFileSync(vttPath, "utf8")) : estimateWordTimings(text, durationSec);
             return { audioPath: mp3Path, durationSec, cues, engine: "edge-tts", voiceUsed: candidate };
@@ -294,6 +295,7 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
       env: ENV_WITH_PATH,
     });
     fs.rmSync(aiffPath, { force: true });
+    fs.rmSync(textPath, { force: true });
     const speechSec = probeAudioDuration(mp3Path);
     assertPlausibleSpeech(text, speechSec, `say:${sayVoice}`);
     const durationSec = speechSec + 0.45;
@@ -336,34 +338,56 @@ export function buildCaptionChunks(text, cues = [], durationSec = 0) {
   const maxChars = isCjk ? 14 : 32;
   const joiner = isCjk ? "" : " ";
 
-  // Group tokens into lines.
-  const groups = [];
-  let cur = [];
-  let curLen = 0;
+  // Split into sentences, then give each sentence as many lines as it needs, of similar length.
+  const tokLen = (list) => list.reduce((n, t) => n + t.length, 0) + (isCjk ? 0 : Math.max(0, list.length - 1));
+  const sentences = [];
+  let sentence = [];
   for (const tok of tokens) {
-    const add = tok.length + (cur.length && !isCjk ? 1 : 0);
-    if (cur.length > 0 && curLen + add > maxChars) {
-      groups.push(cur);
-      cur = [];
-      curLen = 0;
-    }
-    cur.push(tok);
-    curLen += tok.length + (cur.length > 1 && !isCjk ? 1 : 0);
-    const sentenceEnd = /[.!?。！？]$/.test(tok);
-    if (sentenceEnd && curLen >= maxChars * 0.45) {
-      groups.push(cur);
-      cur = [];
-      curLen = 0;
+    sentence.push(tok);
+    if (/[.!?。！？]$/.test(tok)) {
+      sentences.push(sentence);
+      sentence = [];
     }
   }
-  if (cur.length) groups.push(cur);
-  // Keep trailing punctuation and very short leftovers with the previous line.
-  for (let i = groups.length - 1; i > 0; i--) {
-    const len = groups[i].join(joiner).length;
-    if (len <= (isCjk ? 2 : 4)) {
-      groups[i - 1].push(...groups[i]);
-      groups.splice(i, 1);
+  if (sentence.length) sentences.push(sentence);
+  // A very short sentence joins its neighbour when the pair still fits on one line.
+  for (let i = sentences.length - 1; i > 0; i--) {
+    if (tokLen(sentences[i]) <= (isCjk ? 3 : 8) && tokLen(sentences[i - 1]) + 1 + tokLen(sentences[i]) <= maxChars) {
+      sentences[i - 1].push(...sentences[i]);
+      sentences.splice(i, 1);
     }
+  }
+  // Greedy split of one sentence into `n` lines of similar length.
+  const splitEven = (words, n) => {
+    const lines = [];
+    let rest = words.slice();
+    for (let line = n; line >= 1; line--) {
+      if (line === 1) {
+        lines.push(rest);
+        break;
+      }
+      const target = tokLen(rest) / line;
+      let take = 1;
+      while (take < rest.length - (line - 1)) {
+        const withNext = tokLen(rest.slice(0, take + 1));
+        if (Math.abs(withNext - target) > Math.abs(tokLen(rest.slice(0, take)) - target)) break;
+        take++;
+      }
+      lines.push(rest.slice(0, take));
+      rest = rest.slice(take);
+    }
+    return lines;
+  };
+  const groups = [];
+  for (const words of sentences) {
+    // Start with the fewest lines that could fit; add a line whenever word boundaries push one past the limit.
+    let n = Math.max(1, Math.ceil(tokLen(words) / maxChars));
+    let lines = splitEven(words, n);
+    while (lines.some((l) => tokLen(l) > maxChars) && n < words.length) {
+      n++;
+      lines = splitEven(words, n);
+    }
+    groups.push(...lines);
   }
 
   // Token timings: word-grained cues if we have them, otherwise a proportional estimate.

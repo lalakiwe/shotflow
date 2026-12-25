@@ -89,3 +89,26 @@ test("UX-4: the HUD stays inside the safe area and on one line", async () => {
   assert.match(wide, /\.sf-hud \{ position: fixed; top: 24px; right: 96px; white-space: nowrap;/);
   assert.match(tall, /\.sf-hud \{ position: fixed; top: 132px; right: 140px; white-space: nowrap;/);
 });
+
+test("NF-7: caption lines are balanced instead of leaving one- or two-word orphans", async () => {
+  const { buildCaptionChunks } = await import("../engine/tts.mjs");
+  const samples = [
+    "Meet My Product. We rebuilt the entire workflow from the ground up so you can ship faster.",
+    "Run a single command to initialize your project, render every frame locally, and export a crisp MP4.",
+    "Try My Product today and ship your next launch video in minutes.",
+  ];
+  for (const text of samples) {
+    const chunks = buildCaptionChunks(text, [], 6).map((c) => c.text);
+    assert.equal(chunks.join(" "), text);
+    assert.ok(chunks.every((c) => c.length <= 42), `lines: ${JSON.stringify(chunks)}`);
+    // Within a sentence that needs several lines, no line is shorter than half the longest one.
+    const sentences = text.match(/[^.!?]+[.!?]+/g).map((s) => s.trim());
+    for (const sentence of sentences) {
+      const own = chunks.filter((c) => sentence.includes(c));
+      if (own.length > 1) {
+        const lens = own.map((c) => c.length);
+        assert.ok(Math.min(...lens) >= 0.5 * Math.max(...lens), `unbalanced lines for "${sentence}": ${JSON.stringify(own)}`);
+      }
+    }
+  }
+});
