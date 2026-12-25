@@ -380,8 +380,8 @@ export function checkVideo(videoPath, opts = {}) {
     probeErrors.length === 0 &&
     blackSegments.length === 0 &&
     freezeSegments.length === 0 &&
-    !audioTooQuiet &&
-    !audioSilent &&
+    (!audioTooQuiet || (audioSilent && Boolean(opts.silentOk))) &&
+    (!audioSilent || Boolean(opts.silentOk)) &&
     audioGaps.length === 0 &&
     complianceIssues.length === 0 &&
     (beatAudit ? beatAudit.aligned : true) &&
@@ -475,10 +475,13 @@ export function checkVideo(videoPath, opts = {}) {
   }
   if (audioSilent) {
     // One message for one problem: gaps, level and loudness advice do not apply to a track with no signal.
+    // Silence is an error unless the caller says it is intended (opts.silentOk / --silent-ok).
     actionableIssues.push({
       code: "AUDIO_SILENT",
-      severity: "error",
-      fix: "The audio track is silent for the whole video. Add narration (render without --no-tts) or a music bed (assets/bgm.wav), then render again.",
+      severity: opts.silentOk ? "info" : "error",
+      fix: opts.silentOk
+        ? "The audio track is silent for the whole video (accepted: --silent-ok)."
+        : "The audio track is silent for the whole video. If that is intended, run check with --silent-ok. Otherwise add sound and render again: narration (render without --no-tts), a music bed (assets/bgm.wav), or for a parallax render --audio <file>.",
     });
   }
   if (silenceSegments.length > 0 && !audioSilent) {

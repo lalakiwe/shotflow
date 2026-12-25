@@ -118,6 +118,8 @@ Use shotflow (Mode 1C, Hybrid WebGL 2.5D) to create a 5-beat 9:16 animated short
 # Split any image(s) into RGBA foreground + inpainted background layers with automatic QC
 node bin/shotflow.mjs layers ./plates --out ./my-parallax --size 9:16 --camera dolly-in --particles dust --fps 60
 node bin/shotflow.mjs parallax ./my-parallax
+#    writes ./my-parallax/out/parallax.mp4; add --audio bgm.wav for a music bed. Without it the clip is silent:
+#    QC it with: node bin/shotflow.mjs check ./my-parallax/out/parallax.mp4 --silent-ok
 ```
 
 **Track B — Live Website / SaaS Launch Video (Mode 1B `capture` + `render`):**

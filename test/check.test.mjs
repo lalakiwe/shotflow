@@ -139,3 +139,29 @@ test("FU-6-1 / TR-6-1: check fails a file whose audio timestamps have a hole", (
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T5-7-1: an intentionally silent video passes check with --silent-ok, and the advice covers every mode", () => {
+  const dir = tmpDir("silentok");
+  try {
+    const silent = path.join(dir, "silent.mp4");
+    ff(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "4",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "60", ...TAGS, "-c:a", "aac", "-ar", "44100", "-ac", "2", silent]);
+    // Default: still an error (a narrated video that came out silent must not pass).
+    const strict = checkVideo(silent);
+    assert.equal(strict.passed, false);
+    const advice = strict.actionableIssues.find((i) => i.code === "AUDIO_SILENT").fix;
+    assert.match(advice, /--silent-ok/);
+    assert.match(advice, /parallax.*--audio/, "the advice also covers a parallax render");
+    assert.equal(runCli(["check", silent]).status, 2);
+
+    const ok = checkVideo(silent, { silentOk: true });
+    assert.equal(ok.passed, true, JSON.stringify(ok.actionableIssues));
+    assert.equal(ok.actionableIssues.find((i) => i.code === "AUDIO_SILENT").severity, "info");
+    const cli = runCli(["check", silent, "--silent-ok"]);
+    assert.equal(cli.status, 0, cli.stdout);
+    assert.match(cli.stdout, /\[info\] AUDIO_SILENT/);
+    assert.match(runCli(["--help"]).stdout, /check <video\.mp4>.*--silent-ok/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

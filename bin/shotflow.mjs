@@ -46,7 +46,7 @@ Usage:
   shotflow style-gallery [--out <html-or-dir>] [--style <kit-id>] [--aspect 9:16|1:1|16:9] [--from-spec <beats.json>] [--title <title>] [--duration 6] [--render] [--res 720|1080] [--voice <tts-voice>] [--music <style>] [--no-tts] [--offline] [--fps 24]
   shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--music <style>] [--no-tts] [--offline]
   shotflow blender render <dir> [--draft|--final] [--export-glb] [--timeout <seconds>]
-  shotflow check <video.mp4> [--lufs] [--strict-lufs] [--json] [--contact-sheet <out.jpg>] [--triplets <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
+  shotflow check <video.mp4> [--lufs] [--strict-lufs] [--silent-ok] [--json] [--contact-sheet <out.jpg>] [--triplets <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
   shotflow doctor [--json]
   shotflow --help
 
@@ -673,6 +673,7 @@ async function main() {
         cuts: { type: "string" },
         lufs: { type: "boolean", default: false },
         "strict-lufs": { type: "boolean", default: false },
+        "silent-ok": { type: "boolean", default: false },
       },
     });
     const videoPath = positionals[0];
@@ -690,6 +691,7 @@ async function main() {
       cutTimes,
       checkLufs: true,
       strictLufs: values["strict-lufs"],
+      silentOk: values["silent-ok"],
     });
     if (values.json) {
       console.log(JSON.stringify(report, null, 2));
