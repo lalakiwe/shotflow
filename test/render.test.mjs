@@ -305,3 +305,37 @@ test("NF-5: every frame lasts exactly one frame period, including the first fram
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("SE-4: --offline keeps a render off the network (no web fonts, no online TTS) and the README lists every network path", RENDER, async () => {
+  const readme = fs.readFileSync(path.join(import.meta.dirname, "..", "README.md"), "utf8");
+  const section = readme.slice(readme.indexOf("## Network use"));
+  assert.ok(readme.includes("## Network use"), "README needs a 'Network use' section");
+  for (const term of ["edge-tts", "Google Fonts", "capture", "record", "yt-dlp", "--offline"]) {
+    assert.ok(section.includes(term), `README 'Network use' section should mention ${term}`);
+  }
+
+  const dir = tmpDir("offline");
+  try {
+    // A stand-in edge-tts that records being called and then fails (so the local fallback takes over).
+    const venv = path.join(dir, "venv");
+    const marker = path.join(dir, "edge-tts-was-called");
+    fs.mkdirSync(path.join(venv, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(venv, "bin", "edge-tts"), `#!/bin/bash\ntouch "${marker}"\nexit 1\n`, { mode: 0o755 });
+    const env = { ...process.env, SHOTFLOW_VENV_DIR: venv };
+    const proj = path.join(dir, "proj");
+    writeProject(proj, { title: "Off", look: "studio", size: "1:1", googleFonts: ["Inter"] }, [
+      { layout: "hero", headline: "Offline", narration: "This narration must be spoken by a local voice.", durationSec: 0.5 },
+    ]);
+
+    const hasLocalVoice = process.platform === "darwin";
+    const res = runCli(["render", proj, "--offline", ...(hasLocalVoice ? [] : ["--no-tts"])], { env });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(fs.existsSync(marker), false, "--offline must not start the online TTS engine");
+    const manifest = JSON.parse(fs.readFileSync(path.join(proj, "out", "render.json"), "utf8"));
+    assert.equal(manifest.options.offline, true);
+    assert.deepEqual(manifest.options.googleFonts, [], "web fonts are dropped in offline mode");
+    if (hasLocalVoice) assert.match(manifest.scenes[0].ttsEngine, /^macos-say/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -221,7 +221,8 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
 
   const piperBin = findPiperBinary();
   const piperModel = opts.piperModel || process.env.SHOTFLOW_PIPER_MODEL;
-  if (piperBin && piperModel && fs.existsSync(piperModel) && (opts.ttsEngine === "piper" || !which("edge-tts"))) {
+  // opts.offline: only local engines (piper, macOS say) may run; edge-tts sends the text to an online service.
+  if (piperBin && piperModel && fs.existsSync(piperModel) && (opts.ttsEngine === "piper" || opts.offline || !which("edge-tts"))) {
     const wavPath = path.join(outDir, `${scene.id}_piper.wav`);
     execFileSync(piperBin, ["--model", piperModel, "--output_file", wavPath], {
       input: text + "\n",
@@ -240,7 +241,7 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
   const edgeTts = which("edge-tts");
   let edgeTtsFailed = false;
   let lastEdgeError = "";
-  if (edgeTts && opts.ttsEngine !== "say") {
+  if (edgeTts && opts.ttsEngine !== "say" && !opts.offline) {
     const ratePct = Math.round((pace - 1) * 100);
     const rateArg = `${ratePct >= 0 ? "+" : ""}${ratePct}%`;
     fs.writeFileSync(textPath, text + "\n", "utf8");
@@ -309,6 +310,9 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
   }
 
   const detail = lastEdgeError ? ` Last edge-tts error: ${lastEdgeError}` : "";
+  if (opts.offline) {
+    throw new Error("No local TTS engine found for --offline (macOS 'say', or piper with SHOTFLOW_PIPER_MODEL). Install one or pass --no-tts.");
+  }
   throw new Error(`No TTS engine found (edge-tts or macOS 'say'). Run './scripts/setup.sh --mode 1a' or pass --no-tts.${detail}`);
 }
 

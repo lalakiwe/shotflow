@@ -68,6 +68,20 @@ python3 scripts/analyze_ref_video.py /path/to/reference.mp4 --max-frames 30
 SHOTFLOW_BRAND_TERMS="YourBrand" ./scripts/render_ffmpeg.sh ./my_video_project 9:16 5
 ```
 
+## Network use
+
+Rendering is local (headless Chrome + FFmpeg on your machine), but these parts talk to the network:
+
+| Part | What leaves the machine | How to avoid it |
+|---|---|---|
+| `edge-tts` narration | The narration text is sent to Microsoft's online speech service (an unofficial endpoint; check its terms before commercial use). | `--offline` (uses macOS `say` or piper), or `--no-tts` |
+| Google Fonts (`"googleFonts"` in `video.json`) | Chrome fetches the font stylesheet and files from `fonts.googleapis.com` while frames render. | `--offline`, or put `.woff2`/`.ttf` files in `~/.shotflow-cache/fonts` |
+| `shotflow capture <url>` / `shotflow record <url>` | Loads the page you name in headless Chrome. | Only run them on pages you intend to load |
+| Track C with a URL (`scripts/analyze_ref_video.py`) | Downloads the video and captions with `yt-dlp`; you are responsible for the source's terms. | Pass a local file instead |
+| `scripts/setup.sh`, `npm install` | Download packages (Homebrew, PyPI, npm, Playwright's ffmpeg). | Install the dependencies yourself |
+
+`shotflow render <dir> --offline` drops web fonts and never starts the online TTS engine; `out/render.json` records `"offline": true` and which voice spoke each scene.
+
 ## Sample Usage
 
 > Looking for Traditional Chinese prompt templates? See [README.zh-TW.md](README.zh-TW.md).

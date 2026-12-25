@@ -358,6 +358,9 @@ export async function renderProject(projectDir, opts = {}) {
   const fpsInfo = resolveFps(opts.fps, config.fps);
   const fps = fpsInfo.value;
   const timescale = movieTimescaleArgs(fpsInfo.arg); // exact frame durations in every MP4/MOV this render writes
+  // --offline: nothing in this render may reach the network (no Google Fonts stylesheet, no online TTS).
+  const offline = Boolean(opts.offline);
+  const googleFonts = offline ? [] : config.googleFonts || [];
   const outDir = path.join(projectDir, "out");
   const tmpDir = path.join(projectDir, ".shotflow_build");
   // Progress goes to stderr so stdout stays machine-readable; --quiet silences it.
@@ -400,6 +403,7 @@ export async function renderProject(projectDir, opts = {}) {
         voice: opts.voice || config.voice,
         pace: config.pace || 1.0,
         noTts: opts.noTts || outFormat === "gif",
+        offline,
       });
       const totalFrames = Math.max(1, Math.round(tts.durationSec * fps));
       const snappedDurationSec = totalFrames / fps;
@@ -427,7 +431,7 @@ export async function renderProject(projectDir, opts = {}) {
     const coverPath = path.join(outDir, "cover.png");
     const frameExt = transparent ? "png" : "jpg";
     const clipExt = outFormat === "mov" ? "mov" : "mp4";
-    const fontAssets = loadCachedFontCss(config.googleFonts || []);
+    const fontAssets = loadCachedFontCss(googleFonts);
     const projectVariation = readProjectVariation(projectDir);
     let roughScriptCache = null;
 
@@ -462,7 +466,7 @@ export async function renderProject(projectDir, opts = {}) {
             transparent,
             fps,
             captions: config.captions,
-            googleFonts: config.googleFonts || [],
+            googleFonts,
             variation: projectVariation,
             assetCache,
           });
@@ -592,7 +596,7 @@ export async function renderProject(projectDir, opts = {}) {
       ffmpegVersion: ffmpegVersion(),
       renderedAt: new Date().toISOString(),
       elapsedSec: Number(((Date.now() - startedAt) / 1000).toFixed(2)),
-      options: { size: sizeKey, width: sizeCfg.width, height: sizeCfg.height, fps: fpsInfo.arg, format: outFormat, transparent, look: look.name },
+      options: { size: sizeKey, width: sizeCfg.width, height: sizeCfg.height, fps: fpsInfo.arg, format: outFormat, transparent, look: look.name, offline, googleFonts },
       output: { videoPath, srtPath, coverPath, totalSec: Number(totalSec.toFixed(6)), totalFrames: frameCursor },
       scenes: sceneTimings.map((t) => {
         const entry = {
