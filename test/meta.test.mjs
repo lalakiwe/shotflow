@@ -167,3 +167,31 @@ test("DL-1: KaTeX is at a release without the known advisory and still renders f
   assert.match(out.html, /mfrac|frac-line/);
   assert.ok(out.css.length > 10_000, "katex.min.css is inlined");
 });
+
+test("T4-7-1: the skill narrates in the language of the request when none is named", () => {
+  const skill = fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8");
+  assert.ok(!/If omitted or default is chosen, \*\*default to English\*\*/.test(skill), "English is no longer the blanket default");
+  assert.match(skill, /use the language the request is written in/);
+  assert.match(skill, /Traditional Chinese.*Taiwanese Mandarin narration/);
+});
+
+test("T7A-7-1 / T7B-7-5 / T2-7-5: the skill states the timing each renderer really uses, and Mode 1D writes it down", async () => {
+  const skill = fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8");
+  assert.ok(!/audio_duration \+ 0\.6s/.test(skill), "the 0.6 s rule never matched the script");
+  assert.match(skill, /clip length \+ `0\.5s`/);
+  assert.match(skill, /speech \+ `0\.45s`/);
+  assert.match(skill, /Only a hand-written Mode 1C render script places clips itself/);
+  const script = fs.readFileSync(path.join(ROOT, "scripts", "render_ffmpeg.sh"), "utf8");
+  assert.match(script, /d \+ 0\.5/, "the script still pads by 0.5 s, as documented");
+
+  const { initBlenderProject } = await import("../engine/blender.mjs");
+  const dir = fs.mkdtempSync(path.join((await import("node:os")).tmpdir(), "shotflow-timeline-"));
+  try {
+    const res = initBlenderProject(dir, { title: "T", size: "9:16", fps: 30, noTts: true, beats: [{ id: "01", title: "Hook", narration: "Opening beat.", durationSec: 2 }] });
+    const beat = JSON.parse(fs.readFileSync(res.timelinePath, "utf8")).beats[0];
+    for (const key of ["narrationStartSec", "narrationEndSec", "words", "cueTiming", "voice"]) assert.ok(key in beat, `timeline.json beats carry ${key}`);
+    assert.equal(beat.cueTiming, "none", "no narration was synthesized with --no-tts");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

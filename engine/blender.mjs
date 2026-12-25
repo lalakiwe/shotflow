@@ -456,6 +456,14 @@ export function initBlenderProject(outDir, opts = {}) {
       startFrame,
       endFrame,
       ttsEngine: ttsRes.engine,
+      voice: ttsRes.voiceUsed || null,
+      // When the voice starts and stops inside the video, and every word's time (for captions and actions).
+      narrationStartSec: ttsRes.audioPath ? Number((startSec + leadIn).toFixed(3)) : null,
+      narrationEndSec: ttsRes.audioPath ? Number((startSec + leadIn + ttsRes.durationSec - 0.45).toFixed(3)) : null,
+      words: ttsRes.audioPath
+        ? (ttsRes.cues || []).map((c) => ({ text: c.text || c.word, startSec: Number((startSec + leadIn + c.startSec).toFixed(3)), endSec: Number((startSec + leadIn + c.endSec).toFixed(3)) }))
+        : [],
+      cueTiming: ttsRes.audioPath ? ttsRes.cueSource || "estimated" : "none",
     });
   }
 
