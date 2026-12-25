@@ -3,6 +3,8 @@
  * A video gets exactly one audio master: every clip is placed at its sample-accurate start
  * time and the result is encoded once, so nothing accumulates at scene cuts.
  */
+import fs from "node:fs";
+import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { ENV_WITH_PATH } from "./env.mjs";
 
@@ -39,4 +41,25 @@ export function buildAudioMaster(tracks, totalSec, outWav) {
   args.push("-filter_complex", chains.join(";"), "-map", "[out]", "-ar", String(MASTER_SAMPLE_RATE), "-ac", "2", "-c:a", "pcm_s16le", outWav);
   execFileSync("ffmpeg", args, { env: ENV_WITH_PATH });
   return { outWav, totalSec: total, trackCount: list.length };
+}
+
+export const BGM_EXTENSIONS = ["mp3", "wav", "m4a", "aac"];
+
+/**
+ * Locates the background music for a project: an explicit `bgm` path in video.json wins,
+ * then `assets/bgm.<ext>`, then `bgm.<ext>` in the project root. Returns null when there is none.
+ */
+export function findBgm(projectDir, config = {}) {
+  if (config.bgm) {
+    const explicit = path.isAbsolute(config.bgm) ? config.bgm : path.join(projectDir, config.bgm);
+    if (!fs.existsSync(explicit)) throw new Error(`video.json "bgm" points to a missing file: ${explicit}`);
+    return explicit;
+  }
+  for (const dir of [path.join(projectDir, "assets"), projectDir]) {
+    for (const ext of BGM_EXTENSIONS) {
+      const candidate = path.join(dir, `bgm.${ext}`);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
 }

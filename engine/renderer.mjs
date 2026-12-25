@@ -5,7 +5,7 @@ import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { loadProject, resolveFps } from "./project.mjs";
 import { COLOR_VF, FASTSTART, h264Args } from "./encode.mjs";
-import { buildAudioMaster } from "./audio.mjs";
+import { buildAudioMaster, findBgm } from "./audio.mjs";
 import { pickTextColor } from "./color.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
 import { buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
@@ -473,6 +473,7 @@ export async function renderProject(projectDir, opts = {}) {
     // 5. Final export (MP4 / Transparent MOV / High-quality GIF)
     const totalSec = frameCursor / fps;
     let videoPath;
+    let bgmPath = null;
     if (outFormat === "gif") {
       videoPath = path.join(outDir, "final.gif");
       execFileSync(
@@ -494,8 +495,8 @@ export async function renderProject(projectDir, opts = {}) {
       const masterPath = path.join(tmpDir, "audio_master.wav");
       buildAudioMaster(audioTracks, totalSec, masterPath);
 
-      const bgmPath = path.join(projectDir, "assets", "bgm.mp3");
-      const hasBgm = fs.existsSync(bgmPath);
+      bgmPath = findBgm(projectDir, config);
+      const hasBgm = Boolean(bgmPath);
       // loudnorm emits NaN samples on pure digital silence, which makes the AAC encoder abort.
       const hasAudibleAudio = hasBgm || audioTracks.length > 0;
       const shouldNormalize = opts.normalizeLufs !== false && hasAudibleAudio;
@@ -525,7 +526,7 @@ export async function renderProject(projectDir, opts = {}) {
       execFileSync("ffmpeg", ffArgs, { env: ENV_WITH_PATH });
     }
 
-    return { videoPath, srtPath, coverPath, overflowWarnings: [...overflowWarnings, ...budgetWarnings], budgetWarnings };
+    return { videoPath, srtPath, coverPath, bgmPath, overflowWarnings: [...overflowWarnings, ...budgetWarnings], budgetWarnings };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

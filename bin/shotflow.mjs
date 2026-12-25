@@ -171,6 +171,9 @@ async function main() {
       chromePath: findChrome(),
     });
     console.log(`Rendered successfully:\n  Output:   ${out.videoPath}\n  Subtitles:${out.srtPath}\n  Cover:    ${out.coverPath}`);
+    if (values.format !== "gif") {
+      console.log(`  BGM:      ${out.bgmPath || "none (looked for assets/bgm.{mp3,wav,m4a,aac}, bgm.*, or \"bgm\" in video.json)"}`);
+    }
     if (out.overflowWarnings.length > 0) {
       console.warn(`Layout warnings (${out.overflowWarnings.length}):`, out.overflowWarnings);
     }

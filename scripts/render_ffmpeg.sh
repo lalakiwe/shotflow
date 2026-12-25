@@ -5,7 +5,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:${SHOTFLOW_VENV_DIR:-$HOME/.shotfl
 
 # ShotFlow Mode 1A Local Renderer (Pure FFmpeg)
 # Combines keyframe images (p01.png..pNN.png), optional per-segment audio (a01.mp3..aNN.mp3),
-# optional cover/outro images, optional subtitles.srt, and optional bgm.mp3 into final.mp4
+# optional cover/outro images, optional subtitles.srt, and optional bgm.{mp3,wav,m4a,aac} into final.mp4
 # with smooth Ken Burns (zoompan) motion and crossfade transitions.
 #
 # Usage:
@@ -196,10 +196,17 @@ HAS_SOUND=0
 if (( audio_count > 0 )); then HAS_SOUND=1; fi
 
 # Optional BGM mixing (bed at 18% volume under voiceover)
-if [[ -f "$PROJECT_DIR/bgm.mp3" ]]; then
-  echo "Mixing background music (bgm.mp3)..."
+BGM=""
+for ext in mp3 wav m4a aac; do
+  if [[ -f "$PROJECT_DIR/bgm.${ext}" ]]; then
+    BGM="$PROJECT_DIR/bgm.${ext}"
+    break
+  fi
+done
+if [[ -n "$BGM" ]]; then
+  echo "Mixing background music ($(basename "$BGM"))..."
   WITH_BGM="$WORK_DIR/audio_with_bgm.wav"
-  ffmpeg -y -v error -i "$MASTER" -stream_loop -1 -i "$PROJECT_DIR/bgm.mp3" \
+  ffmpeg -y -v error -i "$MASTER" -stream_loop -1 -i "$BGM" \
     -filter_complex "[1:a]volume=0.18[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]" \
     -map "[aout]" -t "$TOTAL_SEC" -ar "$AUDIO_RATE" -ac 2 -c:a pcm_s16le "$WITH_BGM"
   AUDIO_SRC="$WITH_BGM"
