@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { ENV_WITH_PATH } from "./env.mjs";
+import { muxDuration } from "./encode.mjs";
 
 export const MASTER_SAMPLE_RATE = 48000;
 
@@ -191,4 +192,54 @@ export function mixWithBgm(masterWav, bgmPath, outWav, { volume = 0.16, totalSec
     { env: ENV_WITH_PATH }
   );
   return outWav;
+}
+
+/**
+ * Puts narration and/or a music bed on a finished, silent video: the audio is built to exactly the
+ * picture's length (narration padded, bed looped or cut and faded, ducked under the voice), brought to
+ * the target loudness with one fixed gain, and muxed as 44.1 kHz AAC while the picture is copied.
+ * Used by renderers whose picture comes from elsewhere (Blender, parallax). With no audio inputs the
+ * video is copied as it is.
+ */
+export function muxProgramAudio(videoIn, outPath, { narration = null, bgm = null, bgmVolume = 0.22, workDir, normalize = true } = {}) {
+  const hasNarration = Boolean(narration) && fs.existsSync(narration);
+  const hasBgm = Boolean(bgm) && fs.existsSync(bgm);
+  if (!hasNarration && !hasBgm) {
+    fs.copyFileSync(videoIn, outPath);
+    return { outPath, normalized: false, tracks: 0 };
+  }
+  const probeOut = execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration:format=duration", "-of", "csv=p=0", videoIn], { encoding: "utf8", env: ENV_WITH_PATH });
+  const totalSec = Number.parseFloat(probeOut.split(/\s+/).find((v) => Number.parseFloat(v) > 0));
+  if (!(totalSec > 0)) throw new Error(`Could not read the length of ${videoIn}.`);
+  const dir = workDir || path.dirname(outPath);
+  const tag = `${path.basename(outPath).replace(/\.[^.]+$/, "")}_${process.pid}`;
+  const masterWav = path.join(dir, `.audio_master_${tag}.wav`);
+  const programWav = path.join(dir, `.audio_program_${tag}.wav`);
+  try {
+    let program = masterWav;
+    if (hasNarration) {
+      buildAudioMaster([{ path: narration, startSec: 0 }], totalSec, masterWav);
+      if (hasBgm) {
+        mixWithBgm(masterWav, bgm, programWav, { volume: bgmVolume, totalSec });
+        program = programWav;
+      }
+    } else {
+      // Bed only: fitted to the picture at the level it would have in a pause.
+      const dur = totalSec.toFixed(6);
+      execFileSync(
+        "ffmpeg",
+        ["-y", "-v", "error", "-i", bgm, "-af", `aresample=${MASTER_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,${bedFitChain({ bedSec: audioDurationSec(bgm), totalSec })},volume=${Number(bgmVolume).toFixed(4)}`, "-t", dur, "-ar", String(MASTER_SAMPLE_RATE), "-ac", "2", "-c:a", "pcm_s16le", masterWav],
+        { env: ENV_WITH_PATH }
+      );
+    }
+    const filter = normalize ? loudnessFilter(measureLoudness(program)) : null;
+    const args = ["-y", "-v", "error", "-i", videoIn, "-i", program, "-map", "0:v", "-map", "1:a"];
+    if (filter) args.push("-af", filter);
+    args.push("-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-t", muxDuration(totalSec), "-movflags", "+faststart", outPath);
+    execFileSync("ffmpeg", args, { env: ENV_WITH_PATH });
+    return { outPath, normalized: Boolean(filter), tracks: Number(hasNarration) + Number(hasBgm), totalSec };
+  } finally {
+    fs.rmSync(masterWav, { force: true });
+    fs.rmSync(programWav, { force: true });
+  }
 }

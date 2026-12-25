@@ -83,6 +83,9 @@ test("PF-1: parallax frames are piped to FFmpeg (no frame files on disk) and the
     for (let i = 1; i < times.length; i++) assert.ok(Math.abs(times[i] - times[i - 1] - 1 / 30) < 0.002);
     const delta = Number(audio.start_time) + Number(audio.duration) - (Number(video.start_time) + Number(video.duration));
     assert.ok(Math.abs(delta) < 1 / 30, `audio ends ${(delta * 1000).toFixed(1)} ms from video end`);
+    // FU-6-6 / TR-6-5: the bed goes through the shared audio path (44.1 kHz, no leftover work files).
+    assert.equal(audio.sample_rate, "44100");
+    assert.deepEqual(fs.readdirSync(path.join(dir, "out")).filter((f) => f.startsWith(".")), [], "no temporary files are left in out/");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

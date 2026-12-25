@@ -6,6 +6,7 @@ import { ENV_WITH_PATH, findChrome, loadPlaywright } from "./env.mjs";
 import { SIZES } from "./presets.mjs";
 import { COLOR_VF, h264Args, movieTimescaleArgs, muxDuration } from "./encode.mjs";
 import { createFrameGrabber, openFramePipe } from "./framepipe.mjs";
+import { muxProgramAudio } from "./audio.mjs";
 import { safeJson } from "./html.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1113,21 +1114,20 @@ export async function renderParallaxProject(projectDir, options = {}) {
   const log = options.quiet ? () => {} : (msg) => process.stderr.write(`${msg}\n`);
 
   // Frames are piped to FFmpeg as they are captured: no multi-gigabyte PNG sequence on disk.
+  // With music, the picture is encoded on its own first and the bed is added afterwards through the shared
+  // audio path (fitted to the picture, fixed gain to -14 LUFS, 44.1 kHz). Without music the file gets a
+  // silent track in the same pass.
+  const pictureOut = hasAudio ? path.join(outDir, `.${path.basename(outMp4)}.picture.mp4`) : outMp4;
   const ffArgs = ["-y", "-v", "error", "-f", "image2pipe", "-vcodec", "png", "-framerate", String(fps), "-i", "-"];
-  if (hasAudio) {
-    ffArgs.push("-stream_loop", "-1", "-i", path.resolve(options.audio));
-  } else {
-    ffArgs.push("-f", "lavfi", "-i", `anullsrc=channel_layout=stereo:sample_rate=44100`);
-  }
+  if (!hasAudio) ffArgs.push("-f", "lavfi", "-i", `anullsrc=channel_layout=stereo:sample_rate=44100`);
   ffArgs.push(
     "-vf", COLOR_VF,
     ...h264Args({ fps }),
     "-r", String(fps),
-    ...(hasAudio ? ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] : []),
-    "-c:a", "aac", "-b:a", "192k",
-    "-t", muxDuration(totalFrames / fps), ...movieTimescaleArgs(String(fps)),
+    ...(hasAudio ? ["-an"] : ["-c:a", "aac", "-b:a", "192k", "-t", muxDuration(totalFrames / fps)]),
+    ...movieTimescaleArgs(String(fps)),
     "-movflags", "+faststart",
-    outMp4
+    pictureOut
   );
 
   const { chromium } = await loadPlaywright();
@@ -1151,11 +1151,14 @@ export async function renderParallaxProject(projectDir, options = {}) {
       if ((f + 1) % reportEvery === 0 || f + 1 === totalFrames) log(`[parallax] frame ${f + 1}/${totalFrames}`);
     }
     await pipe.close();
+    pipe = null;
+    if (hasAudio) muxProgramAudio(pictureOut, outMp4, { bgm: path.resolve(options.audio), bgmVolume: 0.5, workDir: outDir });
   } catch (err) {
     if (pipe) pipe.kill();
     fs.rmSync(outMp4, { force: true });
     throw err;
   } finally {
+    if (hasAudio) fs.rmSync(pictureOut, { force: true });
     await browser.close();
   }
 

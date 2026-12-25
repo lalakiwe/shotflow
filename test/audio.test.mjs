@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { ROOT, canRender, probe, runCli, tmpDir, writeProject } from "./helpers.mjs";
+import { ROOT, canRender, loudness as loudnessOf, probe, runCli, tmpDir, writeProject } from "./helpers.mjs";
 
 const RENDER = canRender() ? {} : { skip: "Chrome/Chromium or playwright-core not available" };
 const ff = (args) => execFileSync("ffmpeg", ["-y", "-v", "error", ...args]);
@@ -250,6 +250,46 @@ test("FU-6-2 / TR-6-6: sound effects are loud enough to hear next to a voice, an
     const report = checkVideo(path.join(dir, "out", "final.mp4"));
     assert.ok(!report.actionableIssues.some((i) => i.code === "AUDIO_TOO_QUIET"), JSON.stringify(report.actionableIssues));
     assert.ok(report.audio.maxVolumeDb >= -15, `effects-only video peaks at ${report.audio.maxVolumeDb} dBFS`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("FU-6-6 / TR-6-5: narration and music are muxed onto a finished video through the shared loudness path (Blender, parallax)", async () => {
+  const { muxProgramAudio } = await import("../engine/audio.mjs");
+  const dir = tmpDir("progmux");
+  const AAC_FRAME = 1024 / 44100;
+  const measure = (file) => {
+    const { video, audio } = probe(file);
+    const packets = execFileSync("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", file], { encoding: "utf8" })
+      .trim().split("\n").map((l) => l.split(",").map(Number));
+    const seconds = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-vn", "-f", "s16le", "-ac", "2", "-"], { maxBuffer: 64 * 1024 * 1024 }).length / 4 / 44100;
+    return { video, audio, long: packets.filter(([, d]) => d > AAC_FRAME * 1.5), seconds };
+  };
+  try {
+    const raw = path.join(dir, "raw.mp4"); // 4.2333 s of picture, no audio: not a whole number of 100 ms blocks
+    ff(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4.2333", "-c:v", "libx264", "-pix_fmt", "yuv420p", raw]);
+    const narration = path.join(dir, "narration.wav"); // shorter than the picture, quiet then loud
+    ff(["-f", "lavfi", "-i", "anoisesrc=color=pink:duration=3.1:seed=8,volume='if(lt(t,1.5),0.04,0.3)':eval=frame", "-ar", "48000", "-ac", "2", narration]);
+    const bgm = path.join(dir, "bgm.wav"); // longer than the picture
+    ff(["-f", "lavfi", "-i", "sine=frequency=330:duration=9", "-af", "volume=3", "-ar", "48000", "-ac", "2", bgm]);
+
+    for (const [name, inputs] of Object.entries({ both: { narration, bgm }, voiceOnly: { narration }, bedOnly: { bgm } })) {
+      const out = path.join(dir, `${name}.mp4`);
+      const res = muxProgramAudio(raw, out, { ...inputs, workDir: dir });
+      const m = measure(out);
+      assert.equal(res.normalized, true, name);
+      assert.equal(m.audio.sample_rate, "44100", `${name}: sample rate`);
+      assert.deepEqual(m.long, [], `${name}: audio packets are continuous`);
+      assert.ok(Math.abs(m.seconds - Number(m.video.duration)) <= 2 * AAC_FRAME, `${name}: ${m.seconds.toFixed(4)} s of sound for ${m.video.duration} s of picture`);
+      assert.equal(m.video.codec_name, "h264");
+      const after = loudnessOf(out);
+      assert.ok(Math.abs(after.lufs - -14) <= 1.5 && after.truePeak <= -1.0, `${name}: ${after.lufs} LUFS, ${after.truePeak} dBTP`);
+    }
+    // No audio inputs: the picture is passed through unchanged.
+    const silent = path.join(dir, "silent.mp4");
+    assert.equal(muxProgramAudio(raw, silent, { workDir: dir }).normalized, false);
+    assert.equal(probe(silent).audio, null);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

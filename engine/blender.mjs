@@ -14,7 +14,7 @@ import { synthesizeSceneAudio } from "./tts.mjs";
 import { writeMusicWav } from "./music.mjs";
 import { checkVideo } from "./check.mjs";
 import { ENV_WITH_PATH, which } from "./env.mjs";
-import { bgmDuckGraph } from "./audio.mjs";
+import { muxProgramAudio } from "./audio.mjs";
 import { safeJson } from "./html.mjs";
 import { toSafeId } from "./project.mjs";
 
@@ -591,115 +591,10 @@ export function renderBlenderProject(dir, opts = {}) {
   const timeline = JSON.parse(fs.readFileSync(timelinePath, "utf8"));
   const cutTimes = (timeline.beats || []).slice(1).map((b) => b.startSec);
 
-  const hasNarr = fs.existsSync(narrationMaster);
-  const hasBgm = fs.existsSync(bgmPath);
-  if (hasNarr && hasBgm) {
-    execFileSync(
-      "ffmpeg",
-      [
-        "-y",
-        "-v",
-        "error",
-        "-i",
-        resolvedRawVideo,
-        "-i",
-        narrationMaster,
-        "-i",
-        bgmPath,
-        "-filter_complex",
-        `${bgmDuckGraph({ voice: "[1:a]", bgm: "[2:a]", volume: 0.22, out: "[sfmix]" })};[sfmix]loudnorm=I=-14:TP=-1.5:LRA=11[aout]`,
-        "-map",
-        "0:v",
-        "-map",
-        "[aout]",
-        "-c:v",
-        "copy",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-ar",
-        "44100",
-        "-ac",
-        "2",
-        "-movflags",
-        "+faststart",
-        "-shortest",
-        videoPath,
-      ],
-      { env: ENV_WITH_PATH }
-    );
-  } else if (hasNarr) {
-    execFileSync(
-      "ffmpeg",
-      [
-        "-y",
-        "-v",
-        "error",
-        "-i",
-        resolvedRawVideo,
-        "-i",
-        narrationMaster,
-        "-map",
-        "0:v",
-        "-map",
-        "1:a",
-        "-c:v",
-        "copy",
-        "-af",
-        "loudnorm=I=-14:TP=-1.5:LRA=11",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-ar",
-        "44100",
-        "-ac",
-        "2",
-        "-movflags",
-        "+faststart",
-        "-shortest",
-        videoPath,
-      ],
-      { env: ENV_WITH_PATH }
-    );
-  } else if (hasBgm) {
-    execFileSync(
-      "ffmpeg",
-      [
-        "-y",
-        "-v",
-        "error",
-        "-i",
-        resolvedRawVideo,
-        "-i",
-        bgmPath,
-        "-map",
-        "0:v",
-        "-map",
-        "1:a",
-        "-c:v",
-        "copy",
-        "-af",
-        "volume=0.22,loudnorm=I=-14:TP=-1.5:LRA=11",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-ar",
-        "44100",
-        "-ac",
-        "2",
-        "-movflags",
-        "+faststart",
-        "-shortest",
-        videoPath,
-      ],
-      { env: ENV_WITH_PATH }
-    );
-  } else {
-    fs.copyFileSync(resolvedRawVideo, videoPath);
-  }
+  // Narration and bed go through the same audio path as the other modes: fitted to the picture,
+  // ducked, one fixed gain to -14 LUFS, 44.1 kHz AAC (the one-pass loudnorm used here before rode the
+  // gain and could drop up to 100 ms of audio near the end).
+  muxProgramAudio(resolvedRawVideo, videoPath, { narration: narrationMaster, bgm: bgmPath, bgmVolume: 0.22, workDir: outSub });
 
   const coverTime = Math.min(2.0, Math.max(0.2, (timeline.totalSec || 4) * 0.25));
   execFileSync(
