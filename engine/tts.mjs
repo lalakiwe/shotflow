@@ -310,6 +310,83 @@ function fmtSrtTime(sec) {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(rem).padStart(3, "0")}`;
 }
 
+const CJK_CHAR = /[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/;
+
+/**
+ * Splits narration into short caption lines with start/end times inside the scene.
+ * Latin text breaks on spaces (about 32 characters per line, and after sentence punctuation);
+ * CJK text breaks per character (about 14 per line). Timings come from word-level cues when
+ * the cue list is word-grained, otherwise from a proportional estimate.
+ */
+export function buildCaptionChunks(text, cues = [], durationSec = 0) {
+  const trimmed = (text || "").trim();
+  if (!trimmed) return [];
+  const isCjk = CJK_CHAR.test(trimmed) && trimmed.split(/\s+/).length <= Math.max(1, trimmed.length / 12);
+  const tokens = isCjk ? Array.from(trimmed).filter((ch) => !/\s/.test(ch)) : trimmed.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return [];
+  const maxChars = isCjk ? 14 : 32;
+  const joiner = isCjk ? "" : " ";
+
+  // Group tokens into lines.
+  const groups = [];
+  let cur = [];
+  let curLen = 0;
+  for (const tok of tokens) {
+    const add = tok.length + (cur.length && !isCjk ? 1 : 0);
+    if (cur.length > 0 && curLen + add > maxChars) {
+      groups.push(cur);
+      cur = [];
+      curLen = 0;
+    }
+    cur.push(tok);
+    curLen += tok.length + (cur.length > 1 && !isCjk ? 1 : 0);
+    const sentenceEnd = /[.!?。！？]$/.test(tok);
+    if (sentenceEnd && curLen >= maxChars * 0.45) {
+      groups.push(cur);
+      cur = [];
+      curLen = 0;
+    }
+  }
+  if (cur.length) groups.push(cur);
+  // Keep trailing punctuation and very short leftovers with the previous line.
+  for (let i = groups.length - 1; i > 0; i--) {
+    const len = groups[i].join(joiner).length;
+    if (len <= (isCjk ? 2 : 4)) {
+      groups[i - 1].push(...groups[i]);
+      groups.splice(i, 1);
+    }
+  }
+
+  // Token timings: word-grained cues if we have them, otherwise a proportional estimate.
+  const wordCues = cues.filter((c) => typeof c.startSec === "number" && typeof c.endSec === "number");
+  const timings =
+    !isCjk && wordCues.length >= tokens.length * 0.8 && wordCues.length <= tokens.length * 1.25
+      ? tokens.map((_, i) => wordCues[Math.min(wordCues.length - 1, Math.round((i * (wordCues.length - 1)) / Math.max(1, tokens.length - 1)))])
+      : estimateTokenTimings(tokens, durationSec);
+
+  const chunks = [];
+  let idx = 0;
+  for (const group of groups) {
+    const first = timings[idx];
+    const last = timings[idx + group.length - 1];
+    chunks.push({ text: group.join(joiner), startSec: first.startSec, endSec: last.endSec });
+    idx += group.length;
+  }
+  return chunks;
+}
+
+function estimateTokenTimings(tokens, durationSec) {
+  const totalChars = tokens.reduce((acc, t) => acc + t.length, 0) || 1;
+  let cursor = 0.15;
+  const usable = Math.max(0.5, durationSec - 0.35);
+  return tokens.map((tok) => {
+    const span = (tok.length / totalChars) * usable;
+    const item = { startSec: Number(cursor.toFixed(3)), endSec: Number((cursor + span).toFixed(3)) };
+    cursor += span;
+    return item;
+  });
+}
+
 export function buildSrt(sceneTimings) {
   const blocks = [];
   let idx = 1;
@@ -317,10 +394,22 @@ export function buildSrt(sceneTimings) {
   for (const item of sceneTimings) {
     const text = (item.scene.narration || "").trim();
     if (text) {
-      const start = offset + 0.1;
-      const end = offset + Math.max(0.8, item.durationSec - 0.25);
-      blocks.push(`${idx}\n${fmtSrtTime(start)} --> ${fmtSrtTime(end)}\n${text}\n`);
-      idx++;
+      const chunks = buildCaptionChunks(text, item.cues || [], item.durationSec);
+      if (chunks.length <= 1) {
+        const start = offset + 0.1;
+        const end = offset + Math.max(0.8, item.durationSec - 0.25);
+        blocks.push(`${idx}\n${fmtSrtTime(start)} --> ${fmtSrtTime(end)}\n${text}\n`);
+        idx++;
+      } else {
+        // One block per caption line, each ending where the next begins (never past the scene end).
+        chunks.forEach((chunk, i) => {
+          const start = offset + Math.max(0, chunk.startSec);
+          const nextStart = i + 1 < chunks.length ? chunks[i + 1].startSec : item.durationSec - 0.1;
+          const end = offset + Math.min(item.durationSec, Math.max(chunk.startSec + 0.4, nextStart));
+          blocks.push(`${idx}\n${fmtSrtTime(start)} --> ${fmtSrtTime(end)}\n${chunk.text}\n`);
+          idx++;
+        });
+      }
     }
     offset += item.durationSec;
   }

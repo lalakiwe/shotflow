@@ -8,7 +8,7 @@ import { COLOR_VF, FASTSTART, h264Args } from "./encode.mjs";
 import { buildAudioMaster, findBgm, loudnormFilter, measureLoudness, mixWithBgm } from "./audio.mjs";
 import { pickTextColor } from "./color.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
-import { buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
+import { buildCaptionChunks, buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
 import {
   generateProceduralSfx,
   loadCachedFontCss,
@@ -197,6 +197,17 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
     }
   }
 
+  // On-screen captions (video.json "captions": "bold" | "subtle"): the narration line being spoken,
+  // placed at the bottom edge of the safe area.
+  const captionMode = ["bold", "subtle"].includes(renderOpts.captions) && !transparent ? renderOpts.captions : null;
+  let captionHtml = "";
+  if (captionMode && scene.narration) {
+    const chunks = buildCaptionChunks(scene.narration, cues, durationSec);
+    const active = chunks.find((c, i) => currentSec >= c.startSec - 0.05 && currentSec < (i + 1 < chunks.length ? chunks[i + 1].startSec - 0.05 : c.endSec + 0.35));
+    if (active) captionHtml = `<div class="sf-caption ${captionMode}"><span>${esc(active.text)}</span></div>`;
+  }
+  const captionSize = captionMode === "bold" ? stage.fontPx(0.044) : stage.fontPx(0.03);
+
   const stageTransform = gagType === "diagonal-tilt" ? "transform: rotate(-3.5deg);" : "";
   const morphP = morphType && currentSec > durationSec - morphWindow
     ? Math.min(1, Math.max(0, (currentSec - (durationSec - morphWindow)) / morphWindow))
@@ -257,7 +268,11 @@ ${fontAssets.headLinks}
     padding: ${safePadding.top}px ${safePadding.right}px ${safePadding.bottom}px ${safePadding.left}px;
   }
   .stage { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; ${stageTransform} }
-  .sf-hud { position: fixed; top: 24px; right: 28px; font-family: ${look.fontMono}; font-size: 16px; color: ${look.muted}; background: ${look.surface}; border: 1px solid ${look.surfaceBorder}; padding: 6px 14px; border-radius: 999px; z-index: 15; display: flex; align-items: center; gap: 10px; }
+  .sf-caption { position: fixed; left: ${safePadding.left}px; right: ${safePadding.right}px; bottom: ${safePadding.bottom}px; display: flex; justify-content: center; z-index: 14; pointer-events: none; }
+  .sf-caption span { font-size: ${captionSize}px; line-height: 1.3; text-align: center; text-wrap: balance; padding: 0.35em 0.8em; border-radius: 0.5em; background: rgba(8, 10, 16, 0.72); color: #ffffff; }
+  .sf-caption.bold span { font-weight: 800; }
+  .sf-caption.subtle span { font-weight: 600; background: rgba(8, 10, 16, 0.5); }
+  .sf-hud { position: fixed; top: ${Math.max(24, safePadding.top - 48)}px; right: ${Math.max(28, safePadding.right)}px; white-space: nowrap; font-family: ${look.fontMono}; font-size: 16px; color: ${look.muted}; background: ${look.surface}; border: 1px solid ${look.surfaceBorder}; padding: 6px 14px; border-radius: 999px; z-index: 15; display: flex; align-items: center; gap: 10px; }
   .sf-stitch span, .sf-tape span { display: inline-block; height: 4px; background: ${look.accent}; border-radius: 4px; min-width: 12px; max-width: 120px; }
   .center-stack { text-align: center; max-width: 92%; display: flex; flex-direction: column; align-items: center; gap: 28px; }
   .icon-badge { display: inline-flex; padding: 18px; border-radius: 22px; background: ${look.accent}1a; border: 1px solid ${look.accent}44; }
@@ -315,6 +330,7 @@ ${fontAssets.headLinks}
 <body>
   <div class="stage">${bodyHtml}</div>
   ${hudHtml}
+  ${captionHtml}
   ${morphHtml}
   <div class="progress"></div>
   ${sketchHook}
@@ -360,7 +376,8 @@ export async function renderProject(projectDir, opts = {}) {
     // 1. Synthesize narration + word timings per scene & check character budget
     const budgetWarnings = [];
     const sceneTimings = scenes.map((scene) => {
-      if (scene.narration && (scene.targetDurationSec || scene.durationSec)) {
+      const fixedLength = opts.noTts || outFormat === "gif";
+      if (fixedLength && scene.narration && (scene.targetDurationSec || scene.durationSec)) {
         const b = enforceCharacterBudget(scene.narration, scene.targetDurationSec || scene.durationSec, config.charsPerSec || 15);
         if (b.truncated) budgetWarnings.push(`${scene.id}: narration ${b.originalLength} chars exceeds budget (${b.maxChars} chars)`);
       }
@@ -429,6 +446,7 @@ export async function renderProject(projectDir, opts = {}) {
           const html = await buildSceneHtml(scene, look, sizeCfg, currentSec, durationSec, cues, projectDir, {
             transparent,
             fps,
+            captions: config.captions,
             googleFonts: config.googleFonts || [],
             variation: projectVariation,
             assetCache,
@@ -576,7 +594,7 @@ export async function renderProject(projectDir, opts = {}) {
     log(`[done] ${path.basename(videoPath)} ${totalSec.toFixed(2)}s in ${manifest.elapsedSec}s`);
 
     succeeded = true;
-    return { videoPath, srtPath, coverPath, bgmPath, manifestPath, overflowWarnings: [...overflowWarnings, ...budgetWarnings], budgetWarnings };
+    return { videoPath, srtPath, coverPath, bgmPath, manifestPath, overflowWarnings, budgetWarnings };
   } finally {
     // Keep intermediates on request, and after a failure when SHOTFLOW_DEBUG=1, so the run can be inspected.
     if (keepTemp) {

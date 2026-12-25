@@ -118,7 +118,8 @@ func renderCuePNG(_ cue: Cue, width: Int, height: Int, fontSize: CGFloat, outPat
     let padY: CGFloat = fontSize * 0.45
     let boxW = ceil(bounding.width) + padX * 2
     let boxH = ceil(bounding.height) + padY * 2
-    let bottomMargin = CGFloat(height) * 0.15
+    // Portrait video: platform UI covers roughly the bottom 20%, so the pill sits above it (see engine/layout.mjs safe zones).
+    let bottomMargin = CGFloat(height) * (height > width ? 0.21 : 0.15)
 
     let boxRect = NSRect(
         x: (CGFloat(width) - boxW) / 2.0,

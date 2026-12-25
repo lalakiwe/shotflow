@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { ROOT, assertDeliveryProfile, audioOnsets, frameTimes, pixelYuv, probe, tmpDir } from "./helpers.mjs";
 
 const SCRIPT = path.join(ROOT, "scripts", "render_ffmpeg.sh");
@@ -70,6 +70,24 @@ test("MP-2 / MP-4: Mode 1A stores limited-range BT.709 levels with and without s
       near(red.u, 102, 3, "red U");
       near(red.v, 240, 3, "red V");
     }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("UX-4: Mode 1A portrait subtitles sit above the bottom 20% UI zone", { skip: process.platform !== "darwin" ? "CoreGraphics subtitle renderer is macOS-only" : false }, () => {
+  const dir = tmpDir("subpos");
+  try {
+    const srt = path.join(dir, "s.srt");
+    fs.writeFileSync(srt, "1\n00:00:00,000 --> 00:00:01,000\nSafe zone probe\n");
+    const y2 = (w, h) => {
+      const out = path.join(dir, `${w}x${h}`);
+      const manifest = JSON.parse(execFileSync("swift", [path.join(ROOT, "scripts", "render_subtitles.swift"), srt, out, String(w), String(h)], { encoding: "utf8" }));
+      const res = spawnSync("ffmpeg", ["-hide_banner", "-i", manifest[0].file, "-vf", "alphaextract,bbox", "-f", "null", "-"], { encoding: "utf8" });
+      return Number(res.stderr.match(/y2:(\d+)/)[1]);
+    };
+    assert.ok((640 - y2(360, 640)) / 640 >= 0.2, "portrait pill bottom edge is at least 20% above the frame bottom");
+    assert.ok((360 - y2(640, 360)) / 360 >= 0.14, "landscape placement is unchanged (15%)");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

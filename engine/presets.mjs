@@ -119,7 +119,7 @@ export function createStarterProject(targetDir, opts = {}) {
       narration: isZh
         ? `歡迎認識 ${title}。我們重新設計了整個工作流程，讓創作更直覺、更快速。`
         : `Meet ${title}. We rebuilt the entire workflow from the ground up so you can ship faster.`,
-      durationSec: 5.5,
+      durationSec: 6.5,
     },
     {
       id: "scene_02",
@@ -134,7 +134,7 @@ export function createStarterProject(targetDir, opts = {}) {
       narration: isZh
         ? "只需要一行指令就能初始化專案、自動渲染畫面，並直接輸出高畫質影片。"
         : "Run a single command to initialize your project, render every frame locally, and export a crisp MP4.",
-      durationSec: 6.5,
+      durationSec: 7.0,
     },
     {
       id: "scene_03",
@@ -149,7 +149,7 @@ export function createStarterProject(targetDir, opts = {}) {
       narration: isZh
         ? "內建詞級音畫同步、全本地零點數渲染、自動品質檢查，並支援各大社群平台尺寸。"
         : "Everything is synced to your voice, runs completely local, verifies quality automatically, and exports for every platform.",
-      durationSec: 7.0,
+      durationSec: 8.5,
     },
     {
       id: "scene_04",

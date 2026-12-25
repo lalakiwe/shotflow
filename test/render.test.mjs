@@ -189,3 +189,21 @@ test("UX-1 / OB-1: render reports progress, writes a manifest that matches the f
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("UX-2: the starter project renders without warnings; narration that cannot fit is reported as a budget note, not a layout warning", RENDER, () => {
+  const dir = tmpDir("budget");
+  try {
+    let res = runCli(["init", dir, "--size", "1:1"]);
+    assert.equal(res.status, 0, res.stderr);
+    const scenes = JSON.parse(fs.readFileSync(path.join(dir, "scenes.json"), "utf8")).slice(0, 2).map((s) => ({ ...s, durationSec: Math.min(s.durationSec, 0.4) }));
+    const starter = JSON.parse(fs.readFileSync(path.join(dir, "scenes.json"), "utf8"));
+    for (const s of starter) assert.ok(s.narration.length <= Math.floor(s.durationSec * 15), `${s.id}: starter narration fits its durationSec`);
+    fs.writeFileSync(path.join(dir, "scenes.json"), JSON.stringify(scenes));
+    res = runCli(["render", dir, "--no-tts", "--quiet"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.doesNotMatch(res.stderr, /Layout warnings/);
+    assert.match(res.stderr, /Narration budget notes \(2\)/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

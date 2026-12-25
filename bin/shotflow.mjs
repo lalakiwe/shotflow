@@ -166,6 +166,9 @@ async function main() {
     if (out.overflowWarnings.length > 0) {
       console.warn(`Layout warnings (${out.overflowWarnings.length}):`, out.overflowWarnings);
     }
+    if (out.budgetWarnings.length > 0) {
+      console.warn(`Narration budget notes (${out.budgetWarnings.length}): the text is longer than the scene's durationSec allows at speaking pace:`, out.budgetWarnings);
+    }
     return;
   }
 

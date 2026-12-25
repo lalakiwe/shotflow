@@ -53,3 +53,39 @@ test("MP-14: CTA pill text keeps WCAG AA contrast on every look", async () => {
     }
   }
 });
+
+test("UX-3: captions follow the narration when video.json asks for them, and SRT blocks are short lines", async () => {
+  const { buildCaptionChunks, buildSrt } = await import("../engine/tts.mjs");
+  const narration = "Everything is synced to your voice, runs completely local, verifies quality automatically, and exports for every platform.";
+  const dur = 7.8;
+  const cues = estimateWordTimings(narration, dur);
+  const chunks = buildCaptionChunks(narration, cues, dur);
+  assert.ok(chunks.length >= 3, "long narration is split into several caption lines");
+  assert.ok(chunks.every((c) => c.text.length <= 42), `caption lines: ${chunks.map((c) => c.text.length)}`);
+  assert.equal(chunks.map((c) => c.text).join(" "), narration, "no words are lost or reordered");
+  for (let i = 1; i < chunks.length; i++) assert.ok(chunks[i].startSec >= chunks[i - 1].startSec);
+
+  const scene = { id: "c", layout: "hero", headline: "h", narration };
+  const captionText = (page) => (page.match(/<div class="sf-caption (bold|subtle)"><span>([^<]*)<\/span>/) || [])[2] || null;
+  assert.equal(captionText(await html(scene, 0.5, dur, cues)), null, "no captions unless requested");
+  assert.equal(captionText(await html(scene, 0.5, dur, cues, { captions: "bold" })), chunks[0].text);
+  assert.equal(captionText(await html(scene, chunks[2].startSec + 0.2, dur, cues, { captions: "subtle" })), chunks[2].text);
+  const page916 = await buildSceneHtml(scene, LOOKS.midnight, SIZES["9:16"], 0.5, dur, cues, process.cwd(), { captions: "bold", sizeKey: "9:16" });
+  assert.match(page916, /\.sf-caption \{[^}]*bottom: 320px/, "captions sit on the bottom edge of the 9:16 safe area");
+
+  const srt = buildSrt([{ scene: { narration }, durationSec: dur, cues }, { scene: { narration: "Hello world." }, durationSec: 2.5, cues: [] }]);
+  const lines = srt.split("\n").filter((l) => l && !/^\d+$/.test(l) && !l.includes("-->"));
+  assert.ok(lines.length >= 4 && lines.every((l) => l.length <= 42), `SRT lines: ${lines.map((l) => l.length)}`);
+  assert.match(srt, /00:00:07,900 --> 00:00:10,050\nHello world\./, "a short narration keeps one block per scene");
+  // CJK narration is split by characters.
+  const zh = buildCaptionChunks("內建詞級音畫同步、全本地零點數渲染、自動品質檢查，並支援各大社群平台尺寸。", [], 7);
+  assert.ok(zh.length >= 2 && zh.every((c) => c.text.length <= 16));
+});
+
+test("UX-4: the HUD stays inside the safe area and on one line", async () => {
+  const scene = { id: "h", layout: "hero", headline: "h", hud: "tape-measure" };
+  const wide = await buildSceneHtml(scene, LOOKS.midnight, SIZES["16:9"], 1, 3, [], process.cwd(), {});
+  const tall = await buildSceneHtml(scene, LOOKS.midnight, SIZES["9:16"], 1, 3, [], process.cwd(), { sizeKey: "9:16" });
+  assert.match(wide, /\.sf-hud \{ position: fixed; top: 24px; right: 96px; white-space: nowrap;/);
+  assert.match(tall, /\.sf-hud \{ position: fixed; top: 132px; right: 140px; white-space: nowrap;/);
+});
