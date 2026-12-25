@@ -102,6 +102,8 @@ swift_cached_bin() {
   fi
   tmp="${bin}.tmp.$$"
   if swiftc -O "$src" -o "$tmp" >&2 && mv "$tmp" "$bin"; then
+    # Drop binaries built from older versions of this source so the cache does not grow.
+    find "$(dirname "$bin")" -maxdepth 1 -type f -name "${name}-*" ! -name "$(basename "$bin")" -delete 2>/dev/null || true
     printf '%s' "$bin"
   else
     rm -f "$tmp"
@@ -121,6 +123,8 @@ X264_ARGS=(-c:v libx264 -preset medium -crf 18 -profile:v high -pix_fmt yuv420p 
   -x264-params rc-lookahead=20
   -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709)
 AUDIO_RATE=48000
+# MP4 edit lists use the movie timescale (default 1/1000 s); a multiple of the frame rate keeps clip lengths exact.
+TIMESCALE_ARGS=(-movie_timescale $((FPS * 1000)))
 
 # Segment clips are video-only. Every segment's audio is placed on one master track at the
 # exact frame-derived start of its segment, so audio cannot drift at cuts.
@@ -178,7 +182,7 @@ for img in "${IMAGES[@]}"; do
     # The helper reports heavy aspect crops on stderr (fd 3 is this script's stdout); no extra probe process needed.
     SHOTFLOW_CROP_NOTE="$ASPECT" "$KB_BIN" "$img" "$WIDTH" "$HEIGHT" "$FPS" "$seg_dur" "$z0" "$z1" "$px0" "$px1" 2>&3 | \
       ffmpeg -y -v error -f rawvideo -pix_fmt bgra -s "${WIDTH}x${HEIGHT}" -r "$FPS" -i - \
-        -frames:v "$frames" -vf "$COLOR_VF" "${X264_ARGS[@]}" -r "$FPS" -an \
+        -frames:v "$frames" -vf "$COLOR_VF" "${X264_ARGS[@]}" "${TIMESCALE_ARGS[@]}" -r "$FPS" -an \
         "$clip"
   else
     # Tell the user when a still will lose a lot of picture to the aspect-fill crop.
@@ -204,7 +208,7 @@ for img in "${IMAGES[@]}"; do
 
     vf="scale=${UP_W}:${UP_H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${UP_W}:${UP_H},${zp},scale=${WIDTH}:${HEIGHT}:flags=lanczos,${COLOR_VF}"
     ffmpeg -y -v error -i "$img" \
-      -frames:v "$frames" -vf "$vf" "${X264_ARGS[@]}" -r "$FPS" -an \
+      -frames:v "$frames" -vf "$vf" "${X264_ARGS[@]}" "${TIMESCALE_ARGS[@]}" -r "$FPS" -an \
       "$clip"
   fi
 
@@ -217,7 +221,7 @@ TOTAL_SEC="$(awk -v n="$cum_frames" -v f="$FPS" 'BEGIN { printf "%.6f", n / f }'
 # -t for the final mux: one millisecond of slack so rounding never trims the last frame
 MUX_T="$(awk -v n="$cum_frames" -v f="$FPS" 'BEGIN { printf "%.6f", n / f + 0.001 }')"
 MERGED="$WORK_DIR/merged.mp4"
-ffmpeg -y -v error -f concat -safe 0 -i "$CONCAT_LIST" -c copy "$MERGED"
+ffmpeg -y -v error -f concat -safe 0 -i "$CONCAT_LIST" -c copy "${TIMESCALE_ARGS[@]}" "$MERGED"
 
 # One audio master, exactly as long as the picture
 MASTER="$WORK_DIR/audio_master.wav"
@@ -272,7 +276,7 @@ TAG_VF="setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt70
 
 mux_copy() {
   ffmpeg -y -v error -i "$MERGED" -i "$AUDIO_SRC" -map 0:v -map 1:a \
-    -c:v copy "${AUDIO_ARGS[@]}" -t "$MUX_T" -movflags +faststart "$FINAL_OUT"
+    -c:v copy "${AUDIO_ARGS[@]}" -t "$MUX_T" "${TIMESCALE_ARGS[@]}" -movflags +faststart "$FINAL_OUT"
 }
 
 # Optional SRT subtitle burn-in (libass -> macOS Swift PNG overlay -> soft mov_text fallback).
@@ -287,7 +291,7 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
       cd "$PROJECT_DIR"
       ffmpeg -y -v error -i "$MERGED_ABS" -i "$AUDIO_ABS" -map 0:v -map 1:a \
         -vf "subtitles=subtitles.srt:force_style='FontSize=14,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1.5,MarginV=70',${TAG_VF}" \
-        "${X264_ARGS[@]}" "${AUDIO_ARGS[@]}" -t "$MUX_T" -movflags +faststart \
+        "${X264_ARGS[@]}" "${AUDIO_ARGS[@]}" -t "$MUX_T" "${TIMESCALE_ARGS[@]}" -movflags +faststart \
         "final.mp4"
     )
   elif [[ "$(uname -s)" == "Darwin" ]] && [[ -f "$SCRIPT_DIR/render_subtitles.swift" ]] && SUB_BIN="$(swift_cached_bin "$SCRIPT_DIR/render_subtitles.swift")" && [[ -n "$SUB_BIN" ]]; then
@@ -316,7 +320,7 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
         -filter_complex "$FILTER_COMPLEX" \
         -map "[vfinal]" -map "${IDX}:a" \
         "${X264_ARGS[@]}" "${AUDIO_ARGS[@]}" -t "$MUX_T" \
-        -movflags +faststart \
+        "${TIMESCALE_ARGS[@]}" -movflags +faststart \
         "$FINAL_OUT"
     else
       mux_copy
@@ -326,7 +330,7 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
     ffmpeg -y -v error -i "$MERGED_ABS" -i "$AUDIO_ABS" -i "$PROJECT_DIR/subtitles.srt" \
       -map 0:v -map 1:a -map 2:s \
       -c:v copy "${AUDIO_ARGS[@]}" \
-      -c:s mov_text -metadata:s:s:0 language=eng -t "$MUX_T" -movflags +faststart \
+      -c:s mov_text -metadata:s:s:0 language=eng -t "$MUX_T" "${TIMESCALE_ARGS[@]}" -movflags +faststart \
       "$FINAL_OUT"
   fi
 else

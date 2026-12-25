@@ -146,8 +146,13 @@ test("PF-3 / NF-4: the Swift helpers are compiled once and reused from the cache
     fs.mkdirSync(proj);
     still(path.join(proj, "p01.png"), "navy");
     fs.writeFileSync(path.join(proj, "subtitles.srt"), "1\n00:00:00,100 --> 00:00:00,900\nCache probe\n");
+    // A binary left over from an older version of the source must be pruned when the new one is built (NF-10).
+    fs.mkdirSync(path.join(cache, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(cache, "bin", "render_kenburns-0000000000000000"), "stale");
     render1a(proj, "1", { SHOTFLOW_CACHE_DIR: cache });
     const bins = fs.readdirSync(path.join(cache, "bin"));
+    assert.equal(bins.includes("render_kenburns-0000000000000000"), false, "stale cached binary should be removed");
+    assert.equal(bins.filter((b) => b.startsWith("render_kenburns-")).length, 1);
     assert.ok(bins.some((b) => b.startsWith("render_kenburns-")), `cached binaries: ${bins}`);
     // Second run: a swiftc that always fails proves nothing is recompiled.
     const shim = path.join(dir, "shim");
