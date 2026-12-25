@@ -217,3 +217,69 @@ test("NF-11: the mux length guard does not leave audio longer than the picture",
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("MP-13: Mode 1C renders natively at 1080p with --res 1080 and keeps 720p as the documented default", RENDER, async () => {
+  const { exportMode1CVideo } = await import("../engine/preview.mjs");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { execFileSync } = await import("node:child_process");
+  const dir = tmpDir("res");
+  try {
+    const beats = [{ id: "01", title: "Sharp edges", narration: "Fine lines and small text show the pixel density.", durationSec: 0.4 }];
+    const common = { beats, style: "riso", aspect: "9:16", noTts: true, fps: 6, chromePath: findChrome() };
+    const lo = await exportMode1CVideo(path.join(dir, "lo"), common);
+    const hi = await exportMode1CVideo(path.join(dir, "hi"), { ...common, res: "1080" });
+    assert.deepEqual([probe(lo.finalMp4).video.width, probe(lo.finalMp4).video.height], [720, 1280]);
+    assert.deepEqual([probe(hi.finalMp4).video.width, probe(hi.finalMp4).video.height], [1080, 1920]);
+    assert.equal(Number(probe(hi.finalMp4).video.nb_frames), Number(probe(lo.finalMp4).video.nb_frames));
+
+    // Same picture, more detail: downscaled, the 1080p cover matches the 720p cover (layout unchanged)...
+    const gray = (file, w, h) => execFileSync("ffmpeg", ["-v", "error", "-i", file, "-vf", `scale=${w}:${h}:flags=area,format=gray`, "-f", "rawvideo", "-"]);
+    const a = gray(lo.coverPath, 180, 320);
+    const b = gray(hi.coverPath, 180, 320);
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff += Math.abs(a[i] - b[i]);
+    assert.ok(diff / a.length < 3, `covers differ by ${(diff / a.length).toFixed(2)} gray levels on average`);
+    // ...and it is drawn at 1080p, not upscaled. Detail that only exists at 1080p is lost by a
+    // 1080 -> 720 -> 1080 round trip; an upscaled 720p frame loses almost nothing in the same round trip.
+    const roundTripLoss = (file, pre) => {
+      const out = execFileSync("ffmpeg", [
+        "-v", "error", "-ss", "1.2", "-i", file, "-frames:v", "1",
+        "-filter_complex", `[0]${pre}split[a][b];[b]scale=720:1280:flags=area,scale=1080:1920:flags=bicubic[c];[a][c]blend=all_mode=difference,format=gray,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-`,
+        "-f", "null", "-",
+      ], { encoding: "utf8" });
+      return Number(out.match(/YAVG=([\d.]+)/)[1]);
+    };
+    const native = roundTripLoss(hi.finalMp4, "");
+    const upscaled = roundTripLoss(lo.finalMp4, "scale=1080:1920:flags=bicubic,");
+    assert.ok(native > upscaled * 1.3, `round-trip detail loss: native ${native} vs upscaled ${upscaled}`);
+    await assert.rejects(() => exportMode1CVideo(path.join(dir, "bad"), { ...common, res: "4k" }), /Unsupported --res/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("NF-12: --offline also keeps Mode 1C and Blender scaffolds on local voices", { skip: process.platform !== "darwin" ? "needs macOS say as the local voice" : false }, async () => {
+  const dir = tmpDir("offline-modes");
+  try {
+    const venv = path.join(dir, "venv");
+    const marker = path.join(dir, "edge-tts-was-called");
+    fs.mkdirSync(path.join(venv, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(venv, "bin", "edge-tts"), `#!/bin/bash\ntouch "${marker}"\nexit 1\n`, { mode: 0o755 });
+    const env = { ...process.env, SHOTFLOW_VENV_DIR: venv };
+    const spec = path.join(dir, "story.json");
+    fs.writeFileSync(spec, JSON.stringify([{ id: "01", title: "Local", narration: "This line must be spoken by a local voice." }]));
+
+    let res = runCli(["blender", "init", path.join(dir, "b"), "--from-spec", spec, "--offline"], { env });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(fs.existsSync(marker), false, "blender init --offline must not start the online TTS engine");
+    assert.match(JSON.parse(fs.readFileSync(path.join(dir, "b", "timeline.json"), "utf8")).beats[0].ttsEngine, /^macos-say/);
+
+    if (canRender()) {
+      res = runCli(["style-gallery", "--render", "--from-spec", spec, "--aspect", "1:1", "--fps", "6", "--out", path.join(dir, "c"), "--offline"], { env });
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(fs.existsSync(marker), false, "style-gallery --render --offline must not start the online TTS engine");
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

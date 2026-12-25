@@ -40,8 +40,8 @@ Usage:
   shotflow layers <image-or-dir> --out <dir> [--from-spec <spec.json>] [--layers 5] [--size 9:16|16:9|4:5|1:1] [--depth low|medium|high] [--camera orbit-lite|dolly-in|dolly-out|pan-left|pan-right|push-pull] [--particles dust|snow|bokeh|embers|fairy_motes|stars|rain|none] [--fps 60] [--duration 4] [--mask-dir <dir>] [--split-instances]
   shotflow parallax <dir> [--fps 60] [--out-name parallax.mp4] [--audio <bgm.wav|mp3>]
   shotflow export-backend <dir> --backend remotion|hyperframes [--out <dir>]
-  shotflow style-gallery [--out <html-or-dir>] [--style <kit-id>] [--aspect 9:16|1:1|16:9] [--from-spec <beats.json>] [--title <title>] [--duration 6] [--render] [--voice <tts-voice>] [--music <style>] [--no-tts] [--fps 24]
-  shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--music <style>] [--no-tts]
+  shotflow style-gallery [--out <html-or-dir>] [--style <kit-id>] [--aspect 9:16|1:1|16:9] [--from-spec <beats.json>] [--title <title>] [--duration 6] [--render] [--res 720|1080] [--voice <tts-voice>] [--music <style>] [--no-tts] [--offline] [--fps 24]
+  shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--music <style>] [--no-tts] [--offline]
   shotflow blender render <dir> [--draft|--final] [--export-glb] [--timeout <seconds>]
   shotflow check <video.mp4> [--lufs] [--strict-lufs] [--json] [--contact-sheet <out.jpg>] [--triplets <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
   shotflow doctor [--json]
@@ -493,6 +493,8 @@ async function main() {
         voice: { type: "string" },
         music: { type: "string", default: "lofi" },
         "no-tts": { type: "boolean", default: false },
+        offline: { type: "boolean", default: false },
+        res: { type: "string", default: "720" },
         fps: { type: "string", default: "24" },
       },
     });
@@ -515,6 +517,8 @@ async function main() {
         voice: values.voice,
         musicStyle: values.music,
         noTts: values["no-tts"],
+        offline: values.offline,
+        res: values.res,
         fps: Number(values.fps) || 24,
         chromePath: findChrome(),
       });
@@ -551,6 +555,7 @@ async function main() {
           pace: { type: "string", default: "1.0" },
           music: { type: "string", default: "lofi" },
           "no-tts": { type: "boolean", default: false },
+          offline: { type: "boolean", default: false },
         },
       });
       const dir = positionals[0] || "blender_scene";
@@ -570,6 +575,7 @@ async function main() {
         pace: Number(values.pace) || 1.0,
         musicStyle: values.music,
         noTts: values["no-tts"],
+        offline: values.offline,
       });
       console.log(JSON.stringify(res, null, 2));
       return;

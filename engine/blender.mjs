@@ -433,7 +433,7 @@ export function initBlenderProject(outDir, opts = {}) {
     const ttsRes = synthesizeSceneAudio(
       { id: `b${id}`, narration, durationSec: b.durationSec || 3.5 },
       audioDir,
-      { noTts: Boolean(opts.noTts), voice, pace }
+      { noTts: Boolean(opts.noTts), voice, pace, offline: Boolean(opts.offline) }
     );
     const startSec = Number(cursor.toFixed(3));
     const segDur = Math.max(1.8, ttsRes.durationSec + tailPad);

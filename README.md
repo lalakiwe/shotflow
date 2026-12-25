@@ -47,6 +47,7 @@ node bin/shotflow.mjs check ./my-launch/out/final.mp4 --contact-sheet ./my-launc
 
 # 4. Render a Mode 1C procedural Canvas video from a story spec ([{ "title", "narration" }, ...])
 node bin/shotflow.mjs style-gallery --render --from-spec examples/story.json --style riso --aspect 9:16 --out ./my-1c
+#    renders 720x1280 by default (fast drafts); add --res 1080 for 1080x1920
 #    (agents following SKILL.md may instead generate a self-contained render_mode1c.sh for a custom scene)
 
 # 5. Scaffold, draft-inspect, and final-render a Mode 1D Blender (bpy) 3D scene
@@ -80,7 +81,7 @@ Rendering is local (headless Chrome + FFmpeg on your machine), but these parts t
 | Track C with a URL (`scripts/analyze_ref_video.py`) | Downloads the video and captions with `yt-dlp`; you are responsible for the source's terms. | Pass a local file instead |
 | `scripts/setup.sh`, `npm install` | Download packages (Homebrew, PyPI, npm, Playwright's ffmpeg). | Install the dependencies yourself |
 
-`shotflow render <dir> --offline` drops web fonts and never starts the online TTS engine; `out/render.json` records `"offline": true` and which voice spoke each scene.
+`shotflow render <dir> --offline` drops web fonts and never starts the online TTS engine (`style-gallery --render` and `blender init` accept `--offline` for narration too); `out/render.json` records `"offline": true` and which voice spoke each scene.
 
 ## Sample Usage
 

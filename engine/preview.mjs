@@ -745,6 +745,10 @@ ${inlineStylesCode}
     "16:9": { w: 1280, h: 720 }
   };
 
+  // Headless export can ask for a larger backing store (?scale=1.5 renders 9:16 at 1080x1920).
+  // Everything is still drawn in the logical W x H coordinates above; only the pixel density changes.
+  const RENDER_SCALE = Math.max(1, Math.min(3, parseFloat(URL_PARAMS.get("scale")) || 1));
+
   let activeAspect = ASPECTS[URL_PARAMS.get("aspect")] ? URL_PARAMS.get("aspect") : ${safeJson(defaultAspect)};
   let W = ASPECTS[activeAspect].w;
   let H = ASPECTS[activeAspect].h;
@@ -759,8 +763,8 @@ ${inlineStylesCode}
   function applyCanvasSize() {
     W = ASPECTS[activeAspect].w;
     H = ASPECTS[activeAspect].h;
-    canvas.width = W;
-    canvas.height = H;
+    canvas.width = Math.round(W * RENDER_SCALE);
+    canvas.height = Math.round(H * RENDER_SCALE);
     canvas.style.aspectRatio = W + " / " + H;
     document.querySelectorAll("[data-aspect]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.aspect === activeAspect);
@@ -1154,6 +1158,7 @@ ${inlineStylesCode}
     const kit = getStyleKit(activeStyleId);
     const boil = Math.floor(t * 8) % 3;
     const state = findBeatAt(t);
+    ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
     ctx.clearRect(0, 0, W, H);
     drawBeatFrame(kit, state.beat, state.local, state.dur, t, boil);
 
@@ -1380,7 +1385,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
     const ttsRes = synthesizeSceneAudio(
       { id, narration: text, durationSec: b.durationSec || 3.2 },
       audioDir,
-      { noTts: Boolean(opts.noTts), voice, pace: opts.pace || 1.0 }
+      { noTts: Boolean(opts.noTts), voice, pace: opts.pace || 1.0, offline: Boolean(opts.offline) }
     );
     const start = Number(cursor.toFixed(3));
     const delayMs = Math.round((cursor + leadIn) * 1000);
@@ -1442,7 +1447,13 @@ export async function exportMode1CVideo(outDir, opts = {}) {
   const audioFilter = loudnormFilter(measureLoudness(mixPath));
 
   // 4. Playwright headless render piped to FFmpeg
-  const dims = aspect === "1:1" ? { width: 1080, height: 1080 } : aspect === "16:9" ? { width: 1280, height: 720 } : { width: 720, height: 1280 };
+  // Output size: 720p by default for 9:16 and 16:9 (fast drafts); --res 1080 renders the same layout
+  // at 1.5x pixel density. 1:1 is always 1080x1080.
+  const res = String(opts.res || "720");
+  if (!["720", "1080"].includes(res)) throw new Error(`Unsupported --res '${res}'. Use 720 or 1080.`);
+  const base = aspect === "1:1" ? { width: 1080, height: 1080 } : aspect === "16:9" ? { width: 1280, height: 720 } : { width: 720, height: 1280 };
+  const renderScale = res === "1080" && aspect !== "1:1" ? 1.5 : 1;
+  const dims = { width: Math.round(base.width * renderScale), height: Math.round(base.height * renderScale) };
   const coverPath = path.join(outSub, "cover.png");
   const finalMp4 = path.join(outSub, "final.mp4");
   const sheetPath = path.join(outSub, "sheet.jpg");
@@ -1452,7 +1463,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
   let ff = null;
   try {
     const page = await browser.newPage({ viewport: dims });
-    await page.goto(`${pathToFileURL(htmlPath).href}?render=1&style=${encodeURIComponent(style)}&aspect=${encodeURIComponent(aspect)}`, { waitUntil: "load" });
+    await page.goto(`${pathToFileURL(htmlPath).href}?render=1&style=${encodeURIComponent(style)}&aspect=${encodeURIComponent(aspect)}&scale=${renderScale}`, { waitUntil: "load" });
     await page.evaluate((t) => window.renderAtTime(t), Math.min(2.0, totalSec * 0.25));
     await page.screenshot({ path: coverPath, type: "png" });
 
