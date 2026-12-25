@@ -147,3 +147,25 @@ test("GN-7: Mode 1C captions wrap on word boundaries and English videos show the
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("TS-1 / RL-7: capture reads a page's title, headings and colors and writes the screenshot", RENDER, async () => {
+  const { captureSite } = await import("../engine/capture.mjs");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { pathToFileURL } = await import("node:url");
+  const dir = tmpDir("capture");
+  try {
+    const page = path.join(dir, "site.html");
+    fs.writeFileSync(page, `<html><head><title>Acme Notes</title><meta name="description" content="Notes that sync."></head>
+      <body style="background:rgb(10, 20, 30);color:rgb(240, 240, 240);font-family:Georgia"><h1>Write once</h1><h2>Sync everywhere</h2></body></html>`);
+    const res = await captureSite(pathToFileURL(page).href, path.join(dir, "assets"), { chromePath: findChrome() });
+    assert.equal(res.title, "Acme Notes");
+    assert.equal(res.description, "Notes that sync.");
+    assert.deepEqual(res.headings, ["Write once", "Sync everywhere"]);
+    assert.equal(res.backgroundColor, "rgb(10, 20, 30)");
+    const shot = probe(res.screenshotPath).video;
+    assert.deepEqual([shot.width, shot.height], [2880, 1800], "1440x900 viewport at 2x");
+    assert.ok(fs.existsSync(path.join(dir, "assets", "brand.json")));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
