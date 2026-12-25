@@ -195,7 +195,8 @@ AUDIO_SRC="$MASTER"
 HAS_SOUND=0
 if (( audio_count > 0 )); then HAS_SOUND=1; fi
 
-# Optional BGM mixing (bed at 18% volume under voiceover)
+# Optional BGM mixing: the bed sits at 18% under the voiceover and comes up 2.5x in pauses
+# (same sidechain ducking graph as engine/audio.mjs bgmDuckGraph).
 BGM=""
 for ext in mp3 wav m4a aac; do
   if [[ -f "$PROJECT_DIR/bgm.${ext}" ]]; then
@@ -207,7 +208,7 @@ if [[ -n "$BGM" ]]; then
   echo "Mixing background music ($(basename "$BGM"))..."
   WITH_BGM="$WORK_DIR/audio_with_bgm.wav"
   ffmpeg -y -v error -i "$MASTER" -stream_loop -1 -i "$BGM" \
-    -filter_complex "[1:a]volume=0.18[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]" \
+    -filter_complex "[1:a]aresample=${AUDIO_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.45[bed];[0:a]asplit=2[vox][key];[bed][key]sidechaincompress=threshold=0.03:ratio=5:attack=15:release=350[duck];[vox][duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]" \
     -map "[aout]" -t "$TOTAL_SEC" -ar "$AUDIO_RATE" -ac 2 -c:a pcm_s16le "$WITH_BGM"
   AUDIO_SRC="$WITH_BGM"
   HAS_SOUND=1

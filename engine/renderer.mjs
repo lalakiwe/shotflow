@@ -5,7 +5,7 @@ import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { loadProject, resolveFps } from "./project.mjs";
 import { COLOR_VF, FASTSTART, h264Args } from "./encode.mjs";
-import { buildAudioMaster, findBgm } from "./audio.mjs";
+import { buildAudioMaster, findBgm, loudnormFilter, measureLoudness, mixWithBgm } from "./audio.mjs";
 import { pickTextColor } from "./color.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
 import { buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
@@ -438,10 +438,10 @@ export async function renderProject(projectDir, opts = {}) {
         // frame-derived scene start, so nothing accumulates at cuts (AAC priming/padding per clip did).
         const sceneStartSec = frameCursor / fps;
         if (outFormat !== "gif") {
-          if (audioPath) audioTracks.push({ path: audioPath, startSec: sceneStartSec });
+          if (audioPath) audioTracks.push({ path: audioPath, startSec: sceneStartSec, kind: "narration" });
           if (scene.sfx) {
             const sfxPath = generateProceduralSfx(scene.sfx, path.join(tmpDir, `sfx_${scene.id}.mp3`));
-            audioTracks.push({ path: sfxPath, startSec: sceneStartSec });
+            audioTracks.push({ path: sfxPath, startSec: sceneStartSec, kind: "sfx" });
           }
         }
         frameCursor += totalFrames;
@@ -495,33 +495,23 @@ export async function renderProject(projectDir, opts = {}) {
       const masterPath = path.join(tmpDir, "audio_master.wav");
       buildAudioMaster(audioTracks, totalSec, masterPath);
 
+      // Music bed: ducked under the narration, back up in pauses.
       bgmPath = findBgm(projectDir, config);
-      const hasBgm = Boolean(bgmPath);
-      // loudnorm emits NaN samples on pure digital silence, which makes the AAC encoder abort.
-      const hasAudibleAudio = hasBgm || audioTracks.length > 0;
-      const shouldNormalize = opts.normalizeLufs !== false && hasAudibleAudio;
-      const loudnorm = "loudnorm=I=-14:TP=-1.5:LRA=11";
-
-      const ffArgs = ["-y", "-v", "error", "-i", mergedPath, "-i", masterPath];
-      if (hasBgm) {
-        const vol = config.bgmVolume ?? 0.16;
-        ffArgs.push(
-          "-stream_loop",
-          "-1",
-          "-i",
-          bgmPath,
-          "-filter_complex",
-          `[2:a]volume=${vol}[bgm];[1:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0${shouldNormalize ? `,${loudnorm}` : ""}[aout]`,
-          "-map",
-          "0:v",
-          "-map",
-          "[aout]"
-        );
-      } else {
-        ffArgs.push("-map", "0:v", "-map", "1:a");
-        if (shouldNormalize) ffArgs.push("-af", loudnorm);
+      let mixPath = masterPath;
+      if (bgmPath) {
+        mixPath = path.join(tmpDir, "audio_mix.wav");
+        mixWithBgm(masterPath, bgmPath, mixPath, { volume: config.bgmVolume ?? 0.16, totalSec });
       }
-      // The master is exactly as long as the picture; -t guards against encoder padding.
+
+      // Loudness: two-pass linear normalization of program material (narration and/or music).
+      // SFX-only and silent mixes are left alone: normalizing them only amplifies sparse effects,
+      // and loudnorm emits NaN samples on pure silence.
+      const hasProgram = Boolean(bgmPath) || audioTracks.some((t) => t.kind === "narration");
+      const audioFilter = opts.normalizeLufs !== false && hasProgram ? loudnormFilter(measureLoudness(mixPath)) : null;
+
+      // The mix is exactly as long as the picture; -t guards against encoder padding.
+      const ffArgs = ["-y", "-v", "error", "-i", mergedPath, "-i", mixPath, "-map", "0:v", "-map", "1:a"];
+      if (audioFilter) ffArgs.push("-af", audioFilter);
       ffArgs.push("-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-t", totalSec.toFixed(6), ...FASTSTART, videoPath);
       execFileSync("ffmpeg", ffArgs, { env: ENV_WITH_PATH });
     }

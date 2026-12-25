@@ -14,6 +14,7 @@ import { synthesizeSceneAudio } from "./tts.mjs";
 import { writeMusicWav } from "./music.mjs";
 import { checkVideo } from "./check.mjs";
 import { ENV_WITH_PATH, which } from "./env.mjs";
+import { bgmDuckGraph } from "./audio.mjs";
 
 function preferredGpuBackend() {
   if (process.platform === "darwin") return "METAL";
@@ -584,7 +585,7 @@ export function renderBlenderProject(dir, opts = {}) {
         "-i",
         bgmPath,
         "-filter_complex",
-        "[2:a]volume=0.22[bgm];[1:a][bgm]amix=inputs=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[aout]",
+        `${bgmDuckGraph({ voice: "[1:a]", bgm: "[2:a]", volume: 0.22, out: "[sfmix]" })};[sfmix]loudnorm=I=-14:TP=-1.5:LRA=11[aout]`,
         "-map",
         "0:v",
         "-map",

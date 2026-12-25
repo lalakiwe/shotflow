@@ -16,6 +16,7 @@ import { STYLE_KITS } from "./styles/index.mjs";
 import { synthesizeSceneAudio } from "./tts.mjs";
 import { writeMusicWav } from "./music.mjs";
 import { COLOR_VF, FASTSTART, h264Args } from "./encode.mjs";
+import { bgmDuckGraph } from "./audio.mjs";
 
 const ENV_WITH_PATH = {
   ...process.env,
@@ -1432,7 +1433,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
       "-f", "image2pipe", "-vcodec", "png", "-r", String(fps), "-i", "-",
       "-i", narrationMaster,
       "-i", bgmPath,
-      "-filter_complex", "[2:a]volume=0.22[bgm];[1:a][bgm]amix=inputs=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[aout]",
+      "-filter_complex", `${bgmDuckGraph({ voice: "[1:a]", bgm: "[2:a]", volume: 0.22, out: "[sfmix]" })};[sfmix]loudnorm=I=-14:TP=-1.5:LRA=11[aout]`,
       "-map", "0:v", "-map", "[aout]",
       "-vf", COLOR_VF, ...h264Args({ fps }),
       "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",

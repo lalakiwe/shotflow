@@ -5,7 +5,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { ENV_WITH_PATH } from "./env.mjs";
 
 export const MASTER_SAMPLE_RATE = 48000;
@@ -62,4 +62,75 @@ export function findBgm(projectDir, config = {}) {
     }
   }
   return null;
+}
+
+export const LOUDNESS_TARGET = { I: -14, TP: -1.5, LRA: 11 };
+
+/**
+ * First loudnorm pass: measures a file against the target. Returns null for silence
+ * (loudnorm reports -inf and, when applied to silence, emits NaN samples).
+ */
+export function measureLoudness(file, target = LOUDNESS_TARGET) {
+  const run = spawnSync(
+    "ffmpeg",
+    ["-hide_banner", "-nostats", "-i", file, "-vn", "-af", `loudnorm=I=${target.I}:TP=${target.TP}:LRA=${target.LRA}:print_format=json`, "-f", "null", "-"],
+    { encoding: "utf8", env: ENV_WITH_PATH, maxBuffer: 32 * 1024 * 1024 }
+  );
+  if (run.error || run.status !== 0) {
+    throw new Error(`ffmpeg loudnorm measurement failed for ${file}: ${(run.stderr || "").trim().split(/\r?\n/).slice(-2).join(" | ")}`);
+  }
+  const match = (run.stderr || "").match(/\{[^{}]*"input_i"[^{}]*\}/);
+  if (!match) return null;
+  const json = JSON.parse(match[0]);
+  const inputI = Number(json.input_i);
+  if (!Number.isFinite(inputI) || inputI < -70) return null;
+  return json;
+}
+
+/** Second loudnorm pass: linear gain from measured values (no dynamic pumping). Null when there is nothing to normalize. */
+export function loudnormFilter(measured, target = LOUDNESS_TARGET) {
+  if (!measured) return null;
+  return (
+    `loudnorm=I=${target.I}:TP=${target.TP}:LRA=${target.LRA}` +
+    `:measured_I=${measured.input_i}:measured_TP=${measured.input_tp}:measured_LRA=${measured.input_lra}` +
+    `:measured_thresh=${measured.input_thresh}:offset=${measured.target_offset}:linear=true`
+  );
+}
+
+// Ducking: the bed plays DUCK_GAP_GAIN louder than `volume` in pauses and is pulled back to
+// roughly `volume` while the voice is present, so `bgmVolume` keeps meaning "level under speech".
+export const DUCK_GAP_GAIN = 2.5;
+const DUCK_COMPRESSOR = "sidechaincompress=threshold=0.03:ratio=5:attack=15:release=350";
+
+/**
+ * Filter graph that mixes a voice track with a music bed ducked under it.
+ * `voice` and `bgm` are input labels such as "[0:a]"; `out` is the output label.
+ */
+export function bgmDuckGraph({ voice = "[0:a]", bgm = "[1:a]", volume = 0.16, out = "[out]" } = {}) {
+  const bedGain = (Number(volume) * DUCK_GAP_GAIN).toFixed(4);
+  return (
+    `${bgm}aresample=${MASTER_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${bedGain}[sfbed];` +
+    `${voice}aresample=${MASTER_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[sfvox][sfkey];` +
+    `[sfbed][sfkey]${DUCK_COMPRESSOR}[sfduck];` +
+    `[sfvox][sfduck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0${out}`
+  );
+}
+
+/** Mixes a looping music bed under the master (ducked while the master has signal). Output matches `totalSec`. */
+export function mixWithBgm(masterWav, bgmPath, outWav, { volume = 0.16, totalSec } = {}) {
+  execFileSync(
+    "ffmpeg",
+    [
+      "-y", "-v", "error",
+      "-i", masterWav,
+      "-stream_loop", "-1", "-i", bgmPath,
+      "-filter_complex", bgmDuckGraph({ voice: "[0:a]", bgm: "[1:a]", volume, out: "[out]" }),
+      "-map", "[out]",
+      "-t", Number(totalSec).toFixed(6),
+      "-ar", String(MASTER_SAMPLE_RATE), "-ac", "2", "-c:a", "pcm_s16le",
+      outWav,
+    ],
+    { env: ENV_WITH_PATH }
+  );
+  return outWav;
 }
