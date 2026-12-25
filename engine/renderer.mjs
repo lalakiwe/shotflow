@@ -40,6 +40,14 @@ function resolveReveal(elTime, currentSec) {
   };
 }
 
+function ffmpegVersion() {
+  try {
+    return execFileSync("ffmpeg", ["-version"], { encoding: "utf8", env: ENV_WITH_PATH }).split(/\r?\n/)[0].trim();
+  } catch {
+    return null;
+  }
+}
+
 function readProjectVariation(projectDir) {
   try {
     const vp = path.join(projectDir, "variation.json");
@@ -334,6 +342,16 @@ export async function renderProject(projectDir, opts = {}) {
   const fps = fpsInfo.value;
   const outDir = path.join(projectDir, "out");
   const tmpDir = path.join(projectDir, ".shotflow_build");
+  // Progress goes to stderr so stdout stays machine-readable; --quiet silences it.
+  const log = opts.quiet ? () => {} : (msg) => process.stderr.write(`${msg}\n`);
+  const keepTemp = Boolean(opts.keepTemp) || process.env.SHOTFLOW_DEBUG === "1";
+  const startedAt = Date.now();
+  const commands = [];
+  const ffmpeg = (args) => {
+    commands.push(["ffmpeg", ...args].join(" "));
+    execFileSync("ffmpeg", args, { env: ENV_WITH_PATH });
+  };
+  let succeeded = false;
   fs.rmSync(tmpDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   fs.mkdirSync(tmpDir, { recursive: true });
@@ -353,7 +371,10 @@ export async function renderProject(projectDir, opts = {}) {
       });
       const totalFrames = Math.max(1, Math.round(tts.durationSec * fps));
       const snappedDurationSec = totalFrames / fps;
-      return { scene, ...tts, durationSec: snappedDurationSec, totalFrames };
+      const wordTimed = tts.engine === "edge-tts" && tts.cues.length > 1;
+      const timing = tts.engine === "silent" ? "none" : wordTimed ? "word" : "estimated";
+      log(`[tts] ${scene.id}: ${tts.engine}${tts.voiceUsed ? ` (${tts.voiceUsed})` : ""}, ${snappedDurationSec.toFixed(2)}s, ${totalFrames} frames, cue timing: ${timing}`);
+      return { scene, ...tts, durationSec: snappedDurationSec, totalFrames, timing };
     });
 
     // 2. Write SRT subtitles (frame-locked to snapped scene durations)
@@ -385,6 +406,7 @@ export async function renderProject(projectDir, opts = {}) {
         const { scene, durationSec, totalFrames, cues, audioPath } = sceneTimings[sIdx];
         const framesDir = path.join(tmpDir, `frames_${scene.id}`);
         fs.mkdirSync(framesDir, { recursive: true });
+        log(`[render] scene ${sIdx + 1}/${sceneTimings.length} ${scene.id}: ${totalFrames} frames`);
 
         if (scene.sketch && roughScriptCache === null) {
           roughScriptCache = loadRoughJsInlineScript();
@@ -451,10 +473,8 @@ export async function renderProject(projectDir, opts = {}) {
           transparent
             ? ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"]
             : ["-vf", COLOR_VF, ...h264Args({ fps })];
-        execFileSync(
-          "ffmpeg",
-          ["-y", "-v", "error", "-framerate", fpsInfo.arg, "-i", path.join(framesDir, `f_%05d.${frameExt}`), ...videoCodec, "-an", clipPath],
-          { env: ENV_WITH_PATH }
+        ffmpeg(
+          ["-y", "-v", "error", "-framerate", fpsInfo.arg, "-i", path.join(framesDir, `f_%05d.${frameExt}`), ...videoCodec, "-an", clipPath]
         );
         concatLines.push(`file '${clipPath.replaceAll("'", "'\\''")}'`);
       }
@@ -466,14 +486,13 @@ export async function renderProject(projectDir, opts = {}) {
     const concatFile = path.join(tmpDir, "concat.txt");
     fs.writeFileSync(concatFile, concatLines.join("\n") + "\n");
     const mergedPath = path.join(tmpDir, `merged.${clipExt}`);
-    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", concatFile, "-c", "copy", mergedPath], {
-      env: ENV_WITH_PATH,
-    });
+    ffmpeg(["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", concatFile, "-c", "copy", mergedPath]);
 
     // 5. Final export (MP4 / Transparent MOV / High-quality GIF)
     const totalSec = frameCursor / fps;
     let videoPath;
     let bgmPath = null;
+    let audioSummary = null;
     if (outFormat === "gif") {
       videoPath = path.join(outDir, "final.gif");
       execFileSync(
@@ -507,17 +526,63 @@ export async function renderProject(projectDir, opts = {}) {
       // SFX-only and silent mixes are left alone: normalizing them only amplifies sparse effects,
       // and loudnorm emits NaN samples on pure silence.
       const hasProgram = Boolean(bgmPath) || audioTracks.some((t) => t.kind === "narration");
-      const audioFilter = opts.normalizeLufs !== false && hasProgram ? loudnormFilter(measureLoudness(mixPath)) : null;
+      const measured = opts.normalizeLufs !== false && hasProgram ? measureLoudness(mixPath) : null;
+      const audioFilter = loudnormFilter(measured);
 
       // The mix is exactly as long as the picture; -t guards against encoder padding.
       const ffArgs = ["-y", "-v", "error", "-i", mergedPath, "-i", mixPath, "-map", "0:v", "-map", "1:a"];
       if (audioFilter) ffArgs.push("-af", audioFilter);
       ffArgs.push("-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-t", totalSec.toFixed(6), ...FASTSTART, videoPath);
-      execFileSync("ffmpeg", ffArgs, { env: ENV_WITH_PATH });
+      log(`[audio] ${audioTracks.length} track(s), bgm: ${bgmPath ? path.basename(bgmPath) : "none"}, loudness: ${audioFilter ? "normalized to -14 LUFS" : "not normalized"}`);
+      ffmpeg(ffArgs);
+      audioSummary = {
+        tracks: audioTracks.length,
+        bgm: bgmPath,
+        normalized: Boolean(audioFilter),
+        measured: measured ? { inputLufs: Number(measured.input_i), inputTruePeak: Number(measured.input_tp) } : null,
+      };
     }
 
-    return { videoPath, srtPath, coverPath, bgmPath, overflowWarnings: [...overflowWarnings, ...budgetWarnings], budgetWarnings };
+    // Render manifest: what was built and how, so a bad render can be diagnosed afterwards.
+    const manifestPath = path.join(outDir, "render.json");
+    let sceneStart = 0;
+    const manifest = {
+      shotflowVersion: JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version,
+      ffmpegVersion: ffmpegVersion(),
+      renderedAt: new Date().toISOString(),
+      elapsedSec: Number(((Date.now() - startedAt) / 1000).toFixed(2)),
+      options: { size: sizeKey, width: sizeCfg.width, height: sizeCfg.height, fps: fpsInfo.arg, format: outFormat, transparent, look: look.name },
+      output: { videoPath, srtPath, coverPath, totalSec: Number(totalSec.toFixed(6)), totalFrames: frameCursor },
+      scenes: sceneTimings.map((t) => {
+        const entry = {
+          id: t.scene.id,
+          layout: t.scene.layout || "cta",
+          startSec: Number((sceneStart / fps).toFixed(6)),
+          durationSec: Number(t.durationSec.toFixed(6)),
+          frames: t.totalFrames,
+          ttsEngine: t.engine,
+          voice: t.voiceUsed || null,
+          cueTiming: t.timing,
+          sfx: t.scene.sfx || null,
+        };
+        sceneStart += t.totalFrames;
+        return entry;
+      }),
+      audio: audioSummary,
+      warnings: { layout: overflowWarnings, narrationBudget: budgetWarnings },
+      commands,
+    };
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+    log(`[done] ${path.basename(videoPath)} ${totalSec.toFixed(2)}s in ${manifest.elapsedSec}s`);
+
+    succeeded = true;
+    return { videoPath, srtPath, coverPath, bgmPath, manifestPath, overflowWarnings: [...overflowWarnings, ...budgetWarnings], budgetWarnings };
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    // Keep intermediates on request, and after a failure when SHOTFLOW_DEBUG=1, so the run can be inspected.
+    if (keepTemp) {
+      log(`[debug] intermediate files kept in ${tmpDir}${succeeded ? "" : " (render failed)"}`);
+    } else {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   }
 }

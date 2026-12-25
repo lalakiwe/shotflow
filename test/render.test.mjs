@@ -202,3 +202,36 @@ test("MP-9: --format and --transparent combinations produce what they say or fai
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("UX-1 / OB-1: render reports progress, writes a manifest that matches the file, and can keep its intermediates", RENDER, () => {
+  const dir = tmpDir("manifest");
+  try {
+    writeProject(dir, { title: "Man", look: "studio", size: "1:1" }, [
+      { id: "one", layout: "hero", headline: "One", sfx: "pop", durationSec: 0.5 },
+      { id: "two", layout: "cta", headline: "Two", durationSec: 0.7 },
+    ]);
+    let res = runCli(["render", dir, "--no-tts"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr, /\[tts\] one: silent/);
+    assert.match(res.stderr, /\[render\] scene 1\/2 one: 15 frames/);
+    assert.match(res.stderr, /\[render\] scene 2\/2 two: 21 frames/);
+    assert.match(res.stderr, /\[audio\] 1 track\(s\), bgm: none/);
+    assert.equal(fs.existsSync(path.join(dir, ".shotflow_build")), false, "intermediates are removed by default");
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "out", "render.json"), "utf8"));
+    const { video } = probe(path.join(dir, "out", "final.mp4"));
+    assert.equal(manifest.output.totalFrames, Number(video.nb_frames));
+    assert.equal(manifest.scenes.reduce((n, s) => n + s.frames, 0), Number(video.nb_frames));
+    assert.deepEqual(manifest.scenes.map((s) => [s.id, s.startSec, s.ttsEngine]), [["one", 0, "silent"], ["two", 0.5, "silent"]]);
+    assert.equal(manifest.options.fps, "30");
+    assert.match(manifest.ffmpegVersion, /^ffmpeg version/);
+    assert.ok(manifest.commands.length >= 3 && manifest.commands.every((c) => c.startsWith("ffmpeg ")));
+
+    res = runCli(["render", dir, "--no-tts", "--quiet", "--keep-temp"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stderr.trim(), "", "--quiet prints no progress");
+    assert.ok(fs.existsSync(path.join(dir, ".shotflow_build", "audio_master.wav")), "--keep-temp keeps the audio master");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
