@@ -15,8 +15,8 @@ import { buildSceneHtml } from "./renderer.mjs";
 import { STYLE_KITS } from "./styles/index.mjs";
 import { synthesizeSceneAudio } from "./tts.mjs";
 import { writeMusicWav } from "./music.mjs";
-import { COLOR_VF, FASTSTART, h264Args } from "./encode.mjs";
-import { bgmDuckGraph } from "./audio.mjs";
+import { COLOR_VF, FASTSTART, h264Args, muxDuration } from "./encode.mjs";
+import { loudnormFilter, measureLoudness, mixWithBgm } from "./audio.mjs";
 import { safeJson } from "./html.mjs";
 import { toSafeId } from "./project.mjs";
 
@@ -1408,6 +1408,9 @@ export async function exportMode1CVideo(outDir, opts = {}) {
   }
 
   const totalSec = Number(cursor.toFixed(2));
+  // The picture is a whole number of frames; audio is padded to exactly that length so both streams end together.
+  const totalFrames = Math.max(2, Math.ceil(totalSec * fps));
+  const videoSec = totalFrames / fps;
 
   // 2. Build Mode 1C HTML with synced beats
   const htmlPath = path.join(absDir, "index.html");
@@ -1427,16 +1430,20 @@ export async function exportMode1CVideo(outDir, opts = {}) {
     const delays = audioTracks.map((tr, idx) => `[${idx}:a]adelay=${tr.delayMs}|${tr.delayMs}[a${idx}]`).join("; ");
     const inputs = audioTracks.map((_, idx) => `[a${idx}]`).join("");
     ffArgs.push(
-      "-filter_complex", `${delays}; ${inputs}amix=inputs=${audioTracks.length}:normalize=0,apad=whole_dur=${totalSec}[outa]`,
+      "-filter_complex", `${delays}; ${inputs}amix=inputs=${audioTracks.length}:normalize=0,apad=whole_dur=${videoSec.toFixed(6)}[outa]`,
       "-map", "[outa]", "-ar", "48000", "-ac", "2", narrationMaster
     );
     execFileSync("ffmpeg", ffArgs, { env: ENV_WITH_PATH });
   } else {
-    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", String(totalSec), narrationMaster], { env: ENV_WITH_PATH });
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", videoSec.toFixed(6), narrationMaster], { env: ENV_WITH_PATH });
   }
 
   const bgmPath = path.join(audioDir, "bgm.wav");
   writeMusicWav(bgmPath, { style: musicStyle, durationSec: totalSec, seed: 42 });
+  // Narration + ducked music bed as one track, then two-pass (measured, linear) loudness like Mode 1B.
+  const mixPath = path.join(audioDir, "mix.wav");
+  mixWithBgm(narrationMaster, bgmPath, mixPath, { volume: 0.22, totalSec: videoSec });
+  const audioFilter = loudnormFilter(measureLoudness(mixPath));
 
   // 4. Playwright headless render piped to FFmpeg
   const dims = aspect === "1:1" ? { width: 1080, height: 1080 } : aspect === "16:9" ? { width: 1280, height: 720 } : { width: 720, height: 1280 };
@@ -1453,17 +1460,16 @@ export async function exportMode1CVideo(outDir, opts = {}) {
     await page.evaluate((t) => window.renderAtTime(t), Math.min(2.0, totalSec * 0.25));
     await page.screenshot({ path: coverPath, type: "png" });
 
-    const totalFrames = Math.max(2, Math.ceil(totalSec * fps));
     ff = spawn("ffmpeg", [
       "-y", "-v", "error",
       "-f", "image2pipe", "-vcodec", "png", "-r", String(fps), "-i", "-",
-      "-i", narrationMaster,
-      "-i", bgmPath,
-      "-filter_complex", `${bgmDuckGraph({ voice: "[1:a]", bgm: "[2:a]", volume: 0.22, out: "[sfmix]" })};[sfmix]loudnorm=I=-14:TP=-1.5:LRA=11[aout]`,
-      "-map", "0:v", "-map", "[aout]",
-      "-vf", COLOR_VF, ...h264Args({ fps }),
+      "-i", mixPath,
+      "-map", "0:v", "-map", "1:a",
+      ...(audioFilter ? ["-af", audioFilter] : []),
+      "-vf", COLOR_VF, ...h264Args({ fps, gopSec: 1 }),
       "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
-      "-movflags", "+faststart", "-shortest", finalMp4
+      "-t", muxDuration(videoSec),
+      "-movflags", "+faststart", finalMp4
     ], { env: ENV_WITH_PATH, stdio: ["pipe", "inherit", "inherit"] });
     ff.stdin.on("error", () => {});
 

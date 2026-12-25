@@ -169,3 +169,22 @@ test("TS-1 / RL-7: capture reads a page's title, headings and colors and writes 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("NF-6: Mode 1C audio and video end together, with a keyframe every second", RENDER, async () => {
+  const { exportMode1CVideo } = await import("../engine/preview.mjs");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { keyframeTimes } = await import("./helpers.mjs");
+  const dir = tmpDir("c-sync");
+  try {
+    // 2.2 s + 0.45 s tail -> 2.65 s -> 32 frames at 12 fps (2.667 s): the audio must be padded to the picture.
+    const c = await exportMode1CVideo(dir, { beats: [{ id: "01", title: "One", narration: "x", durationSec: 2.2 }], style: "riso", aspect: "1:1", noTts: true, fps: 12, chromePath: findChrome() });
+    const { video, audio } = probe(c.finalMp4);
+    const delta = Number(audio.start_time) + Number(audio.duration) - (Number(video.start_time) + Number(video.duration));
+    assert.ok(Math.abs(delta) < 0.005, `audio ends ${(delta * 1000).toFixed(1)} ms from video end`);
+    const keys = keyframeTimes(c.finalMp4);
+    for (let i = 1; i < keys.length; i++) assert.ok(keys[i] - keys[i - 1] <= 1.05, `keyframe gap ${(keys[i] - keys[i - 1]).toFixed(2)} s`);
+    assert.ok(keys.length >= 3);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
