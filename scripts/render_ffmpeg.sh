@@ -87,7 +87,22 @@ if [[ "$(uname -s)" == "Darwin" ]] && command -v swiftc >/dev/null 2>&1 && [[ -f
   swiftc -O "$SCRIPT_DIR/render_kenburns.swift" -o "$KB_BIN"
 fi
 
+# Shared encode settings (keep in sync with engine/encode.mjs): limited-range BT.709 yuv420p,
+# converted exactly once per segment and tagged, closed 2-second GOP.
+COLOR_VF="scale=out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
+GOP=$((FPS * 2))
+X264_ARGS=(-c:v libx264 -preset medium -crf 18 -profile:v high -pix_fmt yuv420p -g "$GOP" -keyint_min "$GOP" -sc_threshold 0
+  -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709)
+AUDIO_RATE=48000
+
+# Segment clips are video-only. Every segment's audio is placed on one master track at the
+# exact frame-derived start of its segment, so audio cannot drift at cuts.
 idx=0
+cum_frames=0
+audio_count=0
+AUDIO_INPUTS=()
+AUDIO_FILTERS=""
+AUDIO_LABELS=""
 for img in "${IMAGES[@]}"; do
   idx=$((idx + 1))
   base="$(basename "${img%.*}")" # e.g., p01
@@ -110,7 +125,18 @@ for img in "${IMAGES[@]}"; do
     dur="$DEFAULT_SEC"
   fi
 
-  frames="$(awk -v d="$dur" -v f="$FPS" 'BEGIN { printf "%d", d * f }')"
+  # Whole frames per segment (rounded, at least one); the segment length is derived from them.
+  frames="$(awk -v d="$dur" -v f="$FPS" 'BEGIN { n = int(d * f + 0.5); if (n < 1) n = 1; printf "%d", n }')"
+  seg_dur="$(awk -v n="$frames" -v f="$FPS" 'BEGIN { printf "%.6f", n / f }')"
+
+  if [[ -n "$audio" ]]; then
+    start_samples="$(awk -v n="$cum_frames" -v f="$FPS" -v r="$AUDIO_RATE" 'BEGIN { printf "%d", n / f * r + 0.5 }')"
+    AUDIO_INPUTS+=(-i "$audio")
+    AUDIO_FILTERS+="[${audio_count}:a]aresample=${AUDIO_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=${start_samples}S:all=1[t${audio_count}];"
+    AUDIO_LABELS+="[t${audio_count}]"
+    audio_count=$((audio_count + 1))
+  fi
+  cum_frames=$((cum_frames + frames))
 
   if [[ -n "$KB_BIN" ]]; then
     if (( idx % 2 == 1 )); then
@@ -118,23 +144,10 @@ for img in "${IMAGES[@]}"; do
     else
       z0="1.18"; z1="1.0"
     fi
-    if [[ -n "$audio" ]]; then
-      "$KB_BIN" "$img" "$WIDTH" "$HEIGHT" "$FPS" "$dur" "$z0" "$z1" | \
-        ffmpeg -y -v error -f rawvideo -pix_fmt bgra -s "${WIDTH}x${HEIGHT}" -r "$FPS" -i - -i "$audio" \
-          -vf "format=yuv420p" -t "$dur" \
-          -c:v libx264 -pix_fmt yuv420p -r "$FPS" -bf 0 \
-          -c:a aac -b:a 192k -ar 44100 -ac 2 \
-          -af "apad=pad_dur=0.5" -shortest \
-          "$clip"
-    else
-      "$KB_BIN" "$img" "$WIDTH" "$HEIGHT" "$FPS" "$dur" "$z0" "$z1" | \
-        ffmpeg -y -v error -f rawvideo -pix_fmt bgra -s "${WIDTH}x${HEIGHT}" -r "$FPS" -i - \
-          -f lavfi -i "anullsrc=channel_layout=stereo:sample_rate=44100" \
-          -vf "format=yuv420p" -t "$dur" \
-          -c:v libx264 -pix_fmt yuv420p -r "$FPS" -bf 0 \
-          -c:a aac -b:a 192k -shortest \
-          "$clip"
-    fi
+    "$KB_BIN" "$img" "$WIDTH" "$HEIGHT" "$FPS" "$seg_dur" "$z0" "$z1" | \
+      ffmpeg -y -v error -f rawvideo -pix_fmt bgra -s "${WIDTH}x${HEIGHT}" -r "$FPS" -i - \
+        -frames:v "$frames" -vf "$COLOR_VF" "${X264_ARGS[@]}" -r "$FPS" -an \
+        "$clip"
   else
     # Fallback: Supersample 4x before zoompan when Swift/CoreGraphics is unavailable
     UP_W=$((WIDTH * 4))
@@ -149,57 +162,77 @@ for img in "${IMAGES[@]}"; do
       zp="zoompan=z='1.10+0.08*(on/${frames})':x='(iw-iw/zoom)*(1-on/${frames})':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
     fi
 
-    vf="scale=${UP_W}:${UP_H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${UP_W}:${UP_H},${zp},scale=${WIDTH}:${HEIGHT}:flags=lanczos,format=yuv420p"
-
-    if [[ -n "$audio" ]]; then
-      ffmpeg -y -v error -i "$img" -i "$audio" \
-        -vf "$vf" -t "$dur" \
-        -c:v libx264 -pix_fmt yuv420p -r "$FPS" -bf 0 \
-        -c:a aac -b:a 192k -ar 44100 -ac 2 \
-        -af "apad=pad_dur=0.5" -shortest \
-        "$clip"
-    else
-      ffmpeg -y -v error -i "$img" -f lavfi -i "anullsrc=channel_layout=stereo:sample_rate=44100" \
-        -vf "$vf" -t "$dur" \
-        -c:v libx264 -pix_fmt yuv420p -r "$FPS" -bf 0 \
-        -c:a aac -b:a 192k -shortest \
-        "$clip"
-    fi
+    vf="scale=${UP_W}:${UP_H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${UP_W}:${UP_H},${zp},scale=${WIDTH}:${HEIGHT}:flags=lanczos,${COLOR_VF}"
+    ffmpeg -y -v error -i "$img" \
+      -frames:v "$frames" -vf "$vf" "${X264_ARGS[@]}" -r "$FPS" -an \
+      "$clip"
   fi
 
   abs_clip="$(cd "$(dirname "$clip")" && pwd)/$(basename "$clip")"
   printf "file '%s'\n" "$(printf '%s' "$abs_clip" | sed "s/'/'\\\\''/g")" >> "$CONCAT_LIST"
-  echo "  -> Built seg_${num}.mp4 (${dur}s)"
+  echo "  -> Built seg_${num}.mp4 (${seg_dur}s, ${frames} frames)"
 done
 
+TOTAL_SEC="$(awk -v n="$cum_frames" -v f="$FPS" 'BEGIN { printf "%.6f", n / f }')"
 MERGED="$WORK_DIR/merged.mp4"
 ffmpeg -y -v error -f concat -safe 0 -i "$CONCAT_LIST" -c copy "$MERGED"
 
-CURRENT="$MERGED"
+# One audio master, exactly as long as the picture
+MASTER="$WORK_DIR/audio_master.wav"
+if (( audio_count == 0 )); then
+  ffmpeg -y -v error -f lavfi -i "anullsrc=r=${AUDIO_RATE}:cl=stereo" -t "$TOTAL_SEC" -c:a pcm_s16le "$MASTER"
+else
+  if (( audio_count == 1 )); then
+    MIX="${AUDIO_LABELS}anull"
+  else
+    MIX="${AUDIO_LABELS}amix=inputs=${audio_count}:duration=longest:dropout_transition=0:normalize=0"
+  fi
+  ffmpeg -y -v error "${AUDIO_INPUTS[@]}" \
+    -filter_complex "${AUDIO_FILTERS}${MIX},apad=whole_dur=${TOTAL_SEC},atrim=0:${TOTAL_SEC}[out]" \
+    -map "[out]" -ar "$AUDIO_RATE" -ac 2 -c:a pcm_s16le "$MASTER"
+fi
+AUDIO_SRC="$MASTER"
+HAS_SOUND=0
+if (( audio_count > 0 )); then HAS_SOUND=1; fi
 
-# Optional BGM mixing (ducked to 18% volume under voiceover)
+# Optional BGM mixing (bed at 18% volume under voiceover)
 if [[ -f "$PROJECT_DIR/bgm.mp3" ]]; then
   echo "Mixing background music (bgm.mp3)..."
-  WITH_BGM="$WORK_DIR/with_bgm.mp4"
-  ffmpeg -y -v error -i "$CURRENT" -stream_loop -1 -i "$PROJECT_DIR/bgm.mp3" \
+  WITH_BGM="$WORK_DIR/audio_with_bgm.wav"
+  ffmpeg -y -v error -i "$MASTER" -stream_loop -1 -i "$PROJECT_DIR/bgm.mp3" \
     -filter_complex "[1:a]volume=0.18[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]" \
-    -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest \
-    "$WITH_BGM"
-  CURRENT="$WITH_BGM"
+    -map "[aout]" -t "$TOTAL_SEC" -ar "$AUDIO_RATE" -ac 2 -c:a pcm_s16le "$WITH_BGM"
+  AUDIO_SRC="$WITH_BGM"
+  HAS_SOUND=1
 fi
 
-# Optional SRT subtitle burn-in (libass -> macOS Swift PNG overlay -> soft mov_text fallback)
+# loudnorm emits NaN on pure digital silence (the AAC encoder then aborts), so only normalize real audio.
+if (( HAS_SOUND == 1 )); then
+  AUDIO_FILTER="loudnorm=I=-14:TP=-1.5:LRA=11"
+else
+  AUDIO_FILTER="anull"
+fi
+AUDIO_ARGS=(-af "$AUDIO_FILTER" -c:a aac -b:a 192k -ar 44100 -ac 2)
+TAG_VF="setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
+
+mux_copy() {
+  ffmpeg -y -v error -i "$MERGED" -i "$AUDIO_SRC" -map 0:v -map 1:a \
+    -c:v copy "${AUDIO_ARGS[@]}" -t "$TOTAL_SEC" -movflags +faststart "$FINAL_OUT"
+}
+
+# Optional SRT subtitle burn-in (libass -> macOS Swift PNG overlay -> soft mov_text fallback).
+# The picture is already limited-range BT.709, so no branch converts the range again.
 FINAL_OUT="$PROJECT_DIR/final.mp4"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
-  CURRENT_ABS="$(cd "$(dirname "$CURRENT")" && pwd)/$(basename "$CURRENT")"
+  MERGED_ABS="$(cd "$(dirname "$MERGED")" && pwd)/$(basename "$MERGED")"
+  AUDIO_ABS="$(cd "$(dirname "$AUDIO_SRC")" && pwd)/$(basename "$AUDIO_SRC")"
   if ffmpeg -filters 2>/dev/null | grep -qE "\bsubtitles\b"; then
     echo "Burning in subtitles (subtitles.srt)..."
     (
       cd "$PROJECT_DIR"
-      ffmpeg -y -v error -i "$CURRENT_ABS" \
-        -vf "subtitles=subtitles.srt:force_style='FontSize=14,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1.5,MarginV=70'" \
-        -c:v libx264 -pix_fmt yuv420p -af "loudnorm=I=-14:TP=-1.5:LRA=11" -c:a aac -b:a 192k -ar 44100 -ac 2 \
+      ffmpeg -y -v error -i "$MERGED_ABS" -i "$AUDIO_ABS" -map 0:v -map 1:a \
+        -vf "subtitles=subtitles.srt:force_style='FontSize=14,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1.5,MarginV=70',${TAG_VF}" \
+        "${X264_ARGS[@]}" "${AUDIO_ARGS[@]}" -t "$TOTAL_SEC" -movflags +faststart \
         "final.mp4"
     )
   elif [[ "$(uname -s)" == "Darwin" ]] && command -v swift >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/render_subtitles.swift" ]]; then
@@ -214,46 +247,35 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
       [[ -z "$sub_file" ]] && continue
       OVERLAY_ARGS+=(-i "$sub_file")
       OUT_LABEL="v${IDX}"
-      if [[ -n "$FILTER_COMPLEX" ]]; then
-        FILTER_COMPLEX+=";"
-      fi
-      FILTER_COMPLEX+="[${PREV_LABEL}][${IDX}:v]overlay=0:0:enable='between(t,${sub_start},${sub_end})'[${OUT_LABEL}]"
+      # Convert each RGBA overlay to the picture's range and matrix before blending.
+      FILTER_COMPLEX+="[${IDX}:v]scale=out_range=tv:out_color_matrix=bt709,format=yuva420p[s${IDX}];"
+      FILTER_COMPLEX+="[${PREV_LABEL}][s${IDX}]overlay=0:0:format=yuv420:enable='between(t,${sub_start},${sub_end})'[${OUT_LABEL}];"
       PREV_LABEL="$OUT_LABEL"
       IDX=$((IDX + 1))
     done < <(python3 -c 'import json,sys; data=json.load(sys.stdin); [print(d["file"] + "\t" + str(d["start"]) + "\t" + str(d["end"])) for d in data]' <<< "$MANIFEST_JSON")
 
     if [[ ${#OVERLAY_ARGS[@]} -gt 0 ]]; then
-      FILTER_COMPLEX+=";[${PREV_LABEL}]setpts=PTS-STARTPTS,scale=in_range=full:out_range=tv,format=yuv420p[vfinal]"
-      ffmpeg -y -v error -i "$CURRENT_ABS" "${OVERLAY_ARGS[@]}" \
+      # Subtitle PNG inputs are numbered 1..N; the audio master follows them.
+      FILTER_COMPLEX+="[${PREV_LABEL}]format=yuv420p,${TAG_VF}[vfinal]"
+      ffmpeg -y -v error -i "$MERGED_ABS" "${OVERLAY_ARGS[@]}" -i "$AUDIO_ABS" \
         -filter_complex "$FILTER_COMPLEX" \
-        -map "[vfinal]" -map "0:a" \
-        -af "asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11" \
-        -c:v libx264 -profile:v main -level 4.0 -pix_fmt yuv420p -bf 0 \
-        -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
-        -c:a aac -b:a 192k -ar 44100 -ac 2 \
+        -map "[vfinal]" -map "${IDX}:a" \
+        "${X264_ARGS[@]}" "${AUDIO_ARGS[@]}" -t "$TOTAL_SEC" \
         -movflags +faststart \
         "$FINAL_OUT"
     else
-      ffmpeg -y -v error -i "$CURRENT_ABS" \
-        -vf "setpts=PTS-STARTPTS,scale=in_range=full:out_range=tv,format=yuv420p" \
-        -af "asetpts=PTS-STARTPTS" \
-        -c:v libx264 -profile:v main -level 4.0 -pix_fmt yuv420p -bf 0 \
-        -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
-        -c:a aac -b:a 192k -ar 44100 -ac 2 \
-        -movflags +faststart \
-        "$FINAL_OUT"
+      mux_copy
     fi
   else
     echo "FFmpeg 'subtitles' filter (libass) not built in; embedding subtitles.srt as soft mov_text track..."
-    ffmpeg -y -v error -i "$CURRENT_ABS" -i "$PROJECT_DIR/subtitles.srt" \
-      -c:v copy -af "loudnorm=I=-14:TP=-1.5:LRA=11" -c:a aac -b:a 192k -ar 44100 -ac 2 \
-      -c:s mov_text -metadata:s:s:0 language=eng -movflags +faststart \
+    ffmpeg -y -v error -i "$MERGED_ABS" -i "$AUDIO_ABS" -i "$PROJECT_DIR/subtitles.srt" \
+      -map 0:v -map 1:a -map 2:s \
+      -c:v copy "${AUDIO_ARGS[@]}" \
+      -c:s mov_text -metadata:s:s:0 language=eng -t "$TOTAL_SEC" -movflags +faststart \
       "$FINAL_OUT"
   fi
 else
-  ffmpeg -y -v error -i "$CURRENT" \
-    -c:v copy -af "loudnorm=I=-14:TP=-1.5:LRA=11" -c:a aac -b:a 192k -ar 44100 -ac 2 \
-    -movflags +faststart "$FINAL_OUT"
+  mux_copy
 fi
 
 echo "Done! Output saved to: $FINAL_OUT"

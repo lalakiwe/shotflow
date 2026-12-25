@@ -1,0 +1,76 @@
+// Mode 1A (scripts/render_ffmpeg.sh) render tests: real renders at 360p, measured with ffprobe / FFmpeg.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { ROOT, assertDeliveryProfile, audioOnsets, frameTimes, pixelYuv, probe, tmpDir } from "./helpers.mjs";
+
+const SCRIPT = path.join(ROOT, "scripts", "render_ffmpeg.sh");
+const ff = (args) => execFileSync("ffmpeg", ["-y", "-v", "error", ...args]);
+const still = (file, color, size = "360x640") => ff(["-f", "lavfi", "-i", `color=c=${color}:s=${size}`, "-frames:v", "1", file]);
+
+function render1a(projDir, defaultSec = "1", env = {}) {
+  execFileSync("bash", [SCRIPT, projDir, "9:16", defaultSec], { env: { ...process.env, SHOTFLOW_RES: "360p", ...env }, stdio: "pipe" });
+  return path.join(projDir, "final.mp4");
+}
+
+test("MP-1 / MP-10: Mode 1A audio stays locked to the picture across cuts", () => {
+  const dir = tmpDir("sync1a");
+  try {
+    const n = 8;
+    for (let i = 1; i <= n; i++) {
+      const id = String(i).padStart(2, "0");
+      still(path.join(dir, `p${id}.png`), i % 2 ? "orange" : "navy");
+      // 50 ms tone at the very start of a 0.6 s clip -> segment is 0.6 + 0.5 = 1.1 s = 33 frames
+      ff(["-f", "lavfi", "-i", "sine=frequency=1000:duration=0.05", "-af", "apad=whole_dur=0.6", "-ar", "44100", "-ac", "1", path.join(dir, `a${id}.wav`)]);
+    }
+    const file = render1a(dir);
+    const { video, audio } = probe(file);
+    const frame = 1 / 30;
+    assert.equal(Number(video.nb_frames), n * 33, "frame count");
+
+    const times = frameTimes(file);
+    for (let i = 1; i < times.length; i++) {
+      assert.ok(Math.abs(times[i] - times[i - 1] - frame) < 0.002, `frame ${i} interval ${(times[i] - times[i - 1]).toFixed(4)}`);
+    }
+    const onsets = audioOnsets(file, 0.02, 0.4);
+    assert.equal(onsets.length, n, `expected ${n} tone onsets, got ${onsets.length}`);
+    onsets.forEach((t, i) => {
+      const cut = times[i * 33];
+      assert.ok(Math.abs(t - cut) < frame, `cut ${i + 1}: audio onset ${t.toFixed(4)} vs video ${cut.toFixed(4)}`);
+    });
+    const vEnd = Number(video.start_time) + Number(video.duration);
+    const aEnd = Number(audio.start_time) + Number(audio.duration);
+    assert.ok(Math.abs(aEnd - vEnd) < frame, `audio ends ${((aEnd - vEnd) * 1000).toFixed(1)} ms from video end`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("MP-2 / MP-4: Mode 1A stores limited-range BT.709 levels with and without subtitles", () => {
+  const dir = tmpDir("levels1a");
+  try {
+    for (const variant of ["plain", "subs"]) {
+      const proj = path.join(dir, variant);
+      fs.mkdirSync(proj, { recursive: true });
+      still(path.join(proj, "p01.png"), "white");
+      still(path.join(proj, "p02.png"), "black");
+      still(path.join(proj, "p03.png"), "0xFF0000");
+      if (variant === "subs") fs.writeFileSync(path.join(proj, "subtitles.srt"), "1\n00:00:00,100 --> 00:00:02,900\nRange probe\n");
+      const file = render1a(proj);
+      assertDeliveryProfile(assert, file, { fps: "30/1", label: `1A ${variant}` });
+      const near = (actual, expected, tol, what) =>
+        assert.ok(Math.abs(actual - expected) <= tol, `1A ${variant}: ${what} is ${actual}, expected ${expected}±${tol}`);
+      // Sample the top-left area, away from the subtitle pill near the bottom.
+      near(pixelYuv(file, 0.5, 40, 40).y, 235, 2, "white Y");
+      near(pixelYuv(file, 1.5, 40, 40).y, 16, 2, "black Y");
+      const red = pixelYuv(file, 2.5, 40, 40);
+      near(red.y, 63, 3, "red Y");
+      near(red.u, 102, 3, "red U");
+      near(red.v, 240, 3, "red V");
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
