@@ -154,3 +154,16 @@ test("RL-6: the Blender time limit scales with the job and can be overridden", a
   const help = execFileSync(process.execPath, [CLI, "--help"], { encoding: "utf8" });
   assert.match(help, /blender render <dir> .*--timeout/);
 });
+
+test("DL-1: KaTeX is at a release without the known advisory and still renders formulas with its stylesheet", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const version = require("katex/package.json").version.split(".").map(Number);
+  // GHSA-238p-pmpm-9mq7 affects 0.11.0 to 0.18.1.
+  assert.ok(version[0] > 0 || version[1] >= 19, `katex ${version.join(".")} is in the range affected by GHSA-238p-pmpm-9mq7`);
+  const { renderKatex } = await import("../engine/assets.mjs");
+  const out = await renderKatex("\\frac{\\sqrt{\\pi}}{2}", true);
+  assert.match(out.html, /class="katex/);
+  assert.match(out.html, /mfrac|frac-line/);
+  assert.ok(out.css.length > 10_000, "katex.min.css is inlined");
+});

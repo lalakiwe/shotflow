@@ -15,7 +15,7 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
-    "katex": "^0.16.22",
+    "katex": "^0.19.2",
     "lucide-static": "^0.511.0",
     "playwright-core": "^1.52.0",
     "roughjs": "^4.6.6"
