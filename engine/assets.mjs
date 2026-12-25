@@ -31,6 +31,47 @@ export function loadLucideIcon(name, size = 32, stroke = "currentColor") {
   }
 }
 
+let katexCssSource = null;
+const katexFontData = new Map();
+
+/**
+ * KaTeX's stylesheet with the fonts this formula uses inlined as data URLs and the other font faces
+ * removed. The stock stylesheet refers to `fonts/KaTeX_*.woff2` relative to itself; inlined into a page
+ * with no base URL those never load and the formula falls back to system fonts.
+ */
+function katexCssFor(html) {
+  const cssPath = require.resolve("katex/dist/katex.min.css");
+  if (katexCssSource === null) katexCssSource = fs.readFileSync(cssPath, "utf8");
+  const fontsDir = path.join(path.dirname(cssPath), "fonts");
+  const classes = new Set([...html.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1].split(/\s+/)));
+
+  // A font family is used when some rule that sets it can match: every class its selector names is in the markup.
+  const used = new Set(["KaTeX_Main"]);
+  for (const [, selectors, body] of katexCssSource.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (selectors.includes("@font-face")) continue;
+    const family = /font(?:-family)?:[^;]*?(KaTeX_\w+)/.exec(body)?.[1];
+    if (!family || used.has(family)) continue;
+    const matches = selectors.split(",").some((selector) => [...selector.matchAll(/\.([\w-]+)/g)].every((m) => classes.has(m[1])));
+    if (matches) used.add(family);
+  }
+
+  return katexCssSource.replace(/@font-face\{([^}]*)\}/g, (_block, body) => {
+    const family = /font-family:\s*(KaTeX_\w+)/.exec(body)?.[1];
+    const file = /url\(fonts\/([\w-]+\.woff2)\)/.exec(body)?.[1];
+    if (!family || !file || !used.has(family)) return "";
+    if (!katexFontData.has(file)) {
+      try {
+        katexFontData.set(file, fs.readFileSync(path.join(fontsDir, file)).toString("base64"));
+      } catch {
+        katexFontData.set(file, null);
+      }
+    }
+    const data = katexFontData.get(file);
+    if (!data) return "";
+    return `@font-face{${body.replace(/src:[^;}]*/, `src:url(data:font/woff2;base64,${data}) format("woff2")`)}}`;
+  });
+}
+
 /**
  * Renders a LaTeX math expression via KaTeX at runtime (with graceful fallback).
  */
@@ -42,8 +83,7 @@ export async function renderKatex(latex, displayMode = true) {
     const html = katex.renderToString(latex, { displayMode, throwOnError: false });
     let css = "";
     try {
-      const katexCssPath = require.resolve("katex/dist/katex.min.css");
-      css = fs.readFileSync(katexCssPath, "utf8");
+      css = katexCssFor(html);
     } catch {
       css = "";
     }

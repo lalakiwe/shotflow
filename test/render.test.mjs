@@ -424,3 +424,44 @@ test("PF-2: frames are captured by several browser processes, in order, for any 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("NF-13: formulas are drawn with KaTeX's own fonts, inlined so the page needs no files or network", RENDER, async () => {
+  const { chromium } = await import("playwright-core");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { buildSceneHtml } = await import("../engine/renderer.mjs");
+  const { renderKatex } = await import("../engine/assets.mjs");
+  const { LOOKS, SIZES } = await import("../engine/presets.mjs");
+
+  const plain = await renderKatex("E = mc^2", true);
+  assert.ok(!/url\((?!data:)/.test(plain.css), "no relative or remote font URLs are left in the stylesheet");
+  assert.match(plain.css, /font-family:KaTeX_Main[^}]*src:url\(data:font\/woff2;base64,/);
+  assert.match(plain.css, /font-family:KaTeX_Math[^}]*src:url\(data:font\/woff2;base64,/);
+  assert.ok(!/@font-face\{[^}]*KaTeX_Fraktur/.test(plain.css), "fonts the formula does not use are left out");
+  assert.ok(plain.css.length < 260_000, `stylesheet is ${plain.css.length} bytes`);
+  const fraktur = await renderKatex("\\mathfrak{g} \\subset \\mathbb{R}^n", true);
+  assert.match(fraktur.css, /font-family:KaTeX_Fraktur[^}]*src:url\(data:/);
+  assert.match(fraktur.css, /font-family:KaTeX_AMS[^}]*src:url\(data:/);
+
+  const scene = { id: "f", layout: "hero", headline: "Mass and energy", formula: "E = mc^2 + \\int_0^1 x\\,dx", durationSec: 2 };
+  const html = await buildSceneHtml(scene, LOOKS.midnight, SIZES["16:9"], 1.9, 2, [], ".", { fps: 30, variation: null });
+  const browser = await chromium.launch({ headless: true, executablePath: findChrome() });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, offline: true });
+    const page = await context.newPage();
+    const failed = [];
+    page.on("requestfailed", (req) => failed.push(req.url()));
+    await page.setContent(html, { waitUntil: "load" });
+    const fonts = await page.evaluate(async () => {
+      await document.fonts.ready;
+      const loaded = [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family.replaceAll('"', ""));
+      const el = document.querySelector(".katex .mathnormal");
+      return { loaded, family: getComputedStyle(el).fontFamily, width: document.querySelector(".katex-html").getBoundingClientRect().width };
+    });
+    assert.deepEqual(failed, [], "the page asks for nothing it cannot get");
+    assert.ok(fonts.loaded.includes("KaTeX_Main") && fonts.loaded.includes("KaTeX_Math"), `loaded fonts: ${fonts.loaded}`);
+    assert.match(fonts.family, /KaTeX_Math/);
+    assert.ok(fonts.width > 50, "the formula is laid out");
+  } finally {
+    await browser.close();
+  }
+});
