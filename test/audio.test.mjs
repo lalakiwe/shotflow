@@ -294,3 +294,20 @@ test("FU-6-6 / TR-6-5: narration and music are muxed onto a finished video throu
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T3-7-7: generated sound effects are the same every time", async () => {
+  const { generateProceduralSfx } = await import("../engine/assets.mjs");
+  const { createHash } = await import("node:crypto");
+  const dir = tmpDir("sfxsame");
+  try {
+    for (const kind of ["whoosh", "pop", "chime"]) {
+      const hashes = [1, 2, 3].map((n) => {
+        const file = generateProceduralSfx(kind, path.join(dir, `${kind}_${n}.mp3`));
+        return createHash("md5").update(execFileSync("ffmpeg", ["-v", "error", "-i", file, "-f", "s16le", "-"], { maxBuffer: 16 * 1024 * 1024 })).digest("hex");
+      });
+      assert.equal(new Set(hashes).size, 1, `${kind} differs between runs`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

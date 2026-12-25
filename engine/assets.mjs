@@ -146,7 +146,7 @@ export function generateProceduralSfx(kind, outPath) {
   } else if (kind === "chime") {
     filter = "sine=frequency=880:duration=0.35,afade=t=in:d=0.02,afade=t=out:st=0.10:d=0.25,volume=2.0";
   } else {
-    filter = "anoisesrc=color=pink:duration=0.35,lowpass=f=900,highpass=f=180,afade=t=in:d=0.10,afade=t=out:st=0.18:d=0.17,volume=1.1";
+    filter = "anoisesrc=color=pink:duration=0.35:seed=20260,lowpass=f=900,highpass=f=180,afade=t=in:d=0.10,afade=t=out:st=0.18:d=0.17,volume=1.1";
   }
 
   execFileSync(
