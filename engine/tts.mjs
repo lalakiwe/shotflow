@@ -194,7 +194,7 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
   }
 
   const detail = lastEdgeError ? ` Last edge-tts error: ${lastEdgeError}` : "";
-  throw new Error(`No TTS engine found (edge-tts or macOS 'say'). Run './scripts/setup.sh --mode 5a' or pass --no-tts.${detail}`);
+  throw new Error(`No TTS engine found (edge-tts or macOS 'say'). Run './scripts/setup.sh --mode 1a' or pass --no-tts.${detail}`);
 }
 
 function fmtSrtTime(sec) {

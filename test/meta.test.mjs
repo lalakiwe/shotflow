@@ -15,3 +15,9 @@ test("DX-1: lint script exists, passes, and CI runs lint + tests", () => {
   assert.match(ci, /npm run lint/);
   assert.match(ci, /npm test/);
 });
+test("DX-5: temp and review directories are git-ignored", () => {
+  const ignore = fs.readFileSync(path.join(ROOT, ".gitignore"), "utf8").split(/\r?\n/);
+  for (const entry of [".parallax_frames/", ".trio_frames/", ".raw_record/", ".agents/"]) {
+    assert.ok(ignore.includes(entry), `.gitignore should list ${entry}`);
+  }
+});

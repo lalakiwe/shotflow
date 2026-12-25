@@ -20,7 +20,9 @@ import { probeWebGLStatus } from "../engine/gpu.mjs";
 import { findPiperBinary } from "../engine/tts.mjs";
 import { findBlenderBinary, initBlenderProject, renderBlenderProject } from "../engine/blender.mjs";
 
-const USAGE = `ShotFlow Native Engine (v1.3.0)
+const PKG_VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+
+const USAGE = `ShotFlow Native Engine (v${PKG_VERSION})
 
 Usage:
   shotflow init <dir> [--format product-launch|narrated-explainer|vertical-short] [--look midnight|studio|editorial|blueprint] [--size 16:9|9:16|4:5|1:1] [--lang en|zh-TW]

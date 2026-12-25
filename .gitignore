@@ -6,3 +6,7 @@ __pycache__/
 .shotflow_tmp/
 out/
 demos_showcase/
+.parallax_frames/
+.trio_frames/
+.raw_record/
+.agents/

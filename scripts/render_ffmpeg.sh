@@ -3,7 +3,7 @@ set -euo pipefail
 REAL_HOME="${HOME:-$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || echo "")}"
 export PATH="/opt/homebrew/bin:/usr/local/bin:${SHOTFLOW_VENV_DIR:-$HOME/.shotflow-venv}/bin:$REAL_HOME/.shotflow-venv/bin:$PATH"
 
-# ShotFlow Mode 5A Local Renderer (Pure FFmpeg)
+# ShotFlow Mode 1A Local Renderer (Pure FFmpeg)
 # Combines keyframe images (p01.png..pNN.png), optional per-segment audio (a01.mp3..aNN.mp3),
 # optional cover/outro images, optional subtitles.srt, and optional bgm.mp3 into final.mp4
 # with smooth Ken Burns (zoompan) motion and crossfade transitions.
@@ -20,7 +20,7 @@ FPS=30
 FADE_SEC=0.4
 
 if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
-  echo "Error: ffmpeg and ffprobe are required. Run ./scripts/setup.sh --mode 5a first." >&2
+  echo "Error: ffmpeg and ffprobe are required. Run ./scripts/setup.sh --mode 1a first." >&2
   exit 1
 fi
 
