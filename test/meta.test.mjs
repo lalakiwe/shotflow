@@ -53,3 +53,28 @@ test("RL-3: init refuses to overwrite an existing project unless --force is give
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("DX-2: doctor probes for real, separates required from optional, and setup --check agrees", async () => {
+  const { collectDoctorChecks, doctorExitCode, formatDoctorReport } = await import("../engine/doctor.mjs");
+  assert.equal(doctorExitCode([{ name: "ffmpeg", ok: false, required: true, detail: "" }]), 1);
+  assert.equal(doctorExitCode([{ name: "yt-dlp", ok: false, required: false, detail: "" }, { name: "node", ok: true, required: true, detail: "" }]), 0);
+  assert.match(formatDoctorReport([{ name: "chrome", ok: false, required: true, detail: "x" }]), /\[FAIL\] chrome/);
+
+  const checks = await collectDoctorChecks();
+  const by = Object.fromEntries(checks.map((c) => [c.name, c]));
+  for (const name of ["node", "ffmpeg", "ffprobe", "libx264", "playwright", "chrome"]) assert.equal(by[name].required, true, `${name} is required`);
+  for (const name of ["edge-tts", "yt-dlp", "blender", "libass"]) assert.equal(by[name].required, false, `${name} is optional`);
+  assert.match(by.ffmpeg.detail, /ffmpeg version/, "doctor prints the FFmpeg version");
+  if (by.chrome.ok) {
+    assert.ok(by.webgl && by.webgl.detail !== "Hardware/Default", "WebGL renderer comes from the browser, not a guess");
+    assert.ok(by.record, "doctor reports whether 'shotflow record' can capture video");
+  }
+
+  const json = JSON.parse(execFileSync(process.execPath, [CLI, "doctor", "--json"], { encoding: "utf8" }));
+  assert.equal(json.ok, doctorExitCode(checks) === 0);
+
+  // setup.sh --check must not fail only because optional tools (edge-tts with a say fallback, yt-dlp) are missing.
+  if (json.ok && (by.say.ok || by["edge-tts"].ok)) {
+    execFileSync("bash", [path.join(ROOT, "scripts", "setup.sh"), "--check"], { cwd: ROOT, stdio: "pipe" });
+  }
+});

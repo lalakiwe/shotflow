@@ -44,11 +44,23 @@ export async function recordSite(url, outDir, opts = {}) {
 
     let webmPath = null;
     try {
-      const context = await browser.newContext({
-        viewport: { width, height },
-        recordVideo: { dir: rawDir, size: { width, height } },
-      });
-      const page = await context.newPage();
+      let context;
+      let page;
+      try {
+        context = await browser.newContext({
+          viewport: { width, height },
+          recordVideo: { dir: rawDir, size: { width, height } },
+        });
+        page = await context.newPage(); // video capture (and Playwright's ffmpeg) starts here
+      } catch (err) {
+        if (/ffmpeg/i.test(String(err?.message))) {
+          throw new Error(
+            "'shotflow record' needs Playwright's own ffmpeg build for video capture. " +
+              "Run 'npx playwright-core install ffmpeg' (or './scripts/setup.sh --mode 1b'), then check with 'shotflow doctor'."
+          );
+        }
+        throw err;
+      }
       await page.goto(url, { waitUntil: "networkidle", timeout: 30000 });
 
       // Inject subtle visual cursor ring for demo clarity

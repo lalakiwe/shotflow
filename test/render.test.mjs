@@ -270,3 +270,31 @@ test("PF-1: parallax frames are piped to FFmpeg (no frame files on disk) and the
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("NF-1: shotflow record captures a page, or explains exactly what is missing", RENDER, async () => {
+  const { recordSite } = await import("../engine/record.mjs");
+  const { assertDeliveryProfile } = await import("./helpers.mjs");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { pathToFileURL } = await import("node:url");
+  const dir = tmpDir("record");
+  try {
+    const page = path.join(dir, "page.html");
+    fs.writeFileSync(page, "<html><body style='background:#fff;color:#000;height:2000px'><h1>Record me</h1></body></html>");
+    let result = null;
+    let error = null;
+    try {
+      result = await recordSite(pathToFileURL(page).href, path.join(dir, "out"), { durationSec: 1.5, width: 320, height: 240, chromePath: findChrome() });
+    } catch (err) {
+      error = err;
+    }
+    if (error) {
+      // Only acceptable failure: Playwright's ffmpeg is absent, reported with the install command.
+      assert.match(error.message, /npx playwright-core install ffmpeg/);
+    } else {
+      assertDeliveryProfile(assert, result.mp4Path, { fps: "30/1", label: "record" });
+      assert.ok(Number(probe(result.mp4Path).video.duration) >= 1.0);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

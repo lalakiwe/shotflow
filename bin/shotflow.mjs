@@ -2,7 +2,7 @@
 import { parseArgs } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
-import { findChrome, which } from "../engine/env.mjs";
+import { findChrome } from "../engine/env.mjs";
 import { FORMATS, LOOKS, SIZES, createStarterProject } from "../engine/presets.mjs";
 import { captureSite } from "../engine/capture.mjs";
 import { recordSite } from "../engine/record.mjs";
@@ -16,9 +16,8 @@ import { extractStyleFromReference, generatePhotoRecreateHtml } from "../engine/
 import { buildMode1CStyleGalleryHtml, exportArtworkTrio, exportMode1CVideo, generateLookPreviews, generateStoryboardSheet } from "../engine/preview.mjs";
 import { exportRemotionProject, exportHyperFramesManifest } from "../engine/backends.mjs";
 import { assembleSemanticLayers, prepareLayersProject, renderParallaxProject } from "../engine/layers.mjs";
-import { probeWebGLStatus } from "../engine/gpu.mjs";
-import { findPiperBinary } from "../engine/tts.mjs";
-import { findBlenderBinary, initBlenderProject, renderBlenderProject } from "../engine/blender.mjs";
+import { initBlenderProject, renderBlenderProject } from "../engine/blender.mjs";
+import { collectDoctorChecks, doctorExitCode, formatDoctorReport } from "../engine/doctor.mjs";
 
 const PKG_VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
@@ -45,30 +44,14 @@ Usage:
   shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--music <style>] [--no-tts]
   shotflow blender render <dir> [--draft|--final] [--export-glb]
   shotflow check <video.mp4> [--lufs] [--strict-lufs] [--json] [--contact-sheet <out.jpg>] [--triplets <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
-  shotflow doctor
+  shotflow doctor [--json]
   shotflow --help
 `;
 
-async function runDoctor() {
-  const chrome = findChrome();
-  const gpu = probeWebGLStatus(chrome);
-  const blender = findBlenderBinary();
-  const checks = [
-    ["node", process.version, true],
-    ["ffmpeg", which("ffmpeg") || "MISSING", Boolean(which("ffmpeg"))],
-    ["ffprobe", which("ffprobe") || "MISSING", Boolean(which("ffprobe"))],
-    ["edge-tts", which("edge-tts") || "MISSING (macOS 'say' fallback)", Boolean(which("edge-tts"))],
-    ["piper", findPiperBinary() || "MISSING (optional offline neural TTS)", Boolean(findPiperBinary())],
-    ["yt-dlp", which("yt-dlp") || "MISSING (optional: Track C URLs)", Boolean(which("yt-dlp"))],
-    ["blender", blender.found ? `${blender.version} (${blender.gpuBackend})` : "MISSING (optional: Mode 1D Blender 3D)", blender.found],
-    ["chrome", chrome || "MISSING (install Chrome or Playwright Chromium)", Boolean(chrome)],
-    ["webgl", gpu.renderer || "UNKNOWN", gpu.hardwareAccelerated],
-  ];
-  console.log("=== ShotFlow Engine Doctor ===");
-  for (const [name, detail, ok] of checks) {
-    console.log(`  [${ok ? "OK" : "WARN"}] ${name.padEnd(10)} ${detail}`);
-  }
-  if (gpu.warning) console.log(`  Note: ${gpu.warning}`);
+async function runDoctor(asJson = false) {
+  const checks = await collectDoctorChecks();
+  console.log(asJson ? JSON.stringify({ checks, ok: doctorExitCode(checks) === 0 }, null, 2) : formatDoctorReport(checks));
+  process.exitCode = doctorExitCode(checks);
 }
 
 async function main() {
@@ -81,7 +64,7 @@ async function main() {
   const [command, ...rest] = args;
 
   if (command === "doctor") {
-    await runDoctor();
+    await runDoctor(rest.includes("--json"));
     return;
   }
 

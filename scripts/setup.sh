@@ -120,11 +120,12 @@ check_env() {
       print_status "edge-tts" "true" "$(command -v edge-tts)"
     else
       if [[ "$OS" == "Darwin" ]] && has_cmd say; then
-        print_status "edge-tts" "false" "Not installed (macOS 'say' fallback available)"
+        # Optional here: narration falls back to macOS 'say'
+        print_status "edge-tts" "false" "Optional: not installed (macOS 'say' fallback available)"
       else
-        print_status "edge-tts" "false" "Recommended neural TTS for Modes 1A–1C"
+        print_status "edge-tts" "false" "No TTS engine: install edge-tts (./scripts/setup.sh --mode 1a) or render with --no-tts"
+        missing=1
       fi
-      missing=1
     fi
   fi
 
@@ -132,8 +133,8 @@ check_env() {
     if has_cmd yt-dlp; then
       print_status "yt-dlp" "true" "$(yt-dlp --version)"
     else
-      print_status "yt-dlp" "false" "Required for analyzing remote video URLs (YouTube/TikTok/etc.)"
-      missing=1
+      # Optional: only reference-video URLs need it; local files work without it
+      print_status "yt-dlp" "false" "Optional: only needed to analyze remote video URLs (YouTube/TikTok/etc.)"
     fi
   fi
 
@@ -151,6 +152,26 @@ check_env() {
       print_status "npx" "false" "Required to run Playwright / Remotion CLI"
       missing=1
     fi
+
+    local repo_root
+    repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    if [[ -d "$repo_root/node_modules/playwright-core" ]]; then
+      print_status "playwright" "true" "playwright-core installed"
+    else
+      print_status "playwright" "false" "Run 'npm install' in $repo_root (or ./scripts/setup.sh --mode 1b)"
+      missing=1
+    fi
+    local chrome_found=""
+    for c in "${SHOTFLOW_CHROME:-}" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "/Applications/Chromium.app/Contents/MacOS/Chromium" \
+             "$(command -v google-chrome 2>/dev/null || true)" "$(command -v chromium 2>/dev/null || true)" "$(command -v chromium-browser 2>/dev/null || true)"; do
+      if [[ -n "$c" && -x "$c" ]]; then chrome_found="$c"; break; fi
+    done
+    if [[ -n "$chrome_found" ]]; then
+      print_status "chrome" "true" "$chrome_found"
+    else
+      print_status "chrome" "false" "Install Chrome/Chromium or set SHOTFLOW_CHROME (needed to render frames)"
+      missing=1
+    fi
   fi
 
   return "$missing"
@@ -158,10 +179,10 @@ check_env() {
 
 if [[ "$CHECK_ONLY" == "true" ]]; then
   if check_env; then
-    echo "All checked dependencies are ready."
+    echo "All required dependencies are ready (run 'node bin/shotflow.mjs doctor' for a full report)."
     exit 0
   else
-    echo "Some dependencies are missing. Run: ./scripts/setup.sh --mode $MODE"
+    echo "Required dependencies are missing. Run: ./scripts/setup.sh --mode $MODE"
     exit 1
   fi
 fi
@@ -249,6 +270,8 @@ if [[ "$MODE" == "1b" || "$MODE" == "1c" || "$MODE" == "all" ]]; then
   if [[ -f "$REPO_ROOT/package.json" ]]; then
     echo "-> Installing ShotFlow Native Engine npm dependencies (playwright-core)..."
     (cd "$REPO_ROOT" && npm install --no-audit --no-fund)
+    echo "-> Installing Playwright's ffmpeg build (used by 'shotflow record' video capture)..."
+    (cd "$REPO_ROOT" && npx --no-install playwright-core install ffmpeg) || echo "   (skipped: 'shotflow record' will be unavailable until 'npx playwright-core install ffmpeg' succeeds)"
   fi
 
   if [[ "$WITH_REMOTION" == "true" ]]; then

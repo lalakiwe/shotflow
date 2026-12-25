@@ -23,5 +23,7 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install ffmpeg shellcheck
       - run: npm ci
+      - name: Install Playwright's ffmpeg (video capture for 'shotflow record')
+        run: npx playwright-core install ffmpeg
       - run: npm run lint
       - run: npm test
