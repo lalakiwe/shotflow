@@ -307,6 +307,8 @@ export function checkVideo(videoPath, opts = {}) {
   }
 
   const audioTooQuiet = aStream && meanVolumeDb !== null && meanVolumeDb < -45;
+  // volumedetect bottoms out at -91 dB: a peak that low means there is no signal at all.
+  const audioSilent = Boolean(aStream) && maxVolumeDb !== null && maxVolumeDb <= -90;
   const aiPeople = Boolean(opts.aiGeneratedPeople);
   const aiDisclosed = Boolean(opts.aiDisclosed);
   const complianceIssues = [];
@@ -364,6 +366,7 @@ export function checkVideo(videoPath, opts = {}) {
     blackSegments.length === 0 &&
     freezeSegments.length === 0 &&
     !audioTooQuiet &&
+    !audioSilent &&
     complianceIssues.length === 0 &&
     (beatAudit ? beatAudit.aligned : true) &&
     (duckingAudit ? duckingAudit.passed : true) &&
@@ -447,7 +450,15 @@ export function checkVideo(videoPath, opts = {}) {
       fix: `Longest keyframe interval is ${maxKeyframeIntervalSec}s; use a GOP of about 2 s (-g 2*fps).`,
     });
   }
-  if (silenceSegments.length > 0) {
+  if (audioSilent) {
+    // One message for one problem: gaps, level and loudness advice do not apply to a track with no signal.
+    actionableIssues.push({
+      code: "AUDIO_SILENT",
+      severity: "error",
+      fix: "The audio track is silent for the whole video. Add narration (render without --no-tts) or a music bed (assets/bgm.wav), then render again.",
+    });
+  }
+  if (silenceSegments.length > 0 && !audioSilent) {
     actionableIssues.push({
       code: "SILENCE_GAP",
       severity: "warn",
@@ -461,14 +472,14 @@ export function checkVideo(videoPath, opts = {}) {
       fix: "No audio stream; some platforms reject or mishandle video-only uploads.",
     });
   }
-  if (audioTooQuiet) {
+  if (audioTooQuiet && !audioSilent) {
     actionableIssues.push({
       code: "AUDIO_TOO_QUIET",
       severity: "error",
       fix: "Normalize narration/mix to -14 LUFS.",
     });
   }
-  if (lufs && !lufs.withinTolerance) {
+  if (lufs && !lufs.withinTolerance && !audioSilent) {
     actionableIssues.push({
       code: "LUFS_OUT_OF_RANGE",
       severity: "warn",
@@ -518,6 +529,7 @@ export function checkVideo(videoPath, opts = {}) {
       meanVolumeDb,
       maxVolumeDb,
       tooQuiet: Boolean(audioTooQuiet),
+      silent: audioSilent,
       lufs,
     },
     beatAudit,

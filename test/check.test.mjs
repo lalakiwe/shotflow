@@ -81,3 +81,29 @@ test("OB-3: the reference-video report lists cuts, distinct frame times, and onl
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("NF-14: a silent audio track is reported as silent, not as something to normalize", () => {
+  const dir = tmpDir("silent");
+  try {
+    const silent = path.join(dir, "silent.mp4");
+    ff(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "4",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "60", ...TAGS, "-c:a", "aac", "-ar", "44100", "-ac", "2", silent]);
+    const s = checkVideo(silent);
+    assert.equal(s.passed, false);
+    assert.ok(codes(s).includes("AUDIO_SILENT"), `got ${codes(s)}`);
+    assert.ok(!codes(s).includes("AUDIO_TOO_QUIET"), "normalizing cannot fix a silent track");
+    assert.ok(!codes(s).includes("SILENCE_GAP"), "one message for one problem");
+    assert.match(s.actionableIssues.find((i) => i.code === "AUDIO_SILENT").fix, /silent for the whole video/i);
+    assert.equal(s.audio.silent, true);
+
+    // Very quiet but real audio still gets the normalize advice.
+    const quiet = path.join(dir, "quiet.mp4");
+    ff(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-f", "lavfi", "-i", "anoisesrc=color=pink:duration=4:seed=5,volume=0.0008",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "60", ...TAGS, "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", quiet]);
+    const q = checkVideo(quiet);
+    assert.ok(codes(q).includes("AUDIO_TOO_QUIET") && !codes(q).includes("AUDIO_SILENT"), `got ${codes(q)} (mean ${q.audio.meanVolumeDb} dB, max ${q.audio.maxVolumeDb} dB)`);
+    assert.equal(q.audio.silent, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
