@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -128,9 +129,127 @@ const DEFAULT_VOICES = {
   ko: "ko-KR-SunHiNeural",
 };
 
-/** Default neural voice for a narration string when the caller did not choose one. */
+/** Default online neural voice for a narration string (edge-tts id; also names the locale for the system voice). */
 export function defaultVoiceFor(text = "") {
   return DEFAULT_VOICES[detectLang(text)];
+}
+
+/**
+ * Default narration voices: the piper "high" model of each language that has one. Languages missing
+ * here (Chinese, Japanese and Korean have no high model) are spoken by edge-tts.
+ */
+export const PIPER_DEFAULT_VOICES = {
+  en: "en_US-lessac-high",
+};
+
+const PIPER_VOICE_NAME = /^[a-z]{2,3}_[A-Z]{2}-[A-Za-z0-9_]+-(x_low|low|medium|high)$/;
+
+/** True for piper voice names such as "en_US-lessac-high" and for paths to a piper .onnx model. */
+export function isPiperVoice(voice) {
+  const v = String(voice || "");
+  return PIPER_VOICE_NAME.test(v) || /\.onnx$/i.test(v);
+}
+
+/** Folder that holds downloaded piper voices (<name>.onnx plus <name>.onnx.json). */
+export function piperVoiceDir() {
+  return process.env.SHOTFLOW_PIPER_DIR || path.join(os.homedir(), ".shotflow-cache", "piper");
+}
+
+/** Path of an installed piper model for a voice name or .onnx path, or null. */
+export function findPiperModel(voice) {
+  const v = String(voice || "");
+  if (!v) return null;
+  const file = /\.onnx$/i.test(v) ? path.resolve(v) : path.join(piperVoiceDir(), `${v}.onnx`);
+  return fs.existsSync(file) && fs.existsSync(`${file}.json`) ? file : null;
+}
+
+/** Names of the piper voices installed in the voice folder. */
+export function listPiperVoices() {
+  try {
+    return fs
+      .readdirSync(piperVoiceDir())
+      .filter((f) => f.endsWith(".onnx") && fs.existsSync(path.join(piperVoiceDir(), `${f}.json`)))
+      .map((f) => f.slice(0, -".onnx".length))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/** What can run on this machine. `piperModel(name)` returns a model path or null. */
+export function ttsAvailability() {
+  return {
+    piper: Boolean(findPiperBinary()),
+    piperModel: findPiperModel,
+    edge: Boolean(which("edge-tts")),
+    say: process.platform === "darwin" && Boolean(which("say")),
+  };
+}
+
+/**
+ * Decides which engines to try for one narration, in order.
+ *
+ * - No voice asked for: the piper high voice of the narration's language.
+ * - A piper voice asked for: that voice.
+ * - Any other voice (an edge-tts id such as "en-US-AvaNeural"), or a language without a piper high
+ *   voice: edge-tts, because piper cannot provide it.
+ * - `offline` never plans edge-tts (it sends the text to an online service).
+ * Later entries are fallbacks so a render does not stop when an engine is missing or fails; `notices`
+ * says, once, why the first choice was not available.
+ */
+export function planNarration({ text = "", voice, offline = false, ttsEngine, available = ttsAvailability() } = {}) {
+  const lang = detectLang(text);
+  const notices = [];
+  const attempts = [];
+  const wantsPiper = isPiperVoice(voice);
+  const edgeVoice = voice && !wantsPiper ? voice : DEFAULT_VOICES[lang];
+  const defaultPiper = process.env.SHOTFLOW_PIPER_MODEL || PIPER_DEFAULT_VOICES[lang] || null;
+  const piperName = (v) => path.basename(String(v)).replace(/\.onnx$/i, "");
+
+  const addPiper = (requested, { explain }) => {
+    if (!requested || attempts.some((a) => a.engine === "piper")) return;
+    if (!available.piper) {
+      if (explain) notices.push("piper is not installed, so the default narration voice is unavailable: run './scripts/setup.sh --mode 1b'.");
+      return;
+    }
+    const model = available.piperModel(requested);
+    if (model) {
+      attempts.push({ engine: "piper", voice: piperName(requested), model });
+      return;
+    }
+    if (explain) notices.push(`piper voice '${piperName(requested)}' is not installed: run 'shotflow voices install ${piperName(requested)}'.`);
+    if (requested !== defaultPiper) addPiper(defaultPiper, { explain: false });
+  };
+  const addEdge = ({ explain }) => {
+    if (offline) {
+      if (explain) notices.push(`voice '${edgeVoice}' needs edge-tts, which --offline does not allow.`);
+      return;
+    }
+    if (!available.edge) {
+      if (explain) notices.push(`voice '${edgeVoice}' needs edge-tts, which is not installed: run './scripts/setup.sh --mode 1b'.`);
+      return;
+    }
+    attempts.push({ engine: "edge-tts", voice: edgeVoice });
+  };
+  const addSay = () => {
+    if (available.say) attempts.push({ engine: "say", voice: edgeVoice });
+  };
+
+  if (voice && !wantsPiper) {
+    // The user asked for a voice piper does not have.
+    addEdge({ explain: true });
+    addPiper(defaultPiper, { explain: false });
+  } else if (wantsPiper || defaultPiper) {
+    addPiper(wantsPiper ? voice : defaultPiper, { explain: true });
+    addEdge({ explain: false });
+  } else {
+    // No piper high voice for this language.
+    addEdge({ explain: true });
+  }
+  addSay();
+
+  const forced = ttsEngine === "say" || ttsEngine === "piper" || ttsEngine === "edge-tts" ? ttsEngine : null;
+  return { attempts: forced ? attempts.filter((a) => a.engine === forced) : attempts, notices, lang };
 }
 
 const SAY_PREFERRED = {
@@ -214,17 +333,11 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
   const text = (scene.narration || "").trim();
   if (!opts.cacheDir || opts.noTts || !text) return { ...synthesizeFresh(scene, outDir, opts), cached: false };
 
-  const voice = opts.voice || defaultVoiceFor(text);
+  // The key covers what would speak (engine, voice, model) as well as what is said, so installing
+  // piper or asking for another voice is never answered from an older recording.
+  const plan = planNarration({ text, voice: opts.voice, offline: opts.offline, ttsEngine: opts.ttsEngine });
   const key = createHash("sha256")
-    .update(JSON.stringify({
-      v: 1,
-      text,
-      voice,
-      pace: opts.pace || 1.0,
-      ttsEngine: opts.ttsEngine || null,
-      piperModel: opts.piperModel || process.env.SHOTFLOW_PIPER_MODEL || null,
-      online: Boolean(which("edge-tts")) && !opts.offline && opts.ttsEngine !== "say",
-    }))
+    .update(JSON.stringify({ v: 2, text, pace: opts.pace || 1.0, attempts: plan.attempts }))
     .digest("hex")
     .slice(0, 24);
   const cachedAudio = path.join(opts.cacheDir, `${key}.mp3`);
@@ -253,7 +366,6 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
 
 function synthesizeFresh(scene, outDir, opts = {}) {
   const text = (scene.narration || "").trim();
-  const voice = opts.voice || defaultVoiceFor(text);
   const pace = opts.pace || 1.0;
   const mp3Path = path.join(outDir, `${scene.id}.mp3`);
   const vttPath = path.join(outDir, `${scene.id}.vtt`);
@@ -270,35 +382,64 @@ function synthesizeFresh(scene, outDir, opts = {}) {
     };
   }
 
-  const piperBin = findPiperBinary();
-  const piperModel = opts.piperModel || process.env.SHOTFLOW_PIPER_MODEL;
-  // opts.offline: only local engines (piper, macOS say) may run; edge-tts sends the text to an online service.
-  if (piperBin && piperModel && fs.existsSync(piperModel) && (opts.ttsEngine === "piper" || opts.offline || !which("edge-tts"))) {
-    const wavPath = path.join(outDir, `${scene.id}_piper.wav`);
-    execFileSync(piperBin, ["--model", piperModel, "--output_file", wavPath], {
-      input: text + "\n",
-      env: ENV_WITH_PATH,
-      stdio: ["pipe", "pipe", "pipe"],
-      timeout: ttsTimeoutMs(text),
-    });
-    execFileSync("ffmpeg", ["-y", "-v", "error", "-i", wavPath, "-c:a", "libmp3lame", "-b:a", "192k", mp3Path], {
-      env: ENV_WITH_PATH,
-    });
-    fs.rmSync(wavPath, { force: true });
-    const durationSec = probeAudioDuration(mp3Path) + 0.45;
-    return { audioPath: mp3Path, durationSec, cues: estimateWordTimings(text, durationSec), engine: "piper" };
+  const plan = planNarration({ text, voice: opts.voice, offline: opts.offline, ttsEngine: opts.ttsEngine });
+  const failures = [];
+  for (const attempt of plan.attempts) {
+    try {
+      const done = RUNNERS[attempt.engine]({ attempt, text, pace, outDir, id: scene.id, mp3Path, vttPath, textPath, opts });
+      return {
+        ...done,
+        audioPath: mp3Path,
+        engine: attempt.engine === "say" ? (failures.length ? "macos-say-fallback" : "macos-say") : attempt.engine,
+        notices: [...plan.notices, ...failures.map((f) => `${f.engine} failed (${f.message}); used the next engine.`)],
+      };
+    } catch (err) {
+      for (const leftover of [mp3Path, vttPath, textPath]) fs.rmSync(leftover, { force: true });
+      // A voice that cannot speak the text is the caller's mistake, not an engine outage: do not paper over it.
+      if (err?.code === "SHOTFLOW_TTS_VOICE") throw err;
+      failures.push({ engine: attempt.engine, message: String(err?.stderr?.toString()?.trim() || err?.message || err).split(/\r?\n/).slice(-1)[0] });
+    }
   }
 
-  const edgeTts = which("edge-tts");
-  let edgeTtsFailed = false;
-  let lastEdgeError = "";
-  if (edgeTts && opts.ttsEngine !== "say" && !opts.offline) {
+  const detail = failures.length ? ` Last error: ${failures.at(-1).engine}: ${failures.at(-1).message}` : "";
+  const hints = plan.notices.length ? ` ${plan.notices.join(" ")}` : "";
+  if (opts.offline) {
+    throw new Error(`No local TTS engine could speak this narration with --offline (piper with an installed voice, or macOS 'say').${hints} Install one or pass --no-tts.${detail}`);
+  }
+  throw new Error(`No TTS engine could speak this narration (piper, edge-tts or macOS 'say').${hints} Run './scripts/setup.sh --mode 1b' or pass --no-tts.${detail}`);
+}
+
+/** Seconds of silence piper leaves after each sentence: long enough to find the sentence boundaries again. */
+const PIPER_SENTENCE_SILENCE_SEC = 0.3;
+
+const RUNNERS = {
+  piper({ attempt, text, pace, outDir, id, mp3Path }) {
+    const wavPath = path.join(outDir, `${id}_piper.wav`);
+    // Text goes in on stdin (one utterance: line breaks would start new files in some piper builds).
+    execFileSync(
+      findPiperBinary(),
+      ["--model", attempt.model, "--output_file", wavPath, "--length_scale", (1 / pace).toFixed(3), "--sentence_silence", String(PIPER_SENTENCE_SILENCE_SEC)],
+      { input: text.replace(/\s*\r?\n\s*/g, " ") + "\n", env: ENV_WITH_PATH, stdio: ["pipe", "pipe", "pipe"], timeout: ttsTimeoutMs(text) }
+    );
+    try {
+      execFileSync("ffmpeg", ["-y", "-v", "error", "-i", wavPath, "-c:a", "libmp3lame", "-b:a", "192k", mp3Path], { env: ENV_WITH_PATH });
+    } finally {
+      fs.rmSync(wavPath, { force: true });
+    }
+    const speechSec = probeAudioDuration(mp3Path);
+    assertPlausibleSpeech(text, speechSec, attempt.voice);
+    const durationSec = speechSec + 0.45;
+    return { durationSec, cues: estimateWordTimings(text, durationSec), voiceUsed: attempt.voice };
+  },
+
+  "edge-tts"({ attempt, text, pace, mp3Path, vttPath, textPath }) {
+    const edgeTts = which("edge-tts");
     const ratePct = Math.round((pace - 1) * 100);
     const rateArg = `${ratePct >= 0 ? "+" : ""}${ratePct}%`;
     fs.writeFileSync(textPath, text + "\n", "utf8");
-    const candidateVoices = [voice, fallbackVoiceFor(voice)].filter(Boolean);
-    for (const candidate of candidateVoices) {
-      for (let attempt = 0; attempt < 2; attempt++) {
+    let lastError = "edge-tts produced empty or truncated audio";
+    for (const candidate of [attempt.voice, fallbackVoiceFor(attempt.voice)].filter(Boolean)) {
+      for (let tryNo = 0; tryNo < 2; tryNo++) {
         try {
           execFileSync(
             edgeTts,
@@ -311,61 +452,52 @@ function synthesizeFresh(scene, outDir, opts = {}) {
             fs.rmSync(textPath, { force: true });
             const durationSec = speechSec + 0.45;
             const cues = fs.existsSync(vttPath) ? parseVttCues(fs.readFileSync(vttPath, "utf8")) : estimateWordTimings(text, durationSec);
-            return { audioPath: mp3Path, durationSec, cues, engine: "edge-tts", voiceUsed: candidate };
+            return { durationSec, cues, voiceUsed: candidate };
           }
-          lastEdgeError = "edge-tts produced empty or truncated audio";
         } catch (err) {
-          lastEdgeError = err?.stderr?.toString()?.trim() || err?.message || String(err);
+          lastError = err?.stderr?.toString()?.trim() || err?.message || String(err);
           fs.rmSync(mp3Path, { force: true });
           fs.rmSync(vttPath, { force: true });
         }
       }
     }
-    edgeTtsFailed = true;
-    fs.rmSync(mp3Path, { force: true });
-    fs.rmSync(vttPath, { force: true });
-  }
+    throw new Error(lastError);
+  },
 
-  const macSay = which("say");
-  if (macSay && process.platform === "darwin") {
-    const aiffPath = path.join(outDir, `${scene.id}.aiff`);
-    const sayVoice = pickSayVoice(voice, opts.sayVoices || listSayVoices());
+  say({ attempt, text, pace, outDir, id, mp3Path, textPath, opts }) {
+    const aiffPath = path.join(outDir, `${id}.aiff`);
+    const sayVoice = pickSayVoice(attempt.voice, opts.sayVoices || listSayVoices());
     if (!sayVoice) {
-      throw new Error(
-        `No installed macOS voice can speak '${voice}'. Install one in System Settings > Accessibility > Spoken Content, ` +
+      const err = new Error(
+        `No installed macOS voice can speak '${attempt.voice}'. Install one in System Settings > Accessibility > Spoken Content, ` +
           "install edge-tts ('./scripts/setup.sh --mode 1b'), pass a --voice for an installed language, or use --no-tts."
       );
+      err.code = "SHOTFLOW_TTS_VOICE";
+      throw err;
     }
-    const sayRate = String(Math.round(180 * pace));
     fs.writeFileSync(textPath, text + "\n", "utf8");
-    execFileSync(macSay, ["-v", sayVoice, "-r", sayRate, "-o", aiffPath, "-f", textPath], {
+    execFileSync(which("say"), ["-v", sayVoice, "-r", String(Math.round(180 * pace)), "-o", aiffPath, "-f", textPath], {
       env: ENV_WITH_PATH,
       stdio: "pipe",
       timeout: ttsTimeoutMs(text),
     });
-    execFileSync("ffmpeg", ["-y", "-v", "error", "-i", aiffPath, "-c:a", "libmp3lame", "-b:a", "192k", mp3Path], {
-      env: ENV_WITH_PATH,
-    });
-    fs.rmSync(aiffPath, { force: true });
-    fs.rmSync(textPath, { force: true });
+    try {
+      execFileSync("ffmpeg", ["-y", "-v", "error", "-i", aiffPath, "-c:a", "libmp3lame", "-b:a", "192k", mp3Path], { env: ENV_WITH_PATH });
+    } finally {
+      fs.rmSync(aiffPath, { force: true });
+      fs.rmSync(textPath, { force: true });
+    }
     const speechSec = probeAudioDuration(mp3Path);
-    assertPlausibleSpeech(text, speechSec, `say:${sayVoice}`);
+    try {
+      assertPlausibleSpeech(text, speechSec, `say:${sayVoice}`);
+    } catch (err) {
+      err.code = "SHOTFLOW_TTS_VOICE";
+      throw err;
+    }
     const durationSec = speechSec + 0.45;
-    return {
-      audioPath: mp3Path,
-      durationSec,
-      cues: estimateWordTimings(text, durationSec),
-      engine: edgeTtsFailed ? "macos-say-fallback" : "macos-say",
-      voiceUsed: sayVoice,
-    };
-  }
-
-  const detail = lastEdgeError ? ` Last edge-tts error: ${lastEdgeError}` : "";
-  if (opts.offline) {
-    throw new Error("No local TTS engine found for --offline (macOS 'say', or piper with SHOTFLOW_PIPER_MODEL). Install one or pass --no-tts.");
-  }
-  throw new Error(`No TTS engine found (edge-tts or macOS 'say'). Run './scripts/setup.sh --mode 1a' or pass --no-tts.${detail}`);
-}
+    return { durationSec, cues: estimateWordTimings(text, durationSec), voiceUsed: sayVoice };
+  },
+};
 
 function fmtSrtTime(sec) {
   const ms = Math.max(0, Math.round(sec * 1000));
@@ -506,6 +638,37 @@ export function buildSrt(sceneTimings) {
 
 export function findPiperBinary() {
   return which("piper");
+}
+
+/**
+ * Speaks `text` into one MP3 with the same voice policy as a render (see planNarration).
+ * For scripts that need a narration file outside a ShotFlow project, such as Mode 1A stills.
+ */
+export function narrateToFile(text, outPath, opts = {}) {
+  const outDir = path.dirname(outPath);
+  fs.mkdirSync(outDir, { recursive: true });
+  const id = `.shotflow_tts_${process.pid}`;
+  const res = synthesizeSceneAudio({ id, narration: text }, outDir, { voice: opts.voice, pace: opts.pace || 1.0, offline: Boolean(opts.offline) });
+  fs.renameSync(res.audioPath, outPath);
+  fs.rmSync(path.join(outDir, `${id}.vtt`), { force: true });
+  return { engine: res.engine, voiceUsed: res.voiceUsed, speechSec: probeAudioDuration(outPath), notices: res.notices || [] };
+}
+
+/** Downloads a piper voice into the voice folder with piper's own downloader (from Hugging Face). */
+export function installPiperVoice(name) {
+  if (!/^[a-z]{2,3}_[A-Z]{2}-[A-Za-z0-9_]+-(x_low|low|medium|high)$/.test(String(name))) {
+    throw new Error(`'${name}' is not a piper voice name (expected something like en_US-lessac-high).`);
+  }
+  const piper = findPiperBinary();
+  if (!piper) throw new Error("piper is not installed: run './scripts/setup.sh --mode 1b' first.");
+  const python = path.join(path.dirname(fs.realpathSync(piper)), "python");
+  const venvPython = fs.existsSync(python) ? python : path.join(path.dirname(piper), "python");
+  if (!fs.existsSync(venvPython)) {
+    throw new Error(`Cannot find the Python that runs piper next to ${piper}. Download ${name}.onnx and ${name}.onnx.json into ${piperVoiceDir()} by hand.`);
+  }
+  fs.mkdirSync(piperVoiceDir(), { recursive: true });
+  execFileSync(venvPython, ["-m", "piper.download_voices", name, "--download-dir", piperVoiceDir()], { env: ENV_WITH_PATH, stdio: "inherit" });
+  if (!findPiperModel(name)) throw new Error(`The download finished but ${name}.onnx is not in ${piperVoiceDir()}.`);
 }
 
 export function enforceCharacterBudget(text = "", targetDurationSec = 5, charsPerSec = 15) {

@@ -88,7 +88,8 @@ export function createStarterProject(targetDir, opts = {}) {
   const lang = opts.lang || "en";
   const title = opts.title || "My Product";
   const isZh = lang.toLowerCase().startsWith("zh");
-  const voice = isZh ? "zh-TW-HsiaoChenNeural" : "en-US-AndrewNeural";
+  // English uses the piper high voice; piper has no high Chinese voice, so Chinese uses edge-tts.
+  const voice = isZh ? "zh-TW-HsiaoChenNeural" : "en_US-lessac-high";
 
   const existing = ["video.json", "scenes.json"].filter((f) => fs.existsSync(path.join(targetDir, f)));
   if (existing.length > 0 && !opts.force) {

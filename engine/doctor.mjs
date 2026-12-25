@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { ENV_WITH_PATH, findChrome, which } from "./env.mjs";
-import { findPiperBinary, listSayVoices } from "./tts.mjs";
+import { PIPER_DEFAULT_VOICES, findPiperBinary, listPiperVoices, listSayVoices } from "./tts.mjs";
 import { findBlenderBinary } from "./blender.mjs";
 
 function firstLine(cmd, args) {
@@ -106,10 +106,22 @@ export async function collectDoctorChecks() {
   const edge = which("edge-tts");
   const sayVoices = listSayVoices();
   const piper = findPiperBinary();
-  add("edge-tts", edge, false, edge || "not installed (online neural TTS with word timings)");
-  add("say", sayVoices.length > 0, false, sayVoices.length > 0 ? `${sayVoices.length} macOS voices (local fallback, estimated word timings)` : "not available (macOS only)");
-  add("piper", piper, false, piper || "not installed (optional offline neural TTS)");
-  add("tts", edge || sayVoices.length > 0 || piper, false, edge || sayVoices.length > 0 || piper ? "at least one TTS engine available" : "NO TTS ENGINE: narration needs edge-tts, macOS say, or piper (or render with --no-tts)");
+  const piperVoices = listPiperVoices();
+  const defaultVoice = PIPER_DEFAULT_VOICES.en;
+  const piperReady = Boolean(piper) && piperVoices.includes(defaultVoice);
+  add(
+    "piper",
+    piperReady,
+    false,
+    piperReady
+      ? `${piper}, voices: ${piperVoices.join(", ")} (default narration voice, offline)`
+      : piper
+        ? `${piper}, but the default voice is missing: run 'shotflow voices install ${defaultVoice}'`
+        : "not installed (default narration voice): run './scripts/setup.sh --mode 1b'"
+  );
+  add("edge-tts", edge, false, edge || "not installed (online neural TTS: only for voices piper lacks, and Chinese/Japanese/Korean narration)");
+  add("say", sayVoices.length > 0, false, sayVoices.length > 0 ? `${sayVoices.length} macOS voices (last-resort fallback, robotic)` : "not available (macOS only)");
+  add("tts", edge || sayVoices.length > 0 || piperReady, false, edge || sayVoices.length > 0 || piperReady ? "at least one TTS engine available" : "NO TTS ENGINE: narration needs piper, edge-tts, or macOS say (or render with --no-tts)");
 
   add("swift", which("swiftc"), false, which("swiftc") || "not installed (macOS Ken Burns renderer, subtitle overlay and Vision segmentation)");
   add("yt-dlp", which("yt-dlp"), false, which("yt-dlp") || "not installed (only needed to analyze reference video URLs)");

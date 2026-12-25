@@ -11,8 +11,8 @@ An AI short-video script, storyboard prompt, reference-video analyzer, and **sta
   - **Track B — Repo / Product Spec / PRD**: Reads your actual codebase, `README.md`, or PRD to extract verified features, real CLI/UI flows, a **Brand & Design System Anchor**, and an Apple WWDC-style keynote arc—with zero hallucinated specs.
   - **Track C — Reference Video Style & Pacing Analysis**: `scripts/analyze_ref_video.py` extracts auto-scaled timestamped frames (hard cap 100 frames / 2 fps) and captions from a local video (`.mp4`/`.mov`) or URL (YouTube, TikTok, Vimeo, Loom, X via `yt-dlp`) to capture editing cadence, framing, and hook structure.
 - **Eight Generation Modes (Local + Cloud)**:
-  - **Mode 1A (Local Pure FFmpeg)**: Still keyframes + 4x-supersampled anti-jitter Ken Burns zoom/pan (`scripts/render_ffmpeg.sh`) + `edge-tts` / macOS `say` + proportional CoreGraphics subtitle overlay (`scripts/render_subtitles.swift`, with `SHOTFLOW_BRAND_TERMS` brand highlighting) → `final.mp4`.
-  - **Mode 1B (ShotFlow Native Motion-Graphics Engine)**: Standalone Node.js engine (`bin/shotflow.mjs` + `engine/`) with narration-timed reveals (word timings from `edge-tts`; estimated from text when the macOS `say` or piper fallback speaks), optional on-screen captions (`"captions": "bold" | "subtle"`), HTML5/CSS/SVG WWDC & explainer layouts (`hero`, `feature`, `code`, `bento`, `cta`), website brand capture (`capture`), DOM overflow detection, FFmpeg muxing + BGM ducking, and automated QC (`check` + 4x3 contact sheet).
+  - **Mode 1A (Local Pure FFmpeg)**: Still keyframes + 4x-supersampled anti-jitter Ken Burns zoom/pan (`scripts/render_ffmpeg.sh`) + narration from `shotflow tts` (piper high voice) + proportional CoreGraphics subtitle overlay (`scripts/render_subtitles.swift`, with `SHOTFLOW_BRAND_TERMS` brand highlighting) → `final.mp4`.
+  - **Mode 1B (ShotFlow Native Motion-Graphics Engine)**: Standalone Node.js engine (`bin/shotflow.mjs` + `engine/`) with narration-timed reveals (narrated by the piper high voice `en_US-lessac-high` by default; timings are estimated from the text with piper and word-exact with `edge-tts`), optional on-screen captions (`"captions": "bold" | "subtle"`), HTML5/CSS/SVG WWDC & explainer layouts (`hero`, `feature`, `code`, `bento`, `cta`), website brand capture (`capture`), DOM overflow detection, FFmpeg muxing + BGM ducking, and automated QC (`check` + 4x3 contact sheet).
   - **Mode 1C (Single-File Procedural Code Video & Hybrid WebGL 2.5D — Canvas / SVG / Three.js + React 18 Player)**: Self-contained executable `render_mode1c.sh` encapsulating `index.html` via heredoc with a **React 18 Interactive Scrub-Bar Preview Player** (Play/Pause, draggable timeline scrub bar, Beat pills, `S` Safe-Zone toggle, `M` SFX mute, and `?render=1` headless export mode), 35 procedural 2D styles (`engine/styles/index.mjs`) + 10 curated 3D styles (`engine/styles/scene3d.mjs`), **Hybrid WebGL 2.5D Plate Animation** (HD story plates + macOS `Vision` pixel-accurate FG/BG cutout & directional inpainting + Three.js 2.5D depth displacement + UV-calibrated `headExcl` limb rigging + `UnrealBloomPass`), deterministic `window.renderAtTime(t)` + seeded `RNG()`, `ffprobe` zero-overlap audio-first sync, resilient `tts_gen()` wrapper, `OfflineAudioContext` `window.exportSfxWav()` tonal SFX export, `-14 LUFS` loudness normalization, and 9:16/16:9/1:1 safe-area QC. Always delivers an interactive `index.html` preview first before rendering `out/final.mp4`.
   - **Mode 1D (`shotflow blender` — Procedural 3D Cinema via headless Blender `bpy`)**: Two-step pipeline (`engine/blender.mjs`) for cinema-grade 3D lighting, geometry, and reusable assets:
     - `shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--pace 1.0] [--music <style>] [--no-tts]` — Scaffolds without requiring Blender installed, producing a deterministic audio-first `timeline.json` (locked `startFrame`/`endFrame` + `audio/narration_master.wav` + `audio/bgm.wav`), editable `scene_builder.py` (`bpy`), and `preview.html`.
@@ -25,7 +25,7 @@ An AI short-video script, storyboard prompt, reference-video analyzer, and **sta
 ## Quick Start (Local Modes 1A, 1B, 1C, 1D & Track C)
 
 ```bash
-# 1. Check and install local dependencies (ffmpeg, upgraded edge-tts, yt-dlp, node, playwright-core)
+# 1. Check and install local dependencies (ffmpeg, piper + its en_US-lessac-high voice, edge-tts, yt-dlp, node, playwright-core)
 chmod +x scripts/setup.sh scripts/render_ffmpeg.sh scripts/analyze_ref_video.py bin/shotflow.mjs
 ./scripts/setup.sh --check
 ./scripts/setup.sh --mode all
@@ -79,11 +79,14 @@ Rendering is local (headless Chrome + FFmpeg on your machine), but these parts t
 
 | Part | What leaves the machine | How to avoid it |
 |---|---|---|
-| `edge-tts` narration | The narration text is sent to Microsoft's online speech service (an unofficial endpoint; check its terms before commercial use). | `--offline` (uses macOS `say` or piper), or `--no-tts` |
+| `edge-tts` narration (only when you ask for a voice piper lacks, e.g. `--voice en-US-AvaNeural`, or narrate in Chinese, Japanese or Korean) | The narration text is sent to Microsoft's online speech service (an unofficial endpoint; check its terms before commercial use). | Leave the voice at its default (piper speaks on this machine), `--offline`, or `--no-tts` |
+| `scripts/setup.sh`, `shotflow voices install <name>` | Download the piper voice model (about 110 MB) from Hugging Face. | Put `<name>.onnx` and `<name>.onnx.json` into `~/.shotflow-cache/piper` yourself |
 | Google Fonts (`"googleFonts"` in `video.json`) | Chrome fetches the font stylesheet and files from `fonts.googleapis.com` while frames render. | `--offline`, or put `.woff2`/`.ttf` files in `~/.shotflow-cache/fonts` |
 | `shotflow capture <url>` / `shotflow record <url>` | Loads the page you name in headless Chrome. | Only run them on pages you intend to load |
 | Track C with a URL (`scripts/analyze_ref_video.py`) | Downloads the video and captions with `yt-dlp`; you are responsible for the source's terms. | Pass a local file instead |
 | `scripts/setup.sh`, `npm install` | Download packages (Homebrew, PyPI, npm, Playwright's ffmpeg). | Install the dependencies yourself |
+
+**Narration voice.** Every local mode speaks with the piper "high" voice (`en_US-lessac-high`, offline) unless you name another one with `--voice` or `"voice"` in `video.json`. A piper voice name stays on piper (`shotflow voices` lists them, `shotflow voices install <name>` adds one); any other voice name is spoken by `edge-tts`. `shotflow tts "<text>" --out line.mp3` speaks a single file with the same rules. If the wanted engine is missing, the render prints a `Note:` and uses the next one (piper, then edge-tts, then macOS `say`).
 
 `shotflow render <dir> --offline` drops web fonts and never starts the online TTS engine (`style-gallery --render` and `blender init` accept `--offline` for narration too); `out/render.json` records `"offline": true` and which voice spoke each scene.
 
@@ -105,7 +108,7 @@ Use shotflow (Mode 1C, Hybrid WebGL 2.5D) to create a 5-beat 9:16 animated short
 - Protagonist: Haru, a red Shiba Inu wearing a sage-green cotton bandana (consistent across all shots)
 - Visual Style: Japanese hand-drawn watercolor animated film, soft pencil outlines, warm low-saturation palette (no text inside generated plates)
 - Pipeline: Generate 10 HD plates (01A/01B–05A/05B), pixel-accurate Vision FG/BG segmentation, Three.js 2.5D depth + head-isolated paw waving, and UnrealBloomPass
-- Voiceover: English (edge-tts)
+- Voiceover: English
 - Workflow: Deliver the interactive index.html preview and motion strips first; wait for my confirmation before running render_mode1c.sh to export out/final.mp4.
 ```
 
@@ -121,13 +124,13 @@ node bin/shotflow.mjs parallax ./my-parallax
 
 ```text
 Use shotflow (Mode 1B) to inspect my repo at ./my-saas and capture screenshots/palette from https://myapp.example.com.
-Create a 6-beat 16:9 Studio-look launch video in English with animated code/UI callouts, word-synced edge-tts narration, lofi BGM ducking, and run `shotflow check` before delivering final.mp4.
+Create a 6-beat 16:9 Studio-look launch video in English with animated code/UI callouts, English narration, lofi BGM ducking, and run `shotflow check` before delivering final.mp4.
 ```
 
 **Track A — Procedural 3D Explainer Video (Mode 1C):**
 
 ```text
-Use shotflow (Mode 1C) to build a 5-beat 9:16 3D blueprint explainer video in English using Three.js, spring physics, audio-first edge-tts sync, and -14 LUFS QC.
+Use shotflow (Mode 1C) to build a 5-beat 9:16 3D blueprint explainer video in English using Three.js, spring physics, audio-first narration sync, and -14 LUFS QC.
 ```
 
 **Track A — Creative Idea with Local Pure FFmpeg (Mode 1A):**
@@ -181,7 +184,7 @@ shotflow/
 │   ├── project.mjs              # video.json / scenes.json loading and validation, fps parsing
 │   ├── encode.mjs               # Shared H.264 delivery profile (limited-range BT.709, 2 s GOP, faststart)
 │   ├── audio.mjs                # Single audio master, BGM discovery + sidechain ducking, two-pass loudness
-│   ├── tts.mjs                  # edge-tts / macOS say / piper narration, voice selection, captions + SRT builder
+│   ├── tts.mjs                  # narration: piper high voice by default, edge-tts for voices piper lacks, macOS say last; captions + SRT builder
 │   ├── capture.mjs              # Playwright website screenshot & brand palette extractor
 │   ├── renderer.mjs             # Headless Chromium frame renderer + DOM overflow check + FFmpeg muxing
 │   ├── layers.mjs               # Generalized 2.5D RGBA layer splitting, directional inpainting, QC & 60fps parallax renderer
@@ -195,7 +198,7 @@ shotflow/
 │       ├── index.mjs            # 35 procedural 2D Canvas style recipes
 │       └── scene3d.mjs          # 10 curated 3D-native Three.js style profiles (STYLES_3D)
 ├── scripts/
-│   ├── setup.sh                 # Cross-platform dependency checker & installer (auto-upgrades edge-tts)
+│   ├── setup.sh                 # Cross-platform dependency checker & installer (piper + voice, edge-tts)
 │   ├── segment_plates.swift     # Generic macOS Vision foreground instance segmentation (--split-instances)
 │   ├── analyze_ref_video.py     # Track C reference video frame + caption analyzer
 │   ├── render_ffmpeg.sh         # Mode 1A Ken Burns renderer (zoom/pan rotation, hard cuts, one audio master)

@@ -460,6 +460,7 @@ export async function renderProject(projectDir, opts = {}) {
   try {
     // 1. Synthesize narration + word timings per scene & check character budget
     const budgetWarnings = [];
+    const ttsNotices = new Set();
     const sceneTimings = scenes.map((scene) => {
       const fixedLength = opts.noTts || outFormat === "gif";
       if (fixedLength && scene.narration && (scene.targetDurationSec || scene.durationSec)) {
@@ -478,8 +479,11 @@ export async function renderProject(projectDir, opts = {}) {
       const wordTimed = tts.engine === "edge-tts" && tts.cues.length > 1;
       const timing = tts.engine === "silent" ? "none" : wordTimed ? "word" : "estimated";
       log(`[tts] ${scene.id}: ${tts.engine}${tts.voiceUsed ? ` (${tts.voiceUsed})` : ""}${tts.cached ? ", cached" : ""}, ${snappedDurationSec.toFixed(2)}s, ${totalFrames} frames, cue timing: ${timing}`);
+      for (const notice of tts.notices || []) ttsNotices.add(notice);
       return { scene, ...tts, durationSec: snappedDurationSec, totalFrames, timing };
     });
+    // Why the requested or default voice was not used: always shown, also with --quiet.
+    for (const notice of ttsNotices) process.stderr.write(`Note: ${notice}\n`);
 
     // 2. Write SRT subtitles (frame-locked to snapped scene durations)
     const srtPath = path.join(outDir, "subtitles.srt");

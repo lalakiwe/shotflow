@@ -2,7 +2,7 @@
 import { parseArgs } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
-import { findChrome } from "../engine/env.mjs";
+import { findChrome, which } from "../engine/env.mjs";
 import { FORMATS, LOOKS, SIZES, createStarterProject } from "../engine/presets.mjs";
 import { captureSite } from "../engine/capture.mjs";
 import { recordSite } from "../engine/record.mjs";
@@ -18,6 +18,7 @@ import { exportRemotionProject, exportHyperFramesManifest } from "../engine/back
 import { assembleSemanticLayers, prepareLayersProject, renderParallaxProject } from "../engine/layers.mjs";
 import { initBlenderProject, renderBlenderProject } from "../engine/blender.mjs";
 import { collectDoctorChecks, doctorExitCode, formatDoctorReport } from "../engine/doctor.mjs";
+import { PIPER_DEFAULT_VOICES, findPiperBinary, installPiperVoice, listPiperVoices, narrateToFile, piperVoiceDir } from "../engine/tts.mjs";
 
 const PKG_VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
@@ -27,7 +28,9 @@ Usage:
   shotflow init <dir> [--format product-launch|narrated-explainer|vertical-short] [--look midnight|studio|editorial|blueprint] [--size 16:9|9:16|4:5|1:1] [--lang en|zh-TW] [--force]
   shotflow capture <url> --out <dir>
   shotflow record <url> --out <dir> [--steps steps.json] [--duration 6]
-  shotflow render <dir> [--size 16:9|9:16|4:5|1:1] [--format mp4|gif|mov] [--transparent] [--fps 30] [--voice <edge-tts-voice>] [--no-tts] [--no-tts-cache] [--no-lufs] [--offline] [--workers <1-8>] [--quiet] [--keep-temp] [--gif-width <px>] [--gif-fps <n>]
+  shotflow render <dir> [--size 16:9|9:16|4:5|1:1] [--format mp4|gif|mov] [--transparent] [--fps 30] [--voice <voice>] [--no-tts] [--no-tts-cache] [--no-lufs] [--offline] [--workers <1-8>] [--quiet] [--keep-temp] [--gif-width <px>] [--gif-fps <n>]
+  shotflow tts <text> --out <file.mp3> [--file <text-file>] [--voice <voice>] [--pace 1.0] [--offline]
+  shotflow voices [install <piper-voice>]
   shotflow music [--style <21-styles>] [--sfx digital|organico|cinematico|minimo|juguete] [--duration 20] [--seed 1024] [--out bgm.wav]
   shotflow beats <audio-file> [--count 8] [--min-gap 1.2] [--out beats.json]
   shotflow vary [--catalog items.json] [--variants 3] [--sensitive] [--prefer musica=tranquila,colores=claro] [--seed 2026] [--out variations.json] [--batch-out <dir>] [--options]
@@ -46,6 +49,11 @@ Usage:
   shotflow check <video.mp4> [--lufs] [--strict-lufs] [--json] [--contact-sheet <out.jpg>] [--triplets <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
   shotflow doctor [--json]
   shotflow --help
+
+Narration voice: the piper "high" voice of the narration's language (English: en_US-lessac-high) unless
+--voice or "voice" in video.json names another one. A piper voice name (see 'shotflow voices') is spoken by
+piper; any other name (for example en-US-AvaNeural or zh-TW-HsiaoChenNeural) is spoken by edge-tts, which
+sends the text to an online service. Chinese, Japanese and Korean narration uses edge-tts by default.
 `;
 
 /**
@@ -197,6 +205,49 @@ async function main() {
     if (out.budgetWarnings.length > 0) {
       console.warn(`Narration budget notes (${out.budgetWarnings.length}): the text is longer than the scene's durationSec allows at speaking pace:`, out.budgetWarnings);
     }
+    return;
+  }
+
+  if (command === "tts") {
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        out: { type: "string" },
+        file: { type: "string" },
+        voice: { type: "string" },
+        pace: { type: "string", default: "1.0" },
+        offline: { type: "boolean", default: false },
+      },
+    });
+    const text = (values.file ? fs.readFileSync(path.resolve(values.file), "utf8") : positionals.join(" ")).trim();
+    if (!text) throw new Error("Nothing to say: pass the narration as an argument or with --file <text-file>.");
+    if (!values.out) throw new Error("Missing --out <file.mp3>.");
+    const pace = Number(values.pace);
+    if (!(pace >= 0.5 && pace <= 2)) throw new Error(`--pace must be between 0.5 and 2 (got '${values.pace}').`);
+    const outPath = path.resolve(values.out);
+    const res = narrateToFile(text, outPath, { voice: values.voice, pace, offline: values.offline });
+    for (const notice of res.notices) console.error(`Note: ${notice}`);
+    console.log(`${outPath}: ${res.engine} (${res.voiceUsed}), ${res.speechSec.toFixed(2)}s`);
+    return;
+  }
+
+  if (command === "voices") {
+    if (rest[0] === "install") {
+      const name = rest[1] || PIPER_DEFAULT_VOICES.en;
+      console.log(`Downloading piper voice ${name} to ${piperVoiceDir()} ...`);
+      installPiperVoice(name);
+      console.log(`Installed ${name}.`);
+      return;
+    }
+    const installed = listPiperVoices();
+    console.log(`piper:      ${findPiperBinary() || "not installed (run ./scripts/setup.sh --mode 1b)"}`);
+    console.log(`voices in ${piperVoiceDir()}: ${installed.length ? installed.join(", ") : "none"}`);
+    for (const [lang, name] of Object.entries(PIPER_DEFAULT_VOICES)) {
+      console.log(`default (${lang}): ${name}${installed.includes(name) ? "" : `  [not installed: shotflow voices install ${name}]`}`);
+    }
+    console.log(`edge-tts:   ${which("edge-tts") || "not installed"} (only for voices piper does not have, and for Chinese, Japanese and Korean)`);
+    console.log("More piper voices: https://huggingface.co/rhasspy/piper-voices (install with 'shotflow voices install <name>')");
     return;
   }
 

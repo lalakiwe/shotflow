@@ -11,7 +11,7 @@
   - **Track B — Repo／產品規格／PRD**：直接讀取程式碼、`README.md` 或 PRD，萃取出真實 CLI/UI 流程與 **品牌設計系統定錨（Brand & Design System Anchor）**，產出 Apple WWDC 風格發表會腳本（零幻覺捏造）。
   - **Track C — 參考影片風格與節奏分析**：`scripts/analyze_ref_video.py` 自動擷取時間對齊影格（上限 100 幀 / 2 fps）與字幕，分析剪輯節奏、運鏡與開場鉤子（支援本地 `.mp4`/`.mov` 或 YouTube/TikTok/Vimeo/Loom 連結）。
 - **八種生成模式（本地渲染 + 雲端生片）**：
-  - **Mode 1A（本地純 FFmpeg）**：靜態關鍵影格 + 4 倍超取樣防抖 Ken Burns 運鏡（`scripts/render_ffmpeg.sh`）+ `edge-tts`／macOS `say` + CoreGraphics 比例字幕疊加（`scripts/render_subtitles.swift`，支援 `SHOTFLOW_BRAND_TERMS` 品牌高亮）→ `final.mp4`。
+  - **Mode 1A（本地純 FFmpeg）**：靜態關鍵影格 + 4 倍超取樣防抖 Ken Burns 運鏡（`scripts/render_ffmpeg.sh`）+ `shotflow tts` 旁白（預設 piper high voice）+ CoreGraphics 比例字幕疊加（`scripts/render_subtitles.swift`，支援 `SHOTFLOW_BRAND_TERMS` 品牌高亮）→ `final.mp4`。
   - **Mode 1B（ShotFlow 原生動態圖像引擎）**：獨立 Node.js 引擎（`bin/shotflow.mjs` + `engine/`），支援逐字觸發 TTS、HTML5/CSS/SVG WWDC 與解說版型（`hero`、`feature`、`code`、`bento`、`cta`）、網站品牌擷取（`capture`）、DOM 溢位檢查、FFmpeg 混音與背景音樂自動 Ducking、以及自動化品管（`check` + 4×3 總覽圖）。
   - **Mode 1C（單檔程序化動畫 & Hybrid WebGL 2.5D — Canvas / SVG / Three.js + React 18 播放器）**：單一可執行 `render_mode1c.sh` 內嵌完整 `index.html`（heredoc），提供 **React 18 互動式時間軸預覽播放器**（播放／暫停 `Space`、拖曳時間軸、段落快跳、安全框 `S`、音效靜音 `M` 與 `?render=1` 無頭輸出模式）、35 種 2D 手繪質感配方（`engine/styles/index.mjs`）＋ 10 種 3D 原生畫風（`engine/styles/scene3d.mjs`），並支援 **Hybrid WebGL 2.5D 圖層動畫**（高畫質故事圖版 + macOS `Vision` 像素級前景／背景分離與方向修補 + Three.js 2.5D 深度位移 + UV 校準 `headExcl` 臉部隔離關節揮爪 + `UnrealBloomPass` + `ffprobe` 零重疊語音同步與 `-14 LUFS` 響度標準化）。一律先交付互動式 `index.html` 預覽，待確認後再輸出 `out/final.mp4`。
   - **Mode 1D（`shotflow blender` — 無頭 Blender `bpy` 程序化 3D 電影級渲染）**：兩階段管線（`engine/blender.mjs`），適合電影級 3D 燈光、幾何與可重複使用的資產：
@@ -25,7 +25,7 @@
 ## 快速開始（本地 Modes 1A、1B、1C、1D 與 Track C）
 
 ```bash
-# 1. 檢查並安裝本地相依套件（ffmpeg、新版 edge-tts、yt-dlp、node、playwright-core）
+# 1. 檢查並安裝本地相依套件（ffmpeg、piper 與 en_US-lessac-high 語音、edge-tts、yt-dlp、node、playwright-core）
 git clone https://github.com/lalakiwe/shotflow.git
 cd shotflow
 chmod +x scripts/setup.sh scripts/render_ffmpeg.sh scripts/analyze_ref_video.py bin/shotflow.mjs
@@ -127,7 +127,7 @@ shotflow/
 │   └── shotflow.mjs             # 原生 CLI（執行 `node bin/shotflow.mjs --help` 查看所有指令）
 ├── engine/
 │   ├── presets.mjs              # 影片格式、視覺預設與安全框
-│   ├── tts.mjs                  # edge-tts 逐字時間軸 + macOS say 備援 + SRT
+│   ├── tts.mjs                  # 旁白：預設 piper high voice，piper 沒有的聲音才用 edge-tts，最後才是 macOS say；字幕 + SRT
 │   ├── capture.mjs              # Playwright 網站截圖與品牌色票擷取
 │   ├── renderer.mjs             # 無頭 Chromium 影格渲染 + DOM 溢位檢查 + FFmpeg 混音
 │   ├── layers.mjs               # 通用 2.5D RGBA 分層去背、方向性補洞、回疊品管與 60fps 視差渲染
