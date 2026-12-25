@@ -6,6 +6,7 @@ import { findChrome, loadPlaywright } from "./env.mjs";
 import { SIZES } from "./presets.mjs";
 import { COLOR_VF, h264Args } from "./encode.mjs";
 import { createFrameGrabber, openFramePipe } from "./framepipe.mjs";
+import { safeJson } from "./html.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SEGMENT_SWIFT = path.resolve(__dirname, "../scripts/segment_plates.swift");
@@ -374,8 +375,8 @@ export function buildParallaxHtml(manifest, { inlineAssets = {} } = {}) {
 <body>
 <canvas id="stage" width="${width}" height="${height}"></canvas>
 <script>
-const MANIFEST = ${JSON.stringify({ width, height, totalDuration, camera, atmosphere, scenes })};
-const INLINE_ASSETS = ${JSON.stringify(inlineAssets)};
+const MANIFEST = ${safeJson({ width, height, totalDuration, camera, atmosphere, scenes })};
+const INLINE_ASSETS = ${safeJson(inlineAssets)};
 
 const canvas = document.getElementById("stage");
 const ctx = canvas.getContext("2d");

@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRNG } from "./styles/index.mjs";
 import { createStarterProject } from "./presets.mjs";
+import { toSafeId } from "./project.mjs";
 import { writeMusicWav } from "./music.mjs";
 import { renderProject } from "./renderer.mjs";
 import { checkVideo } from "./check.mjs";
@@ -97,7 +98,7 @@ export function createVariationPlan(items = [], opts = {}) {
 
     plans.push({
       index: idx + 1,
-      id: item.id || `item_${String(idx + 1).padStart(2, "0")}`,
+      id: toSafeId(item.id, `item_${String(idx + 1).padStart(2, "0")}`), // doubles as the batch folder name
       title: item.title || item.name || `Variant ${idx + 1}`,
       seed: baseSeed + idx * 7919,
       sceneOrder: pick(VARIATION_AXES.sceneOrder),

@@ -17,6 +17,8 @@ import { synthesizeSceneAudio } from "./tts.mjs";
 import { writeMusicWav } from "./music.mjs";
 import { COLOR_VF, FASTSTART, h264Args } from "./encode.mjs";
 import { bgmDuckGraph } from "./audio.mjs";
+import { safeJson } from "./html.mjs";
+import { toSafeId } from "./project.mjs";
 
 const ENV_WITH_PATH = {
   ...process.env,
@@ -182,7 +184,7 @@ export async function generateStoryboardSheet(projectDir, outDir, opts = {}) {
 </div>
 <div class="grid">${cardsHtml}</div>
 <script>
-const PANELS = ${JSON.stringify(panels)};
+const PANELS = ${safeJson(panels)};
 let idx = 0, playing = false, timer = null;
 const cards = [...document.querySelectorAll(".panel")];
 function show(i){
@@ -747,11 +749,11 @@ ${inlineStylesCode}
     "16:9": { w: 1280, h: 720 }
   };
 
-  let activeAspect = ASPECTS[URL_PARAMS.get("aspect")] ? URL_PARAMS.get("aspect") : ${JSON.stringify(defaultAspect)};
+  let activeAspect = ASPECTS[URL_PARAMS.get("aspect")] ? URL_PARAMS.get("aspect") : ${safeJson(defaultAspect)};
   let W = ASPECTS[activeAspect].w;
   let H = ASPECTS[activeAspect].h;
 
-  const BEATS = ${JSON.stringify(normalizedBeats)};
+  const BEATS = ${safeJson(normalizedBeats)};
   const TOTAL_DUR = ${Number(durationSec.toFixed(3))};
   const MORPH_SEC = 0.45;
 
@@ -833,7 +835,7 @@ ${inlineStylesCode}
   const requestedStyle = URL_PARAMS.get("style");
   let activeStyleId = STYLE_KITS[requestedStyle]
     ? requestedStyle
-    : (STYLE_KITS[${JSON.stringify(defaultStyle)}] ? ${JSON.stringify(defaultStyle)} : Object.keys(STYLE_KITS)[0]);
+    : (STYLE_KITS[${safeJson(defaultStyle)}] ? ${safeJson(defaultStyle)} : Object.keys(STYLE_KITS)[0]);
 
   function slicePolyline(points, progress) {
     const p = clamp(progress, 0, 1);
@@ -1377,7 +1379,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
 
   for (let i = 0; i < rawBeats.length; i++) {
     const b = rawBeats[i];
-    const id = String(b.id || `b${String(i + 1).padStart(2, "0")}`);
+    const id = toSafeId(b.id, `b${String(i + 1).padStart(2, "0")}`); // used in audio file names
     const text = String(b.narration || b.subtitle || b.title || "");
     const ttsRes = synthesizeSceneAudio(
       { id, narration: text, durationSec: b.durationSec || 3.2 },

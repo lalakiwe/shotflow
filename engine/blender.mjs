@@ -15,6 +15,8 @@ import { writeMusicWav } from "./music.mjs";
 import { checkVideo } from "./check.mjs";
 import { ENV_WITH_PATH, which } from "./env.mjs";
 import { bgmDuckGraph } from "./audio.mjs";
+import { safeJson } from "./html.mjs";
+import { toSafeId } from "./project.mjs";
 
 function preferredGpuBackend() {
   if (process.platform === "darwin") return "METAL";
@@ -363,7 +365,7 @@ function buildPreviewHtml(timeline, title) {
   </aside>
 </div>
 <script>
-const TIMELINE = ${JSON.stringify(timeline)};
+const TIMELINE = ${safeJson(timeline)};
 const vid = document.getElementById("vid");
 const beatsEl = document.getElementById("beats");
 document.getElementById("draftBtn").onclick = (e) => {
@@ -426,7 +428,7 @@ export function initBlenderProject(outDir, opts = {}) {
 
   for (let i = 0; i < rawBeats.length; i++) {
     const b = rawBeats[i];
-    const id = String(b.id || String(i + 1).padStart(2, "0"));
+    const id = toSafeId(b.id, String(i + 1).padStart(2, "0")); // used in audio file names
     const narration = String(b.narration || b.subtitle || "");
     const ttsRes = synthesizeSceneAudio(
       { id: `b${id}`, narration, durationSec: b.durationSec || 3.5 },

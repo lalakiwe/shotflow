@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { STYLE_KITS, getStyleKit } from "./styles/index.mjs";
+import { escapeHtml, safeJson } from "./html.mjs";
 
 const ENV_WITH_PATH = {
   ...process.env,
@@ -86,7 +87,7 @@ export function generatePhotoRecreateHtml(photoPath, outDir, opts = {}) {
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>ShotFlow Photo Recreate — ${styleId}</title>
+  <title>ShotFlow Photo Recreate — ${escapeHtml(styleId)}</title>
   <style>
     body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #14100d; }
     canvas { box-shadow: 0 20px 60px rgba(0,0,0,0.6); background: ${bgColor}; }
@@ -95,11 +96,11 @@ export function generatePhotoRecreateHtml(photoPath, outDir, opts = {}) {
 <body>
   <canvas id="stage" width="540" height="540"></canvas>
   <script>
-    const GRID = ${JSON.stringify(grid)};
-    const STYLE_ID = ${JSON.stringify(styleId)};
-    const MODE = ${JSON.stringify(mode)};
-    const BG = ${JSON.stringify(bgColor)};
-    const INK = ${JSON.stringify(inkColor)};
+    const GRID = ${safeJson(grid)};
+    const STYLE_ID = ${safeJson(styleId)};
+    const MODE = ${safeJson(mode)};
+    const BG = ${safeJson(bgColor)};
+    const INK = ${safeJson(inkColor)};
     const canvas = document.getElementById("stage");
     const ctx = canvas.getContext("2d");
 
