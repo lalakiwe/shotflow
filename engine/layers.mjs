@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { findChrome, loadPlaywright } from "./env.mjs";
 import { SIZES } from "./presets.mjs";
 import { COLOR_VF, h264Args } from "./encode.mjs";
+import { createFrameGrabber, openFramePipe } from "./framepipe.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SEGMENT_SWIFT = path.resolve(__dirname, "../scripts/segment_plates.swift");
@@ -1104,63 +1105,60 @@ export async function renderParallaxProject(projectDir, options = {}) {
     fs.writeFileSync(htmlPath, buildParallaxHtml(manifest));
   }
 
-  const framesDir = path.join(absDir, ".parallax_frames");
   const outDir = path.join(absDir, "out");
-  fs.rmSync(framesDir, { recursive: true, force: true });
-  fs.mkdirSync(framesDir, { recursive: true });
   fs.mkdirSync(outDir, { recursive: true });
+  const outMp4 = path.join(outDir, options.outName || "parallax.mp4");
+  const hasAudio = options.audio && fs.existsSync(path.resolve(options.audio));
+  const log = options.quiet ? () => {} : (msg) => process.stderr.write(`${msg}\n`);
 
-  try {
-    const { chromium } = await loadPlaywright();
-    const executablePath = options.chromePath || findChrome();
-    const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
-    try {
-      const page = await browser.newPage({
-        viewport: { width: manifest.width, height: manifest.height },
-        deviceScaleFactor: 1,
-      });
-      await page.goto(pathToFileURL(htmlPath).href, { waitUntil: "networkidle" });
-      await page.waitForFunction(() => window.__parallaxReady === true, { timeout: 20000 });
-
-      for (let f = 0; f < totalFrames; f++) {
-        const t = f / fps;
-        await page.evaluate((timeSec) => window.renderAtTime(timeSec), t);
-        const frameFile = path.join(framesDir, `frame_${String(f).padStart(5, "0")}.png`);
-        await page.screenshot({ path: frameFile });
-      }
-    } finally {
-      await browser.close();
-    }
-
-    const outMp4 = path.join(outDir, options.outName || "parallax.mp4");
-    const hasAudio = options.audio && fs.existsSync(path.resolve(options.audio));
-    const ffArgs = [
-      "-y",
-      "-v", "error",
-      "-framerate", String(fps),
-      "-i", path.join(framesDir, "frame_%05d.png"),
-    ];
-    if (hasAudio) {
-      ffArgs.push("-stream_loop", "-1", "-i", path.resolve(options.audio));
-    } else {
-      ffArgs.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100");
-    }
-    ffArgs.push(
-      "-vf", COLOR_VF,
-      ...h264Args({ fps }),
-      "-r", String(fps),
-      ...(hasAudio ? ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] : []),
-      "-c:a", "aac", "-b:a", "192k",
-      "-shortest",
-      "-movflags", "+faststart",
-      outMp4
-    );
-    execFileSync("ffmpeg", ffArgs, { stdio: "inherit" });
-
-    return { outMp4, fps, totalFrames, duration: totalDur };
-  } finally {
-    fs.rmSync(framesDir, { recursive: true, force: true });
+  // Frames are piped to FFmpeg as they are captured: no multi-gigabyte PNG sequence on disk.
+  const ffArgs = ["-y", "-v", "error", "-f", "image2pipe", "-vcodec", "png", "-framerate", String(fps), "-i", "-"];
+  if (hasAudio) {
+    ffArgs.push("-stream_loop", "-1", "-i", path.resolve(options.audio));
+  } else {
+    ffArgs.push("-f", "lavfi", "-i", `anullsrc=channel_layout=stereo:sample_rate=44100`);
   }
+  ffArgs.push(
+    "-vf", COLOR_VF,
+    ...h264Args({ fps }),
+    "-r", String(fps),
+    ...(hasAudio ? ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] : []),
+    "-c:a", "aac", "-b:a", "192k",
+    "-t", (totalFrames / fps).toFixed(6),
+    "-movflags", "+faststart",
+    outMp4
+  );
+
+  const { chromium } = await loadPlaywright();
+  const executablePath = options.chromePath || findChrome();
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  let pipe = null;
+  try {
+    const page = await browser.newPage({
+      viewport: { width: manifest.width, height: manifest.height },
+      deviceScaleFactor: 1,
+    });
+    await page.goto(pathToFileURL(htmlPath).href, { waitUntil: "networkidle" });
+    await page.waitForFunction(() => window.__parallaxReady === true, { timeout: 20000 });
+    const grab = await createFrameGrabber(page);
+
+    pipe = openFramePipe(ffArgs);
+    const reportEvery = Math.max(1, Math.round(fps * 2));
+    for (let f = 0; f < totalFrames; f++) {
+      await page.evaluate((timeSec) => window.renderAtTime(timeSec), f / fps);
+      await pipe.write(await grab());
+      if ((f + 1) % reportEvery === 0 || f + 1 === totalFrames) log(`[parallax] frame ${f + 1}/${totalFrames}`);
+    }
+    await pipe.close();
+  } catch (err) {
+    if (pipe) pipe.kill();
+    fs.rmSync(outMp4, { force: true });
+    throw err;
+  } finally {
+    await browser.close();
+  }
+
+  return { outMp4, fps, totalFrames, duration: totalDur };
 }
 
 function fileToDataUrl(filePath) {

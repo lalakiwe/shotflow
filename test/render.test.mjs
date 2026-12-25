@@ -235,3 +235,38 @@ test("UX-1 / OB-1: render reports progress, writes a manifest that matches the f
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("PF-1: parallax frames are piped to FFmpeg (no frame files on disk) and the output is exact", RENDER, async () => {
+  const { buildLayersManifest, renderParallaxProject } = await import("../engine/layers.mjs");
+  const { execFileSync } = await import("node:child_process");
+  const { frameTimes } = await import("./helpers.mjs");
+  const dir = tmpDir("pipe");
+  try {
+    fs.mkdirSync(path.join(dir, "layers"), { recursive: true });
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=360x640", "-frames:v", "1", path.join(dir, "layers", "bg.png")]);
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=color=pink:duration=1:seed=2", "-af", "volume=0.2", path.join(dir, "bed.wav")]);
+    fs.writeFileSync(path.join(dir, "layers.json"), JSON.stringify(buildLayersManifest(
+      [{ id: "01", duration: 1.5, layers: [{ id: "bg", role: "background", src: "layers/bg.png", zDepth: 1, parallax: 0.2 }] }],
+      { width: 360, height: 640, fps: 30, depthIntensity: "low", camera: "dolly-in", particles: "none" }
+    )));
+    let sawFrameDir = false;
+    const watcher = setInterval(() => {
+      if (fs.existsSync(path.join(dir, ".parallax_frames"))) sawFrameDir = true;
+    }, 20);
+    let res;
+    try {
+      res = await renderParallaxProject(dir, { audio: path.join(dir, "bed.wav"), quiet: true });
+    } finally {
+      clearInterval(watcher);
+    }
+    assert.equal(sawFrameDir, false, "no .parallax_frames directory may be created");
+    const { video, audio } = probe(res.outMp4);
+    assert.equal(Number(video.nb_frames), 45);
+    const times = frameTimes(res.outMp4);
+    for (let i = 1; i < times.length; i++) assert.ok(Math.abs(times[i] - times[i - 1] - 1 / 30) < 0.002);
+    const delta = Number(audio.start_time) + Number(audio.duration) - (Number(video.start_time) + Number(video.duration));
+    assert.ok(Math.abs(delta) < 1 / 30, `audio ends ${(delta * 1000).toFixed(1)} ms from video end`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
