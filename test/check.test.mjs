@@ -43,6 +43,7 @@ test("OB-2: check flags VFR, black flashes, dropouts, A/V length mismatch, clipp
     assert.equal(cli.status, 2);
     assert.match(cli.stdout, /Loudness:\s+-?\d+(\.\d+)? LUFS/);
     assert.match(cli.stdout, /TRUE_PEAK/);
+    assert.match(cli.stdout, /AV_DURATION_MISMATCH: Audio ends 0\.8\d*s before the video/, "NF-8: no negative sign next to 'before'");
 
     const odd = path.join(dir, "noaudio_444_10bit.mp4");
     ff(["-f", "lavfi", "-i", "testsrc2=s=642x362:r=24000/1001:d=3", "-c:v", "libx264", "-pix_fmt", "yuv444p10le", odd]);

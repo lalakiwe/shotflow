@@ -402,7 +402,7 @@ export function checkVideo(videoPath, opts = {}) {
     actionableIssues.push({
       code: "AV_DURATION_MISMATCH",
       severity: "error",
-      fix: `Audio ends ${audioMinusVideoSec}s ${audioMinusVideoSec > 0 ? "after" : "before"} the video. Pad or trim the audio to the picture length.`,
+      fix: `Audio ends ${Math.abs(audioMinusVideoSec)}s ${audioMinusVideoSec > 0 ? "after" : "before"} the video. Pad or trim the audio to the picture length.`,
     });
   }
   if (truePeakTooHigh) {
