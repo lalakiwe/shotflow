@@ -490,7 +490,9 @@ export async function renderProject(projectDir, opts = {}) {
     } else {
       videoPath = path.join(outDir, `final.${clipExt}`);
       const bgmPath = path.join(projectDir, "assets", "bgm.mp3");
-      const shouldNormalize = opts.normalizeLufs !== false;
+      // loudnorm emits NaN samples on pure digital silence, which makes the AAC encoder abort.
+      const hasAudibleAudio = fs.existsSync(bgmPath) || sceneTimings.some((t) => t.audioPath || t.scene.sfx);
+      const shouldNormalize = opts.normalizeLufs !== false && hasAudibleAudio;
       if (fs.existsSync(bgmPath)) {
         const vol = config.bgmVolume ?? 0.16;
         const audioFilter = shouldNormalize

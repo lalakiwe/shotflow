@@ -39,3 +39,21 @@ test("MP-5: scenes without ids render in order with the expected duration", REND
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("NF-2: a silent project (--no-tts, no SFX) renders reliably", RENDER, () => {
+  const dir = tmpDir("silent");
+  try {
+    writeProject(dir, { title: "Silent", look: "studio", size: "1:1" }, [
+      { layout: "hero", headline: "One", durationSec: 0.5 },
+      { layout: "cta", headline: "Two", durationSec: 0.5 },
+    ]);
+    for (let run = 1; run <= 5; run++) {
+      const res = runCli(["render", dir, "--no-tts"]);
+      assert.equal(res.status, 0, `run ${run}: ${res.stderr}`);
+    }
+    const { audio } = probe(path.join(dir, "out", "final.mp4"));
+    assert.ok(audio, "a silent AAC track is still written for player compatibility");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
