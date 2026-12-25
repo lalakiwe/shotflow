@@ -339,3 +339,88 @@ test("SE-4: --offline keeps a render off the network (no web fonts, no online TT
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("EN-2: Mode 1B frames reach the encoder losslessly (no JPEG step, no frame files) and stay close to the page", RENDER, async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { chromium } = await import("playwright-core");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { buildSceneHtml } = await import("../engine/renderer.mjs");
+  const { LOOKS, SIZES } = await import("../engine/presets.mjs");
+  const dir = tmpDir("lossless");
+  try {
+    const scene = { id: "s", layout: "code", headline: "Sharp text on a gradient", windowTitle: "term", codeLines: [{ text: "shotflow render ./launch --format mp4" }, { text: "Output: out/final.mp4 (1920x1080 @ 30fps)" }], durationSec: 1.5 };
+    writeProject(dir, { title: "Q", look: "midnight", size: "16:9" }, [scene]);
+    const res = runCli(["render", dir, "--no-tts", "--quiet", "--keep-temp"]);
+    assert.equal(res.status, 0, res.stderr);
+    const tmp = fs.readdirSync(path.join(dir, ".shotflow_build"), { recursive: true }).map(String);
+    assert.deepEqual(tmp.filter((f) => /\.(jpe?g|png)$/i.test(f)), [], "no frame image files are written to disk");
+
+    // Reference: the last frame's page, captured as PNG.
+    const html = await buildSceneHtml(scene, LOOKS.midnight, SIZES["16:9"], 44 / 30, 1.5, [], dir, { fps: 30, variation: null });
+    const browser = await chromium.launch({ headless: true, executablePath: findChrome() });
+    const ref = path.join(dir, "ref.png");
+    try {
+      const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+      await page.setContent(html, { waitUntil: "load" });
+      await page.screenshot({ path: ref, type: "png" });
+    } finally {
+      await browser.close();
+    }
+    const { spawnSync } = await import("node:child_process");
+    const probe = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-sseof", "-0.05", "-i", path.join(dir, "out", "final.mp4"), "-i", ref, "-frames:v", "1",
+      "-filter_complex", "[0:v]scale=in_range=tv:out_range=pc:in_color_matrix=bt709,format=gbrp[a];[1:v]format=gbrp[b];[a][b]ssim", "-f", "null", "-"], { encoding: "utf8" });
+    const log = probe.stderr;
+    const m = /SSIM .*All:([0-9.]+)/.exec(log);
+    assert.ok(m, `ssim output: ${log.slice(-300)}`);
+    if (process.env.SHOTFLOW_TEST_PRINT) console.log(`EN-2 ssim ${m[1]}`);
+    // JPEG frames (the previous path) score about 0.985 here; lossless frames are limited only by the H.264 encode.
+    assert.ok(Number(m[1]) >= 0.99, `final frame vs page SSIM ${m[1]}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("PF-2: frames are captured by several browser processes, in order, for any --workers value", RENDER, async () => {
+  const { spawnSync } = await import("node:child_process");
+  const dir = tmpDir("workers");
+  // Lowest per-frame PSNR (dB) between two videos; `shift` skips that many frames of the second one.
+  const minPsnr = (a, b, shift = 0) => {
+    const res = spawnSync("ffmpeg", ["-v", "error", "-i", a, "-i", b, "-lavfi", `[1:v]trim=start_frame=${shift},setpts=PTS-STARTPTS[b];[0:v][b]psnr=stats_file=-:shortest=1`, "-f", "null", "-"], { encoding: "utf8" });
+    assert.equal(res.status, 0, res.stderr);
+    const values = [...res.stdout.matchAll(/psnr_avg:(\S+)/g)].map((m) => (m[1] === "inf" ? Infinity : Number(m[1])));
+    assert.ok(values.length >= 40, `compared ${values.length} frames`);
+    return Math.min(...values);
+  };
+  const frameCount = (file) => Number(probe(file).video.nb_frames);
+  try {
+    writeProject(dir, { title: "W", look: "midnight", size: "1:1" }, [
+      { id: "a", layout: "hero", headline: "Frames in order", subhead: "one", durationSec: 0.7 }, // 21 frames: not a multiple of 2 or 3
+      { id: "b", layout: "bento", headline: "Second scene", cards: [{ title: "first", body: "one" }, { title: "second", body: "two" }, { title: "third", body: "three" }], durationSec: 0.8 },
+    ]);
+    const bad = runCli(["render", dir, "--no-tts", "--workers", "0"]);
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr, /--workers must be a whole number from 1 to 8/);
+    assert.ok(!fs.existsSync(path.join(dir, "out")), "a refused option starts no work");
+
+    const videos = {};
+    for (const n of [1, 3]) {
+      const res = runCli(["render", dir, "--no-tts", "--workers", String(n)]);
+      assert.equal(res.status, 0, res.stderr);
+      assert.match(res.stderr, new RegExp(`\\[render\\] capturing with ${n} browser process\\(es\\)`));
+      const clip = JSON.parse(fs.readFileSync(path.join(dir, "out", "render.json"), "utf8")).commands.find((c) => c.includes("image2pipe"));
+      assert.match(clip, /-threads 1 -f image2pipe/, "single-threaded PNG decode");
+      assert.match(clip, /-c:v libx264 .*-threads 4 /, "fixed encoder thread count");
+      videos[n] = path.join(dir, `w${n}.mp4`);
+      fs.copyFileSync(path.join(dir, "out", "final.mp4"), videos[n]);
+      assert.equal(frameCount(videos[n]), 45);
+    }
+    // Chrome's rasteriser is not bit-exact from run to run (a few pixels move by one level), so compare with a
+    // tolerance: measured 55 dB between worker counts, 24 dB when the frames are one position out of order.
+    const same = minPsnr(videos[1], videos[3]);
+    const shifted = minPsnr(videos[1], videos[3], 1);
+    assert.ok(shifted < 40, `the comparison notices a one-frame shift (${shifted} dB)`);
+    assert.ok(same >= 48, `every frame matches its counterpart (lowest ${same} dB)`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

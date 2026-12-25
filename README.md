@@ -45,6 +45,8 @@ cp bgm.wav ./my-launch/assets/bgm.wav        # optional music bed (bgm.mp3/.wav/
 node bin/shotflow.mjs render ./my-launch     # writes out/final.mp4, subtitles.srt, cover.png, render.json
 #    narration is cached in ./my-launch/.shotflow_cache/tts and reused until its text, voice or pace changes
 #    (--no-tts-cache to re-synthesize); only one render per project runs at a time
+#    frames are captured losslessly by 2 Chrome processes (about 2 GB of memory in total at 1080p);
+#    --workers 1 uses less memory and takes about 1.7x as long, --workers 3 or more is faster and uses more
 node bin/shotflow.mjs check ./my-launch/out/final.mp4 --contact-sheet ./my-launch/out/sheet.jpg
 
 # 4. Render a Mode 1C procedural Canvas video from a story spec ([{ "title", "narration" }, ...])

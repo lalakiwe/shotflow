@@ -113,26 +113,27 @@ test("NF-7: caption lines are balanced instead of leaving one- or two-word orpha
   }
 });
 
-test("NF-9: background jobs are capped at the pool size", async () => {
-  const { createSlotPool } = await import("../engine/pool.mjs");
-  const pool = createSlotPool(3);
-  let running = 0;
-  let peak = 0;
-  const jobs = [];
-  for (let i = 0; i < 12; i++) {
-    const { job } = await pool.start(async () => {
-      running++;
-      peak = Math.max(peak, running);
-      await new Promise((r) => setTimeout(r, 15));
-      running--;
-      if (i === 5) throw new Error("job 5 failed");
-      return i;
-    });
-    job.catch(() => {});
-    jobs.push(job);
+test("NF-9 / PF-2: the number of capture processes is bounded and a bad --workers value is refused", async () => {
+  const { captureLayout, MAX_CAPTURE_WORKERS } = await import("../engine/renderer.mjs");
+  const GB = 1024 ** 3;
+  const saved = process.env.SHOTFLOW_RENDER_WORKERS;
+  delete process.env.SHOTFLOW_RENDER_WORKERS;
+  try {
+    // Default: two processes on a machine with room for them, otherwise one. Never more without being asked.
+    for (const cpus of [1, 2, 3]) assert.deepEqual(captureLayout(undefined, cpus, 64 * GB), { browsers: 1 });
+    for (const cpus of [4, 8, 12, 64, 256]) assert.deepEqual(captureLayout(undefined, cpus, 64 * GB), { browsers: 2 });
+    assert.deepEqual(captureLayout(undefined, 12, 4 * GB), { browsers: 1 }, "little memory: one process");
+    assert.deepEqual(captureLayout(1, 12, 64 * GB), { browsers: 1 });
+    assert.deepEqual(captureLayout("3", 2, 2 * GB), { browsers: 3 }, "an explicit request wins");
+    assert.equal(captureLayout(MAX_CAPTURE_WORKERS).browsers, MAX_CAPTURE_WORKERS);
+    for (const bad of [0, -2, 1.5, "abc", MAX_CAPTURE_WORKERS + 1, 1000]) {
+      assert.throws(() => captureLayout(bad), /--workers must be a whole number from 1 to 8/, `refused: ${bad}`);
+    }
+    process.env.SHOTFLOW_RENDER_WORKERS = "3";
+    assert.deepEqual(captureLayout(undefined, 12, 64 * GB), { browsers: 3 }, "environment variable is the fallback");
+    assert.deepEqual(captureLayout(1, 12, 64 * GB), { browsers: 1 }, "the option beats the environment variable");
+  } finally {
+    if (saved === undefined) delete process.env.SHOTFLOW_RENDER_WORKERS;
+    else process.env.SHOTFLOW_RENDER_WORKERS = saved;
   }
-  const settled = await Promise.allSettled(jobs);
-  assert.equal(peak, 3, "never more than three jobs at once");
-  assert.equal(settled.filter((r) => r.status === "fulfilled").length, 11);
-  assert.equal(settled[5].reason.message, "job 5 failed", "a failed job still frees its slot and reports its error");
 });

@@ -1,13 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFile, execFileSync } from "node:child_process";
+import os from "node:os";
+import { execFileSync } from "node:child_process";
 import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { loadProject, resolveFps } from "./project.mjs";
 import { COLOR_VF, FASTSTART, h264Args, movieTimescaleArgs, muxDuration } from "./encode.mjs";
 import { buildAudioMaster, findBgm, loudnormFilter, measureLoudness, mixWithBgm } from "./audio.mjs";
 import { pickTextColor } from "./color.mjs";
-import { createSlotPool } from "./pool.mjs";
+import { createFrameGrabber, openFramePipe } from "./framepipe.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
 import { buildCaptionChunks, buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
 import {
@@ -39,6 +40,36 @@ function resolveReveal(elTime, currentSec) {
     translateY: Number(((1 - ease) * 28).toFixed(2)),
     scale: Number((0.96 + ease * 0.04).toFixed(4)),
   };
+}
+
+/** Most browser processes one render may start. */
+export const MAX_CAPTURE_WORKERS = 8;
+
+/**
+ * x264 threads for a scene clip. Fixed, so the same project encodes to the same frames on any machine
+ * and with any --workers value, and the encoder stays near 350 MB at 1080p (it took 630 MB with one
+ * thread per core on 12 cores). Four threads encode 1080p at about 100 fps, faster than frames arrive.
+ */
+const CLIP_ENCODER_THREADS = 4;
+
+/**
+ * How many browser processes capture frames in parallel, one page each. Pages of one browser share a
+ * compositor, so a second process helps where a second tab does not. Measured on a 12-core machine,
+ * 715 frames at 1920x1080, whole render: 1 process 38 s / 1.3 GB across all processes, 2 processes
+ * 23 s / 2.0 GB, 3 processes 18 s / 2.7 GB (the earlier single-page JPEG capture: 26 s / 1.6 GB).
+ * The default is 2 where there are at least 4 cores and 8 GB of memory, otherwise 1.
+ * `requested` is the --workers option; SHOTFLOW_RENDER_WORKERS is used when it is absent.
+ */
+export function captureLayout(requested, cpuCount = os.cpus().length, totalMemBytes = os.totalmem()) {
+  const raw = requested ?? process.env.SHOTFLOW_RENDER_WORKERS;
+  if (raw !== undefined && raw !== null && raw !== "") {
+    const asked = Number(raw);
+    if (!Number.isInteger(asked) || asked < 1 || asked > MAX_CAPTURE_WORKERS) {
+      throw new Error(`--workers must be a whole number from 1 to ${MAX_CAPTURE_WORKERS} (got '${raw}')`);
+    }
+    return { browsers: asked };
+  }
+  return { browsers: cpuCount >= 4 && totalMemBytes >= 8 * 1024 ** 3 ? 2 : 1 };
 }
 
 /** Pid recorded in a render lock file, or null when there is no lock or its process no longer exists. */
@@ -374,6 +405,7 @@ export async function renderProject(projectDir, opts = {}) {
   const look = LOOKS[config.look] || LOOKS.midnight;
   const fpsInfo = resolveFps(opts.fps, config.fps);
   const fps = fpsInfo.value;
+  const { browsers: browserCount } = captureLayout(opts.workers); // validated before any work starts
   const timescale = movieTimescaleArgs(fpsInfo.arg); // exact frame durations in every MP4/MOV this render writes
   // --offline: nothing in this render may reach the network (no Google Fonts stylesheet, no online TTS).
   const offline = Boolean(opts.offline);
@@ -389,21 +421,7 @@ export async function renderProject(projectDir, opts = {}) {
     commands.push(["ffmpeg", ...args].join(" "));
     execFileSync("ffmpeg", args, { env: ENV_WITH_PATH });
   };
-  // Scene clips are encoded in the background while the browser renders the next scene's frames.
-  const ffmpegAsync = (args) => {
-    commands.push(["ffmpeg", ...args].join(" "));
-    return new Promise((resolve, reject) => {
-      const child = execFile("ffmpeg", args, { env: ENV_WITH_PATH, maxBuffer: 8 * 1024 * 1024 }, (err, _stdout, stderr) => {
-        runningChildren.delete(child);
-        if (err) reject(new Error(`ffmpeg failed: ${String(stderr || err.message).trim().split(/\r?\n/).slice(-3).join(" | ")}`));
-        else resolve();
-      });
-      runningChildren.add(child);
-    });
-  };
-  const runningChildren = new Set();
-  const clipJobs = [];
-  const clipPool = createSlotPool(3); // at most three scene encodes at a time, however many scenes there are
+  let activePipe = null; // the scene encoder currently being fed, so an interrupt can stop it
   let succeeded = false;
 
   // One render per project at a time: two runs would share (and delete) each other's temp files.
@@ -421,7 +439,7 @@ export async function renderProject(projectDir, opts = {}) {
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
-    for (const child of runningChildren) child.kill("SIGKILL");
+    if (activePipe) activePipe.kill();
     if (partialPath) fs.rmSync(partialPath, { force: true });
     // Keep intermediates on request, and after a failure when SHOTFLOW_DEBUG=1, so the run can be inspected.
     if (keepTemp) log(`[debug] intermediate files kept in ${tmpDir}${succeeded ? "" : " (render did not finish)"}`);
@@ -467,31 +485,43 @@ export async function renderProject(projectDir, opts = {}) {
     const srtPath = path.join(outDir, "subtitles.srt");
     fs.writeFileSync(srtPath, buildSrt(sceneTimings), "utf8");
 
-    // 3. Render frames per scene via headless Chromium + check layout overflow
+    // 3. Render frames per scene in headless Chromium and stream them, losslessly, to one encoder per scene.
+    //    Frames are independent of each other (each is a pure function of the scene and its time), so
+    //    several pages capture in parallel; separate browser processes scale better than tabs of one browser.
     const { chromium } = await loadPlaywright();
-    const browser = await chromium.launch({
-      headless: true,
-      executablePath: opts.chromePath || undefined,
-    });
+    const launched = await Promise.allSettled(
+      Array.from({ length: browserCount }, () => chromium.launch({ headless: true, executablePath: opts.chromePath || undefined }))
+    );
+    const browsers = launched.filter((r) => r.status === "fulfilled").map((r) => r.value);
+    const failedLaunch = launched.find((r) => r.status === "rejected");
+    if (failedLaunch) {
+      // Do not leave the browsers that did start running.
+      await Promise.all(browsers.map((browser) => browser.close().catch(() => {})));
+      throw failedLaunch.reason;
+    }
 
     const overflowWarnings = [];
     const concatLines = [];
     const audioTracks = [];
     let frameCursor = 0;
     const coverPath = path.join(outDir, "cover.png");
-    const frameExt = transparent ? "png" : "jpg";
     const clipExt = outFormat === "mov" ? "mov" : "mp4";
     const fontAssets = loadCachedFontCss(googleFonts);
+    const waitForFonts = Boolean(fontAssets.inlineCss || fontAssets.headLinks);
     const projectVariation = readProjectVariation(projectDir);
     let roughScriptCache = null;
 
     try {
-      const page = await browser.newPage({ viewport: { width: sizeCfg.width, height: sizeCfg.height } });
+      const workers = await Promise.all(
+        browsers.map(async (browser) => {
+          const page = await browser.newPage({ viewport: { width: sizeCfg.width, height: sizeCfg.height } });
+          return { page, grab: transparent ? null : await createFrameGrabber(page) };
+        })
+      );
+      log(`[render] capturing with ${workers.length} browser process(es)`);
 
       for (let sIdx = 0; sIdx < sceneTimings.length; sIdx++) {
         const { scene, durationSec, totalFrames, cues, audioPath } = sceneTimings[sIdx];
-        const framesDir = path.join(tmpDir, `frames_${scene.id}`);
-        fs.mkdirSync(framesDir, { recursive: true });
         log(`[render] scene ${sIdx + 1}/${sceneTimings.length} ${scene.id}: ${totalFrames} frames`);
 
         if (scene.sketch && roughScriptCache === null) {
@@ -509,10 +539,12 @@ export async function renderProject(projectDir, opts = {}) {
           }),
           featureMediaTag: resolveFeatureMediaTag(scene, projectDir),
         };
+        const sceneNeedsFonts = waitForFonts || Boolean(scene.formula);
+        const coverTargetFrame = opts.t0Cover ? 0 : Math.min(totalFrames - 1, Math.round(fps * 0.8));
 
-        for (let f = 0; f < totalFrames; f++) {
-          const currentSec = f / fps;
-          const html = await buildSceneHtml(scene, look, sizeCfg, currentSec, durationSec, cues, projectDir, {
+        // One frame: build the page for time f/fps, load it, capture it as PNG.
+        const captureFrame = async (worker, f) => {
+          const html = await buildSceneHtml(scene, look, sizeCfg, f / fps, durationSec, cues, projectDir, {
             transparent,
             fps,
             captions: config.captions,
@@ -520,28 +552,39 @@ export async function renderProject(projectDir, opts = {}) {
             variation: projectVariation,
             assetCache,
           });
-          await page.setContent(html, { waitUntil: "load" });
-
+          await worker.page.setContent(html, { waitUntil: "load" });
+          // Web fonts load after the load event; without this a frame can be captured in the fallback font.
+          if (sceneNeedsFonts) await worker.page.evaluate(() => document.fonts.ready.then(() => true));
           if (f === totalFrames - 1) {
-            const overflow = await page.evaluate(() => {
+            const overflow = await worker.page.evaluate(() => {
               const stage = document.querySelector(".stage");
               return stage ? stage.scrollHeight > stage.clientHeight + 2 || stage.scrollWidth > stage.clientWidth + 2 : false;
             });
             if (overflow) overflowWarnings.push(`${scene.id}: content overflowed safe stage bounds`);
           }
-
-          const framePath = path.join(framesDir, `f_${String(f).padStart(5, "0")}.${frameExt}`);
-          if (transparent) {
-            await page.screenshot({ path: framePath, type: "png", omitBackground: true });
-          } else {
-            await page.screenshot({ path: framePath, type: "jpeg", quality: 92 });
-          }
-
-          const coverTargetFrame = opts.t0Cover ? 0 : Math.min(totalFrames - 1, Math.round(fps * 0.8));
           if (sIdx === 0 && f === coverTargetFrame) {
-            await page.screenshot({ path: coverPath, type: "png", omitBackground: transparent });
+            await worker.page.screenshot({ path: coverPath, type: "png", omitBackground: transparent });
           }
+          return transparent ? worker.page.screenshot({ type: "png", omitBackground: true }) : worker.grab();
+        };
+
+        const clipPath = path.join(tmpDir, `${scene.id}.${clipExt}`);
+        const videoCodec = transparent
+          ? ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"]
+          : ["-vf", COLOR_VF, ...h264Args({ fps }), "-threads", String(CLIP_ENCODER_THREADS)];
+        // One decoder thread: frame-threaded PNG decoding held about 80 MB more and decoding is not the bottleneck.
+        const clipArgs = ["-y", "-v", "error", "-threads", "1", "-f", "image2pipe", "-vcodec", "png", "-framerate", fpsInfo.arg, "-i", "-", ...videoCodec, ...timescale, "-an", clipPath];
+        commands.push(["ffmpeg", ...clipArgs].join(" "));
+        activePipe = openFramePipe(clipArgs);
+        // Batches keep the frames in order and bound memory to one PNG per page.
+        for (let f = 0; f < totalFrames; f += workers.length) {
+          const batch = await Promise.all(
+            workers.slice(0, Math.min(workers.length, totalFrames - f)).map((worker, i) => captureFrame(worker, f + i))
+          );
+          for (const png of batch) await activePipe.write(png);
         }
+        await activePipe.close();
+        activePipe = null;
 
         // Scene clips are video-only. All audio is placed on one master track at the exact
         // frame-derived scene start, so nothing accumulates at cuts (AAC priming/padding per clip did).
@@ -554,23 +597,11 @@ export async function renderProject(projectDir, opts = {}) {
           }
         }
         frameCursor += totalFrames;
-
-        const clipPath = path.join(tmpDir, `${scene.id}.${clipExt}`);
-        const videoCodec =
-          transparent
-            ? ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"]
-            : ["-vf", COLOR_VF, ...h264Args({ fps })];
-        const clipArgs = ["-y", "-v", "error", "-framerate", fpsInfo.arg, "-i", path.join(framesDir, `f_%05d.${frameExt}`), ...videoCodec, ...timescale, "-an", clipPath];
-        const { job: clipJob } = await clipPool.start(() => ffmpegAsync(clipArgs));
-        clipJob.catch(() => {}); // surfaced by Promise.all below
-        clipJobs.push(clipJob);
         concatLines.push(`file '${clipPath.replaceAll("'", "'\\''")}'`);
       }
     } finally {
-      await browser.close();
+      await Promise.all(browsers.map((browser) => browser.close().catch(() => {})));
     }
-
-    await Promise.all(clipJobs);
 
     // 4. Concat all scenes
     const concatFile = path.join(tmpDir, "concat.txt");
