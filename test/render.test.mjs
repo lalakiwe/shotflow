@@ -250,3 +250,21 @@ test("NF-5: the frame rate stays exact when the total length is not a round numb
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("EN-3: GIF export keeps a 720 px long edge by default and accepts --gif-width / --gif-fps", RENDER, () => {
+  const dir = tmpDir("gif");
+  try {
+    writeProject(dir, { title: "Gif", look: "studio", size: "9:16" }, [{ layout: "hero", headline: "gif", durationSec: 0.6 }]);
+    let res = runCli(["render", dir, "--format", "gif", "--quiet"]);
+    assert.equal(res.status, 0, res.stderr);
+    let gif = probe(path.join(dir, "out", "final.gif")).video;
+    assert.deepEqual([gif.width, gif.height], [406, 720], "portrait GIF: 720 px long edge");
+    res = runCli(["render", dir, "--format", "gif", "--quiet", "--gif-width", "270", "--gif-fps", "10"]);
+    assert.equal(res.status, 0, res.stderr);
+    gif = probe(path.join(dir, "out", "final.gif")).video;
+    assert.deepEqual([gif.width, gif.height], [270, 480]);
+    assert.equal(Number(gif.nb_frames), 6, "0.6 s at 10 fps");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

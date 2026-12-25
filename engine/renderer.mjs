@@ -529,6 +529,11 @@ export async function renderProject(projectDir, opts = {}) {
     let audioSummary = null;
     if (outFormat === "gif") {
       videoPath = path.join(outDir, "final.gif");
+      // Default: 15 fps and a 720 px long edge (portrait GIFs used to come out 720 px wide and 1280 px tall).
+      const gifFps = Math.min(fps, Number(opts.gifFps) > 0 ? Number(opts.gifFps) : 15);
+      const portrait = sizeCfg.height > sizeCfg.width;
+      const gifWidth = Number(opts.gifWidth) > 0 ? Math.round(Number(opts.gifWidth)) : null;
+      const gifScale = gifWidth ? `${gifWidth}:-2` : portrait ? "-2:720" : "720:-2";
       execFileSync(
         "ffmpeg",
         [
@@ -538,7 +543,7 @@ export async function renderProject(projectDir, opts = {}) {
           "-i",
           mergedPath,
           "-vf",
-          `fps=${Math.min(15, fps)},scale=720:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`,
+          `fps=${gifFps},scale=${gifScale}:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse`,
           videoPath,
         ],
         { env: ENV_WITH_PATH }
