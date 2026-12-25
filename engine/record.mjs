@@ -2,6 +2,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
+import { FASTSTART, colorVf, h264Args } from "./encode.mjs";
+
+/** Transcodes Playwright's VP8 WebM capture to the shared 30 fps H.264 delivery profile. */
+export function transcodeRecording(webmPath, mp4Path) {
+  execFileSync(
+    "ffmpeg",
+    ["-y", "-v", "error", "-i", webmPath, "-vf", colorVf("fps=30"), ...h264Args({ fps: 30 }), "-an", ...FASTSTART, mp4Path],
+    { env: ENV_WITH_PATH }
+  );
+  return mp4Path;
+}
 
 /**
  * Records a live web app walkthrough with an animated cursor overlay via Playwright,
@@ -98,11 +109,7 @@ export async function recordSite(url, outDir, opts = {}) {
     }
 
     const mp4Path = path.join(outDir, "recording.mp4");
-    execFileSync(
-      "ffmpeg",
-      ["-y", "-v", "error", "-i", webmPath, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30", mp4Path],
-      { env: ENV_WITH_PATH }
-    );
+    transcodeRecording(webmPath, mp4Path);
     return { url, mp4Path, width, height };
   } finally {
     fs.rmSync(rawDir, { recursive: true, force: true });

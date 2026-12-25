@@ -15,6 +15,7 @@ import { buildSceneHtml } from "./renderer.mjs";
 import { STYLE_KITS } from "./styles/index.mjs";
 import { synthesizeSceneAudio } from "./tts.mjs";
 import { writeMusicWav } from "./music.mjs";
+import { COLOR_VF, FASTSTART, h264Args } from "./encode.mjs";
 
 const ENV_WITH_PATH = {
   ...process.env,
@@ -262,7 +263,7 @@ export async function exportArtworkTrio(htmlPath, outDir, opts = {}) {
 
     execFileSync(
       "ffmpeg",
-      ["-y", "-v", "error", "-framerate", String(fps), "-i", path.join(framesDir, "f_%05d.png"), "-c:v", "libx264", "-pix_fmt", "yuv420p", timelapsePath],
+      ["-y", "-v", "error", "-framerate", String(fps), "-i", path.join(framesDir, "f_%05d.png"), "-vf", COLOR_VF, ...h264Args({ fps }), ...FASTSTART, timelapsePath],
       { env: ENV_WITH_PATH }
     );
   } finally {
@@ -1433,7 +1434,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
       "-i", bgmPath,
       "-filter_complex", "[2:a]volume=0.22[bgm];[1:a][bgm]amix=inputs=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[aout]",
       "-map", "0:v", "-map", "[aout]",
-      "-c:v", "libx264", "-profile:v", "main", "-pix_fmt", "yuv420p", "-g", String(fps),
+      "-vf", COLOR_VF, ...h264Args({ fps }),
       "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
       "-movflags", "+faststart", "-shortest", finalMp4
     ], { env: ENV_WITH_PATH, stdio: ["pipe", "inherit", "inherit"] });

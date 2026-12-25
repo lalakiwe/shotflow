@@ -93,3 +93,62 @@ export function writeProject(dir, video, scenes) {
   fs.writeFileSync(path.join(dir, "video.json"), JSON.stringify(video));
   fs.writeFileSync(path.join(dir, "scenes.json"), JSON.stringify(scenes));
 }
+
+/** True when the moov atom precedes mdat (progressive download friendly). */
+export function isFaststart(file) {
+  const fd = fs.openSync(file, "r");
+  try {
+    const size = fs.fstatSync(fd).size;
+    const head = Buffer.alloc(16);
+    const order = [];
+    let pos = 0;
+    while (pos + 8 <= size) {
+      fs.readSync(fd, head, 0, 16, pos);
+      let atomSize = head.readUInt32BE(0);
+      const type = head.toString("latin1", 4, 8);
+      if (atomSize === 1) atomSize = Number(head.readBigUInt64BE(8));
+      order.push(type);
+      if (atomSize === 0) break;
+      pos += atomSize;
+    }
+    return order.includes("moov") && order.includes("mdat") && order.indexOf("moov") < order.indexOf("mdat");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * Stored luma percentiles across all frames (signalstats): lowest 10th percentile and highest 90th percentile.
+ * Percentiles are used instead of absolute min/max because encoder ringing overshoots at sharp edges.
+ */
+export function lumaRange(file) {
+  const run = (key) => {
+    const out = execFileSync(
+      "ffmpeg",
+      ["-v", "error", "-i", file, "-an", "-vf", `signalstats,metadata=print:key=lavfi.signalstats.${key}:file=-`, "-f", "null", "-"],
+      { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }
+    );
+    return [...out.matchAll(new RegExp(`${key}=(\\d+)`, "g"))].map((m) => Number(m[1]));
+  };
+  return { low: Math.min(...run("YLOW")), high: Math.max(...run("YHIGH")) };
+}
+
+/** Asserts the delivery profile every ShotFlow MP4 should have. */
+export function assertDeliveryProfile(assert, file, { fps, label = path.basename(file) } = {}) {
+  const { video } = probe(file);
+  assert.equal(video.codec_name, "h264", `${label}: codec`);
+  assert.equal(video.pix_fmt, "yuv420p", `${label}: pix_fmt`);
+  assert.equal(video.color_range, "tv", `${label}: color_range`);
+  assert.equal(video.color_space, "bt709", `${label}: color_space`);
+  assert.equal(video.color_primaries, "bt709", `${label}: color_primaries`);
+  assert.equal(video.color_transfer, "bt709", `${label}: color_transfer`);
+  assert.ok(isFaststart(file), `${label}: moov should precede mdat`);
+  const keys = keyframeTimes(file);
+  const end = Number(video.duration) + Number(video.start_time || 0);
+  const gaps = keys.map((t, i) => (i + 1 < keys.length ? keys[i + 1] : end) - t);
+  assert.ok(Math.max(...gaps) <= 2.05, `${label}: keyframe interval ${Math.max(...gaps).toFixed(2)}s exceeds 2s`);
+  const luma = lumaRange(file);
+  assert.ok(luma.low >= 15 && luma.high <= 236, `${label}: stored luma p10..p90 ${luma.low}..${luma.high} is outside limited range 16..235`);
+  if (fps) assert.equal(video.avg_frame_rate, fps, `${label}: frame rate`);
+  return video;
+}

@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { findChrome, loadPlaywright } from "./env.mjs";
 import { SIZES } from "./presets.mjs";
+import { COLOR_VF, h264Args } from "./encode.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SEGMENT_SWIFT = path.resolve(__dirname, "../scripts/segment_plates.swift");
@@ -1145,10 +1146,9 @@ export async function renderParallaxProject(projectDir, options = {}) {
       ffArgs.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100");
     }
     ffArgs.push(
-      "-c:v", "libx264",
-      "-pix_fmt", "yuv420p",
+      "-vf", COLOR_VF,
+      ...h264Args({ fps }),
       "-r", String(fps),
-      "-bf", "0",
       ...(hasAudio ? ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] : []),
       "-c:a", "aac", "-b:a", "192k",
       "-shortest",

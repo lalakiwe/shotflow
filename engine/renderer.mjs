@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { loadProject } from "./project.mjs";
+import { COLOR_VF, FASTSTART, h264Args } from "./encode.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
 import { buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
 import {
@@ -447,7 +448,7 @@ export async function renderProject(projectDir, opts = {}) {
         const videoCodec =
           transparent && outFormat === "mov"
             ? ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"]
-            : ["-c:v", "libx264", "-pix_fmt", "yuv420p"];
+            : ["-vf", COLOR_VF, ...h264Args({ fps })];
 
         if (sceneAudio) {
           ffArgs.push("-i", sceneAudio, ...videoCodec, "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-af", "apad", "-shortest", clipPath);
@@ -559,7 +560,7 @@ export async function renderProject(projectDir, opts = {}) {
           { env: ENV_WITH_PATH }
         );
       } else {
-        fs.copyFileSync(mergedPath, videoPath);
+        execFileSync("ffmpeg", ["-y", "-v", "error", "-i", mergedPath, "-c", "copy", ...FASTSTART, videoPath], { env: ENV_WITH_PATH });
       }
     }
 
