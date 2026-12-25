@@ -496,3 +496,23 @@ test("T3-7-4: the zh-TW starter's trigger words occur in its narration, and a tr
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T7B-7-2 / FU-6-11: a render reports scene content that reaches the caption area", RENDER, async () => {
+  const dir = tmpDir("captionclash");
+  try {
+    const card = (n) => ({ title: `Card ${n}`, body: "Body text for this card" });
+    writeProject(dir, { title: "C", look: "studio", size: "9:16", captions: "bold" }, [
+      { id: "crowded", layout: "bento", headline: "Six cards and a caption", cards: [1, 2, 3, 4, 5, 6].map(card), narration: "Captions follow the narration line by line, on every scene.", durationSec: 2 },
+      { id: "roomy", layout: "bento", headline: "Two cards", cards: [1, 2].map(card), narration: "There is room under these two cards.", durationSec: 2 },
+      { id: "nocaption", layout: "bento", headline: "Six cards, no narration", cards: [1, 2, 3, 4, 5, 6].map(card), durationSec: 1 },
+    ]);
+    const res = runCli(["render", dir, "--no-tts", "--quiet"]);
+    assert.equal(res.status, 0, res.stderr);
+    const layout = JSON.parse(fs.readFileSync(path.join(dir, "out", "render.json"), "utf8")).warnings.layout;
+    assert.equal(layout.length, 1, JSON.stringify(layout));
+    assert.match(layout[0], /^crowded: content reaches the caption area \(content ends at y=\d+, captions start at y=\d+\)/);
+    assert.match(res.stderr + res.stdout, /Layout warnings \(1\)/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

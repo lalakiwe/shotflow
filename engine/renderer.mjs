@@ -42,6 +42,9 @@ function resolveReveal(elTime, currentSec) {
   };
 }
 
+/** Free space, in pixels, that must stay between scene content and the caption band. */
+const CAPTION_CLEARANCE_PX = 12;
+
 /** Most browser processes one render may start. */
 export const MAX_CAPTURE_WORKERS = 8;
 
@@ -558,6 +561,10 @@ export async function renderProject(projectDir, opts = {}) {
           }),
           featureMediaTag: resolveFeatureMediaTag(scene, projectDir),
         };
+        const captionTexts =
+          ["bold", "subtle"].includes(config.captions) && !transparent && scene.narration
+            ? buildCaptionChunks(scene.narration, cues, durationSec).map((chunk) => chunk.text)
+            : [];
         const sceneNeedsFonts = waitForFonts || Boolean(scene.formula);
         const coverTargetFrame = opts.t0Cover ? 0 : Math.min(totalFrames - 1, Math.round(fps * 0.8));
 
@@ -580,6 +587,40 @@ export async function renderProject(projectDir, opts = {}) {
               return stage ? stage.scrollHeight > stage.clientHeight + 2 || stage.scrollWidth > stage.clientWidth + 2 : false;
             });
             if (overflow) overflowWarnings.push(`${scene.id}: content overflowed safe stage bounds`);
+            // Captions sit in a band at the bottom: with everything revealed, nothing may reach into it.
+            if (captionTexts.length > 0) {
+              const clash = await worker.page.evaluate(
+                ({ texts, mode }) => {
+                  const stage = document.querySelector(".stage");
+                  if (!stage) return null;
+                  const probe = document.createElement("div");
+                  probe.className = `sf-caption ${mode}`;
+                  probe.style.visibility = "hidden";
+                  const span = document.createElement("span");
+                  probe.appendChild(span);
+                  document.body.appendChild(probe);
+                  let captionTop = Infinity;
+                  for (const text of texts) {
+                    span.textContent = text;
+                    captionTop = Math.min(captionTop, span.getBoundingClientRect().top);
+                  }
+                  probe.remove();
+                  let contentBottom = -Infinity;
+                  for (const el of stage.querySelectorAll("h1, h2, p, li, img, .badge, .bento-card, .terminal, .cta-pill, .formula-box, .icon-badge")) {
+                    const box = el.getBoundingClientRect();
+                    if (box.width > 0 && box.height > 0) contentBottom = Math.max(contentBottom, box.bottom);
+                  }
+                  return { captionTop: Math.round(captionTop), contentBottom: Math.round(contentBottom) };
+                },
+                { texts: captionTexts, mode: config.captions }
+              );
+              if (clash && clash.contentBottom > clash.captionTop - CAPTION_CLEARANCE_PX) {
+                overflowWarnings.push(
+                  `${scene.id}: content reaches the caption area (content ends at y=${clash.contentBottom}, captions start at y=${clash.captionTop}); ` +
+                    "remove an item, shorten the text, or split the scene"
+                );
+              }
+            }
           }
           if (sIdx === 0 && f === coverTargetFrame) {
             await worker.page.screenshot({ path: coverPath, type: "png", omitBackground: transparent });
