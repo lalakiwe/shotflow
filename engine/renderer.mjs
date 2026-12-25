@@ -5,6 +5,7 @@ import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { loadProject } from "./project.mjs";
 import { COLOR_VF, FASTSTART, h264Args } from "./encode.mjs";
+import { buildAudioMaster } from "./audio.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
 import { buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
 import {
@@ -347,6 +348,8 @@ export async function renderProject(projectDir, opts = {}) {
 
     const overflowWarnings = [];
     const concatLines = [];
+    const audioTracks = [];
+    let frameCursor = 0;
     const coverPath = path.join(outDir, "cover.png");
     const frameExt = transparent ? "png" : "jpg";
     const clipExt = transparent && outFormat === "mov" ? "mov" : "mp4";
@@ -409,53 +412,28 @@ export async function renderProject(projectDir, opts = {}) {
           }
         }
 
-        // Optional procedural transition SFX at scene start
-        let sceneAudio = audioPath;
-        if (scene.sfx && outFormat !== "gif") {
-          const sfxPath = generateProceduralSfx(scene.sfx, path.join(tmpDir, `sfx_${scene.id}.mp3`));
-          if (sceneAudio) {
-            const mixed = path.join(tmpDir, `mixed_${scene.id}.mp3`);
-            execFileSync(
-              "ffmpeg",
-              [
-                "-y",
-                "-v",
-                "error",
-                "-i",
-                sceneAudio,
-                "-i",
-                sfxPath,
-                "-filter_complex",
-                "[0:a][1:a]amix=inputs=2:duration=first:normalize=0[aout]",
-                "-map",
-                "[aout]",
-                "-c:a",
-                "libmp3lame",
-                "-b:a",
-                "192k",
-                mixed,
-              ],
-              { env: ENV_WITH_PATH }
-            );
-            sceneAudio = mixed;
-          } else {
-            sceneAudio = sfxPath;
+        // Scene clips are video-only. All audio is placed on one master track at the exact
+        // frame-derived scene start, so nothing accumulates at cuts (AAC priming/padding per clip did).
+        const sceneStartSec = frameCursor / fps;
+        if (outFormat !== "gif") {
+          if (audioPath) audioTracks.push({ path: audioPath, startSec: sceneStartSec });
+          if (scene.sfx) {
+            const sfxPath = generateProceduralSfx(scene.sfx, path.join(tmpDir, `sfx_${scene.id}.mp3`));
+            audioTracks.push({ path: sfxPath, startSec: sceneStartSec });
           }
         }
+        frameCursor += totalFrames;
 
         const clipPath = path.join(tmpDir, `${scene.id}.${clipExt}`);
-        const ffArgs = ["-y", "-v", "error", "-framerate", String(fps), "-i", path.join(framesDir, `f_%05d.${frameExt}`)];
         const videoCodec =
           transparent && outFormat === "mov"
             ? ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"]
             : ["-vf", COLOR_VF, ...h264Args({ fps })];
-
-        if (sceneAudio) {
-          ffArgs.push("-i", sceneAudio, ...videoCodec, "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-af", "apad", "-shortest", clipPath);
-        } else {
-          ffArgs.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", ...videoCodec, "-c:a", "aac", "-b:a", "192k", "-shortest", clipPath);
-        }
-        execFileSync("ffmpeg", ffArgs, { env: ENV_WITH_PATH });
+        execFileSync(
+          "ffmpeg",
+          ["-y", "-v", "error", "-framerate", String(fps), "-i", path.join(framesDir, `f_%05d.${frameExt}`), ...videoCodec, "-an", clipPath],
+          { env: ENV_WITH_PATH }
+        );
         concatLines.push(`file '${clipPath.replaceAll("'", "'\\''")}'`);
       }
     } finally {
@@ -471,6 +449,7 @@ export async function renderProject(projectDir, opts = {}) {
     });
 
     // 5. Final export (MP4 / Transparent MOV / High-quality GIF)
+    const totalSec = frameCursor / fps;
     let videoPath;
     if (outFormat === "gif") {
       videoPath = path.join(outDir, "final.gif");
@@ -490,78 +469,38 @@ export async function renderProject(projectDir, opts = {}) {
       );
     } else {
       videoPath = path.join(outDir, `final.${clipExt}`);
+      const masterPath = path.join(tmpDir, "audio_master.wav");
+      buildAudioMaster(audioTracks, totalSec, masterPath);
+
       const bgmPath = path.join(projectDir, "assets", "bgm.mp3");
+      const hasBgm = fs.existsSync(bgmPath);
       // loudnorm emits NaN samples on pure digital silence, which makes the AAC encoder abort.
-      const hasAudibleAudio = fs.existsSync(bgmPath) || sceneTimings.some((t) => t.audioPath || t.scene.sfx);
+      const hasAudibleAudio = hasBgm || audioTracks.length > 0;
       const shouldNormalize = opts.normalizeLufs !== false && hasAudibleAudio;
-      if (fs.existsSync(bgmPath)) {
+      const loudnorm = "loudnorm=I=-14:TP=-1.5:LRA=11";
+
+      const ffArgs = ["-y", "-v", "error", "-i", mergedPath, "-i", masterPath];
+      if (hasBgm) {
         const vol = config.bgmVolume ?? 0.16;
-        const audioFilter = shouldNormalize
-          ? `[1:a]volume=${vol}[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`
-          : `[1:a]volume=${vol}[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]`;
-        const audioRateArgs = shouldNormalize ? ["-ar", "44100", "-ac", "2"] : [];
-        execFileSync(
-          "ffmpeg",
-          [
-            "-y",
-            "-v",
-            "error",
-            "-i",
-            mergedPath,
-            "-stream_loop",
-            "-1",
-            "-i",
-            bgmPath,
-            "-filter_complex",
-            audioFilter,
-            "-map",
-            "0:v",
-            "-map",
-            "[aout]",
-            "-c:v",
-            "copy",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            ...audioRateArgs,
-            "-movflags",
-            "+faststart",
-            "-shortest",
-            videoPath,
-          ],
-          { env: ENV_WITH_PATH }
-        );
-      } else if (shouldNormalize) {
-        execFileSync(
-          "ffmpeg",
-          [
-            "-y",
-            "-v",
-            "error",
-            "-i",
-            mergedPath,
-            "-c:v",
-            "copy",
-            "-af",
-            "loudnorm=I=-14:TP=-1.5:LRA=11",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-ar",
-            "44100",
-            "-ac",
-            "2",
-            "-movflags",
-            "+faststart",
-            videoPath,
-          ],
-          { env: ENV_WITH_PATH }
+        ffArgs.push(
+          "-stream_loop",
+          "-1",
+          "-i",
+          bgmPath,
+          "-filter_complex",
+          `[2:a]volume=${vol}[bgm];[1:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0${shouldNormalize ? `,${loudnorm}` : ""}[aout]`,
+          "-map",
+          "0:v",
+          "-map",
+          "[aout]"
         );
       } else {
-        execFileSync("ffmpeg", ["-y", "-v", "error", "-i", mergedPath, "-c", "copy", ...FASTSTART, videoPath], { env: ENV_WITH_PATH });
+        ffArgs.push("-map", "0:v", "-map", "1:a");
+        if (shouldNormalize) ffArgs.push("-af", loudnorm);
       }
+      // The master is exactly as long as the picture; -t guards against encoder padding.
+      ffArgs.push("-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-t", totalSec.toFixed(6), ...FASTSTART, videoPath);
+      execFileSync("ffmpeg", ffArgs, { env: ENV_WITH_PATH });
     }
 
     return { videoPath, srtPath, coverPath, overflowWarnings: [...overflowWarnings, ...budgetWarnings], budgetWarnings };

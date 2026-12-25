@@ -103,3 +103,39 @@ test("NF-2: a silent project (--no-tts, no SFX) renders reliably", RENDER, () =>
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("MP-1: Mode 1B audio stays locked to the picture across cuts", RENDER, async () => {
+  const { audioOnsets, frameTimes, keyframeTimes } = await import("./helpers.mjs");
+  const dir = tmpDir("sync1b");
+  try {
+    const scenes = Array.from({ length: 8 }, (_, i) => ({
+      id: `s${i + 1}`, layout: i % 2 ? "cta" : "hero", headline: `Scene ${i + 1}`, sfx: "pop", durationSec: 0.7,
+    }));
+    writeProject(dir, { title: "Sync", look: "studio", size: "1:1" }, scenes);
+    const res = runCli(["render", dir, "--no-tts"]);
+    assert.equal(res.status, 0, res.stderr);
+    const file = path.join(dir, "out", "final.mp4");
+    const { video, audio } = probe(file);
+    const frame = 1 / 30;
+
+    // Scene starts are keyframes at k * 0.7 s (21 frames each); every pop must start within one frame of its cut.
+    const times = frameTimes(file);
+    const cuts = scenes.map((_, i) => times[i * 21]);
+    const onsets = audioOnsets(file, 0.004, 0.4);
+    assert.equal(onsets.length, scenes.length, `expected ${scenes.length} SFX onsets, got ${onsets.length}`);
+    onsets.forEach((t, i) => {
+      assert.ok(Math.abs(t - cuts[i]) < frame, `cut ${i + 1}: audio onset ${t.toFixed(4)} vs video ${cuts[i].toFixed(4)}`);
+    });
+    assert.ok(keyframeTimes(file).length >= scenes.length);
+
+    // Constant frame interval and matching stream ends.
+    for (let i = 1; i < times.length; i++) {
+      assert.ok(Math.abs(times[i] - times[i - 1] - frame) < 0.002, `frame ${i} interval ${(times[i] - times[i - 1]).toFixed(4)}`);
+    }
+    const vEnd = Number(video.start_time) + Number(video.duration);
+    const aEnd = Number(audio.start_time) + Number(audio.duration);
+    assert.ok(Math.abs(aEnd - vEnd) < frame, `audio ends ${((aEnd - vEnd) * 1000).toFixed(1)} ms from video end`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
