@@ -94,20 +94,111 @@ export function findTriggerTime(triggerWord, cues, narration, durationSec, fallb
   return Number((durationSec * fallbackRatio).toFixed(3));
 }
 
+/** Second voice to try when the first fails. Never crosses languages: a wrong-language voice garbles or drops the text. */
 function fallbackVoiceFor(voice) {
   const v = String(voice || "");
-  if (v.toLowerCase().startsWith("zh")) {
-    return v === "zh-TW-HsiaoYuNeural" ? "zh-TW-HsiaoChenNeural" : "zh-TW-HsiaoYuNeural";
+  const lang = v.slice(0, 2).toLowerCase();
+  if (lang === "zh") return v === "zh-TW-HsiaoYuNeural" ? "zh-TW-HsiaoChenNeural" : "zh-TW-HsiaoYuNeural";
+  if (lang === "en") return v === "en-US-GuyNeural" ? "en-US-AndrewNeural" : "en-US-GuyNeural";
+  return null;
+}
+
+/** Language of a narration string, from its script: "ja", "ko", "zh", or "en" for everything else. */
+export function detectLang(text = "") {
+  if (/[\u3040-\u30ff]/.test(text)) return "ja";
+  if (/[\uac00-\ud7af]/.test(text)) return "ko";
+  if (/[\u4e00-\u9fff]/.test(text)) return "zh";
+  return "en";
+}
+
+const DEFAULT_VOICES = {
+  en: "en-US-AndrewNeural",
+  zh: "zh-TW-HsiaoChenNeural",
+  ja: "ja-JP-NanamiNeural",
+  ko: "ko-KR-SunHiNeural",
+};
+
+/** Default neural voice for a narration string when the caller did not choose one. */
+export function defaultVoiceFor(text = "") {
+  return DEFAULT_VOICES[detectLang(text)];
+}
+
+const SAY_PREFERRED = {
+  en: ["Samantha", "Alex", "Ava", "Allison", "Daniel", "Karen", "Moira"],
+  zh: ["Meijia", "Tingting", "Sinji"],
+  ja: ["Kyoko", "Otoya"],
+  ko: ["Yuna"],
+  fr: ["Thomas", "Amelie"],
+  de: ["Anna"],
+  es: ["Monica", "Paulina"],
+  it: ["Alice"],
+  pt: ["Luciana", "Joana"],
+};
+const SAY_NOVELTY = new Set([
+  "Albert", "Bad News", "Bahh", "Bells", "Boing", "Bubbles", "Cellos", "Good News", "Jester", "Organ",
+  "Superstar", "Trinoids", "Whisper", "Wobble", "Zarvox", "Fred", "Junior", "Kathy", "Ralph",
+]);
+
+let sayVoiceCache = null;
+
+/** Installed macOS voices as `{ name, locale }` (locale like "en_US"). Empty off macOS. */
+export function listSayVoices() {
+  if (sayVoiceCache) return sayVoiceCache;
+  sayVoiceCache = [];
+  if (process.platform !== "darwin" || !which("say")) return sayVoiceCache;
+  try {
+    const out = execFileSync("say", ["-v", "?"], { encoding: "utf8", env: ENV_WITH_PATH });
+    for (const line of out.split(/\r?\n/)) {
+      const m = line.match(/^(.+?)\s{2,}([a-z]{2,3}_[A-Za-z0-9]+)\s+#/);
+      if (m) sayVoiceCache.push({ name: m[1].replace(/\s*\(.*\)$/, "").trim(), locale: m[2] });
+    }
+  } catch {
+    // leave the list empty
   }
-  return v === "en-US-GuyNeural" ? "en-US-AndrewNeural" : "en-US-GuyNeural";
+  return sayVoiceCache;
+}
+
+/**
+ * Picks an installed macOS voice for a neural voice id or locale such as "ja-JP-NanamiNeural".
+ * Returns null when no voice for that language is installed.
+ */
+export function pickSayVoice(voiceOrLocale, voices = listSayVoices()) {
+  const parts = String(voiceOrLocale || "en-US").split("-");
+  const lang = parts[0].toLowerCase();
+  const locale = parts[1] ? `${lang}_${parts[1].toUpperCase()}` : null;
+  const sameLang = voices.filter((v) => v.locale.toLowerCase().startsWith(`${lang}_`) && !SAY_NOVELTY.has(v.name));
+  if (sameLang.length === 0) return null;
+  const preferred = SAY_PREFERRED[lang] || [];
+  const byName = (list) => preferred.map((n) => list.find((v) => v.name === n)).find(Boolean);
+  const sameLocale = locale ? sameLang.filter((v) => v.locale === locale) : [];
+  return (byName(sameLocale) || byName(sameLang) || sameLocale[0] || sameLang[0]).name;
+}
+
+/**
+ * Guards against a voice that cannot speak the text: such engines return a fraction of a second
+ * of audio and exit 0, which used to yield a near-empty scene with no error.
+ */
+function assertPlausibleSpeech(text, audioSec, voiceLabel) {
+  const chars = Array.from(text.replace(/\s+/g, "")).length;
+  if (chars < 8) return;
+  const maxCharsPerSec = detectLang(text) === "en" ? 45 : 18;
+  const minSec = chars / maxCharsPerSec;
+  if (!(audioSec >= minSec)) {
+    throw new Error(
+      `TTS voice '${voiceLabel}' produced ${Number(audioSec || 0).toFixed(2)}s of audio for ${chars} characters ` +
+        `(expected at least ${minSec.toFixed(1)}s). The voice probably cannot speak this language; choose a matching --voice.`
+    );
+  }
 }
 
 export function synthesizeSceneAudio(scene, outDir, opts = {}) {
-  const voice = opts.voice || "en-US-AndrewNeural";
+  const text = (scene.narration || "").trim();
+  const voice = opts.voice || defaultVoiceFor(text);
   const pace = opts.pace || 1.0;
   const mp3Path = path.join(outDir, `${scene.id}.mp3`);
   const vttPath = path.join(outDir, `${scene.id}.vtt`);
-  const text = (scene.narration || "").trim();
+  // Narration is handed to TTS engines through a file: as a bare argument, text starting with "-" is parsed as an option.
+  const textPath = path.join(outDir, `${scene.id}.txt`);
 
   if (opts.noTts || !text) {
     const dur = scene.durationSec || 4.5;
@@ -143,17 +234,20 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
   if (edgeTts && opts.ttsEngine !== "say") {
     const ratePct = Math.round((pace - 1) * 100);
     const rateArg = `${ratePct >= 0 ? "+" : ""}${ratePct}%`;
-    const candidateVoices = [voice, fallbackVoiceFor(voice)];
+    fs.writeFileSync(textPath, text + "\n", "utf8");
+    const candidateVoices = [voice, fallbackVoiceFor(voice)].filter(Boolean);
     for (const candidate of candidateVoices) {
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           execFileSync(
             edgeTts,
-            ["--voice", candidate, `--rate=${rateArg}`, "--text", text, "--write-media", mp3Path, "--write-subtitles", vttPath],
+            ["--voice", candidate, `--rate=${rateArg}`, "--file", textPath, "--write-media", mp3Path, "--write-subtitles", vttPath],
             { env: ENV_WITH_PATH, stdio: "pipe", timeout: 30_000 }
           );
           if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 512) {
-            const durationSec = probeAudioDuration(mp3Path) + 0.45;
+            const speechSec = probeAudioDuration(mp3Path);
+            assertPlausibleSpeech(text, speechSec, candidate);
+            const durationSec = speechSec + 0.45;
             const cues = fs.existsSync(vttPath) ? parseVttCues(fs.readFileSync(vttPath, "utf8")) : estimateWordTimings(text, durationSec);
             return { audioPath: mp3Path, durationSec, cues, engine: "edge-tts", voiceUsed: candidate };
           }
@@ -173,9 +267,16 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
   const macSay = which("say");
   if (macSay && process.platform === "darwin") {
     const aiffPath = path.join(outDir, `${scene.id}.aiff`);
-    const sayVoice = voice.toLowerCase().startsWith("zh") ? "Meijia" : "Samantha";
+    const sayVoice = pickSayVoice(voice, opts.sayVoices || listSayVoices());
+    if (!sayVoice) {
+      throw new Error(
+        `No installed macOS voice can speak '${voice}'. Install one in System Settings > Accessibility > Spoken Content, ` +
+          "install edge-tts ('./scripts/setup.sh --mode 1b'), pass a --voice for an installed language, or use --no-tts."
+      );
+    }
     const sayRate = String(Math.round(180 * pace));
-    execFileSync(macSay, ["-v", sayVoice, "-r", sayRate, "-o", aiffPath, text], {
+    fs.writeFileSync(textPath, text + "\n", "utf8");
+    execFileSync(macSay, ["-v", sayVoice, "-r", sayRate, "-o", aiffPath, "-f", textPath], {
       env: ENV_WITH_PATH,
       stdio: "pipe",
       timeout: 30_000,
@@ -184,12 +285,15 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
       env: ENV_WITH_PATH,
     });
     fs.rmSync(aiffPath, { force: true });
-    const durationSec = probeAudioDuration(mp3Path) + 0.45;
+    const speechSec = probeAudioDuration(mp3Path);
+    assertPlausibleSpeech(text, speechSec, `say:${sayVoice}`);
+    const durationSec = speechSec + 0.45;
     return {
       audioPath: mp3Path,
       durationSec,
       cues: estimateWordTimings(text, durationSec),
       engine: edgeTtsFailed ? "macos-say-fallback" : "macos-say",
+      voiceUsed: sayVoice,
     };
   }
 

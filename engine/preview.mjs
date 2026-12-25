@@ -1343,7 +1343,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
   const aspect = ["9:16", "1:1", "16:9"].includes(opts.aspect) ? opts.aspect : "9:16";
   const fps = opts.fps || 24;
   const musicStyle = opts.musicStyle || "lofi";
-  const voice = opts.voice || "zh-TW-HsiaoChenNeural";
+  const voice = opts.voice || undefined; // undefined: chosen per beat from the narration's language
 
   // 1. TTS synthesis + audio-first timing
   const leadIn = 0.2;
@@ -1351,6 +1351,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
   let cursor = 0;
   const syncedBeats = [];
   const audioTracks = [];
+  const ttsVoices = [];
 
   for (let i = 0; i < rawBeats.length; i++) {
     const b = rawBeats[i];
@@ -1370,6 +1371,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
     if (ttsRes.audioPath && fs.existsSync(ttsRes.audioPath)) {
       audioTracks.push({ path: ttsRes.audioPath, delayMs });
     }
+    ttsVoices.push(ttsRes.voiceUsed || ttsRes.engine);
     syncedBeats.push({
       id,
       tag: b.tag || `BEAT ${String(i + 1).padStart(2, "0")}`,
@@ -1506,6 +1508,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
     style,
     aspect,
     totalSec,
-    beatCount: syncedBeats.length
+    beatCount: syncedBeats.length,
+    ttsVoices
   };
 }
