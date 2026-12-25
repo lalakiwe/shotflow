@@ -21,3 +21,9 @@ test("DX-5: temp and review directories are git-ignored", () => {
     assert.ok(ignore.includes(entry), `.gitignore should list ${entry}`);
   }
 });
+
+test("CQ-4: --help reports the package.json version", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  const help = execFileSync(process.execPath, [CLI, "--help"], { encoding: "utf8" });
+  assert.ok(help.includes(`(v${pkg.version})`), `help should mention v${pkg.version}`);
+});
