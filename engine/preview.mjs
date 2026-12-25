@@ -272,10 +272,19 @@ export async function exportArtworkTrio(htmlPath, outDir, opts = {}) {
   return { stillPath, spotPath, timelapsePath, durationSec, fps };
 }
 
+export const MODE1C_ASPECTS = ["9:16", "4:5", "1:1", "16:9"];
+
+/** The aspect for a Mode 1C page or render: 9:16 when none is given; an unknown one is an error. */
+function mode1cAspect(aspect) {
+  if (aspect === undefined || aspect === null || aspect === "") return "9:16";
+  if (!MODE1C_ASPECTS.includes(aspect)) throw new Error(`Unsupported --aspect '${aspect}'. Use one of: ${MODE1C_ASPECTS.join(", ")}.`);
+  return aspect;
+}
+
 /**
  * Build a self-contained Mode 1C interactive HTML with:
  * - Categorized 2-column 35-style STYLE_KITS swatch sidebar + search
- * - Aspect ratio switcher (9:16, 1:1, 16:9) + 9:16 social safe-zone overlay
+ * - Aspect ratio switcher (9:16, 4:5, 1:1, 16:9) + 9:16 social safe-zone overlay
  * - Data-driven N-beat procedural renderer (supports custom beats.json or 3-beat showcase)
  * - Deterministic ?render=1 / navigator.webdriver headless mode + window.renderAtTime(t, total)
  */
@@ -290,7 +299,7 @@ export function buildMode1CStyleGalleryHtml(outPath, opts = {}) {
     .replace(/<\/script>/gi, "<\\/script>");
 
   const defaultStyle = opts.defaultStyle || "pencil-watercolour";
-  const defaultAspect = ["9:16", "1:1", "16:9"].includes(opts.aspect) ? opts.aspect : "9:16";
+  const defaultAspect = mode1cAspect(opts.aspect);
   const title = opts.title || "ShotFlow Mode 1C — 35-Style Interactive Studio";
 
   const defaultBeats = [
@@ -695,6 +704,7 @@ export function buildMode1CStyleGalleryHtml(outPath, opts = {}) {
       <div class="topbar-title">${esc(title)}</div>
       <div class="topbar-actions">
         <button class="pill-btn" data-aspect="9:16">9:16</button>
+        <button class="pill-btn" data-aspect="4:5">4:5</button>
         <button class="pill-btn" data-aspect="1:1">1:1</button>
         <button class="pill-btn" data-aspect="16:9">16:9</button>
         <button class="pill-btn" id="safeZoneBtn">Safe Zone</button>
@@ -741,6 +751,7 @@ ${inlineStylesCode}
 
   const ASPECTS = {
     "9:16": { w: 720, h: 1280 },
+    "4:5": { w: 720, h: 900 },
     "1:1":  { w: 1080, h: 1080 },
     "16:9": { w: 1280, h: 720 }
   };
@@ -1385,7 +1396,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
       ];
 
   const style = opts.style || "pencil-watercolour";
-  const aspect = ["9:16", "1:1", "16:9"].includes(opts.aspect) ? opts.aspect : "9:16";
+  const aspect = mode1cAspect(opts.aspect);
   const fps = opts.fps || 24;
   const musicStyle = opts.musicStyle || "lofi";
   const voice = opts.voice || undefined; // undefined: chosen per beat from the narration's language
@@ -1472,7 +1483,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
   // at 1.5x pixel density. 1:1 is always 1080x1080.
   const res = String(opts.res || "720");
   if (!["720", "1080"].includes(res)) throw new Error(`Unsupported --res '${res}'. Use 720 or 1080.`);
-  const base = aspect === "1:1" ? { width: 1080, height: 1080 } : aspect === "16:9" ? { width: 1280, height: 720 } : { width: 720, height: 1280 };
+  const base = { "1:1": { width: 1080, height: 1080 }, "16:9": { width: 1280, height: 720 }, "4:5": { width: 720, height: 900 }, "9:16": { width: 720, height: 1280 } }[aspect];
   const renderScale = res === "1080" && aspect !== "1:1" ? 1.5 : 1;
   const dims = { width: Math.round(base.width * renderScale), height: Math.round(base.height * renderScale) };
   const coverPath = path.join(outSub, "cover.png");

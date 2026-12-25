@@ -331,3 +331,30 @@ test("TR-6-2 / FU-6-3: a Mode 1C beat change dissolves without a one-frame pop, 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T2-7-1: Mode 1C renders 4:5 and refuses an aspect it does not know instead of silently using 9:16", RENDER, async () => {
+  const { exportMode1CVideo, buildMode1CStyleGalleryHtml } = await import("../engine/preview.mjs");
+  const { findChrome } = await import("../engine/env.mjs");
+  const dir = tmpDir("c-45");
+  const beats = [{ id: "01", title: "One", narration: "x", durationSec: 1.2 }];
+  try {
+    const bad = runCli(["style-gallery", "--out", path.join(dir, "bad"), "--aspect", "2:1"]);
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr, /Unsupported --aspect '2:1'.*9:16, 4:5, 1:1, 16:9/);
+    await assert.rejects(() => exportMode1CVideo(path.join(dir, "bad2"), { beats, aspect: "21:9", noTts: true, chromePath: findChrome() }), /Unsupported --aspect '21:9'/);
+
+    const html = path.join(dir, "g.html");
+    buildMode1CStyleGalleryHtml(html, { defaultStyle: "riso", aspect: "4:5", beats: [{ id: "01", title: "One", subtitle: "x", start: 0, end: 2 }] });
+    const page = fs.readFileSync(html, "utf8");
+    assert.match(page, /data-aspect="4:5"/, "the preview offers 4:5");
+    assert.match(page, /"4:5":\s*\{ w: 720, h: 900 \}/);
+
+    const draft = await exportMode1CVideo(path.join(dir, "draft"), { beats, style: "riso", aspect: "4:5", noTts: true, fps: 12, chromePath: findChrome() });
+    assert.deepEqual([probe(draft.finalMp4).video.width, probe(draft.finalMp4).video.height], [720, 900]);
+    const full = await exportMode1CVideo(path.join(dir, "full"), { beats, style: "riso", aspect: "4:5", res: "1080", noTts: true, fps: 12, chromePath: findChrome() });
+    assert.deepEqual([probe(full.finalMp4).video.width, probe(full.finalMp4).video.height], [1080, 1350]);
+    assert.match(runCli(["--help"]).stdout, /style-gallery .*--aspect 9:16\|4:5\|1:1\|16:9/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
