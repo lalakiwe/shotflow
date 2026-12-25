@@ -74,7 +74,7 @@ Before generating the full output, verify whether the user has provided:
 
 ## Narration Voice Policy (All Local Modes: 1A, 1B, 1C, 1D)
 
-1. **Always narrate with the piper "high" voice.** It is the default of `shotflow render`, `shotflow style-gallery --render`, `shotflow blender init` and `shotflow tts` (English: `en_US-lessac-high`, offline, installed by `./scripts/setup.sh`). Do not ask the user which TTS engine to use, and do not write `"voice"` into `video.json` or pass `--voice` unless the user asked for a particular voice.
+1. **Always narrate with the piper "high" voice.** It is the default of `shotflow render`, `shotflow style-gallery --render`, `shotflow blender init` and `shotflow tts` (English: `en_US-lessac-high`, offline, installed by `./scripts/setup.sh`). Do not ask the user which TTS engine to use, and do not change `"voice"` in `video.json` (`shotflow init` writes the default there) or pass `--voice` unless the user asked for a particular voice.
 2. **Fall back to `edge-tts` only when the user wants a voice piper does not have**: a named edge-tts voice (for example `--voice en-US-AvaNeural`), or narration in a language without a piper high voice (Chinese, Japanese, Korean; ShotFlow picks edge-tts for those by itself). Tell the user that edge-tts sends the narration text to an online service. Another piper voice (`shotflow voices`, `shotflow voices install <name>`) stays on piper.
 3. **Never call `edge-tts`, `piper` or `say` directly, and never write your own TTS wrapper.** Every narration clip comes from `shotflow render` or from `node bin/shotflow.mjs tts "<text>" --out <file.mp3>`, which apply this policy, retry, and fall back (piper → edge-tts → macOS `say`) with a printed `Note:` when the first choice was unavailable. If a `Note:` says piper or its voice is missing, run `./scripts/setup.sh --mode <mode>` (or `shotflow voices install en_US-lessac-high`) and synthesize again rather than delivering the fallback voice.
 4. Word-exact timings exist only for edge-tts. With piper, ShotFlow places each sentence (and each comma clause, when it can) on the pauses it finds in the recording and spreads the words in between; end sentences with a full stop and keep one idea per sentence so captions and reveals stay close to the voice.
@@ -129,10 +129,11 @@ Whenever **Mode 1A**, **Mode 1B**, **Mode 1C**, or **Track C** requires local ex
   - *Recurring characters (Track A)*: Front/back/side turnaround prompts (100–200+ words each) + **Fixed Appearance Anchor**.
   - *Product / repo / PRD presentations (Track B)*: **Brand & Design System Anchor** (palette, look preset `midnight`/`studio`/`editorial`/`blueprint`, typography, terminal/UI style).
 - **Unified Visual Spec**: Compact control block for `video.json` (Mode 1B), `STYLE` tokens (Mode 1C), or Google Flow Agent Instructions (Modes 2–5).
-- **Voice & Tone Synchronization (Required for All Modes)**: Always align voice selection, pacing (`--rate`), and pitch (`--pitch`) with the visual style and emotional mood—never leave a flat/brisk default on a soft or emotional visual style:
-  - *Warm / Healing / Watercolor / Lifestyle*: Expressive, gentle voice (`en-US-AvaMultilingualNeural`, `ja-JP-NanamiNeural`, `zh-TW-HsiaoChenNeural`) with unhurried pacing (`--rate=-10%` to `-12%`) and soft pitch (`--pitch=-2Hz`).
-  - *Keynote / Product / Technical*: Clear, warm-confident voice (`en-US-AndrewMultilingualNeural` / `en-US-BrianMultilingualNeural`) at steady pacing (`--rate=+0%` to `+4%`).
-  - *High-Energy / Hook-Driven Short*: Upbeat, lively voice (`en-US-EmmaMultilingualNeural` / `en-US-GuyNeural`) at brisk pacing (`--rate=+6%` to `+10%`).
+- **Voice & Tone Synchronization (Required for All Modes)**: The voice is fixed by the **Narration Voice Policy** (piper high voice; another voice only when the user asks). Match the mood with the **pace** and the writing, never by swapping the voice—do not leave a brisk default read on a soft or emotional visual style:
+  - *Warm / Healing / Watercolor / Lifestyle*: unhurried pace (`"pace": 0.88`–`0.92` in `video.json`, or `shotflow tts --pace 0.9`), short sentences, room between them.
+  - *Keynote / Product / Technical*: steady pace (`1.0`–`1.04`).
+  - *High-Energy / Hook-Driven Short*: brisk pace (`1.06`–`1.1`), punchy sentences.
+  - Pace is the only delivery control (`shotflow tts` and `shotflow render` have no rate or pitch options). For narration that falls back to edge-tts (Chinese, Japanese, Korean), ShotFlow picks the voice (`zh-TW-HsiaoChenNeural`, `ja-JP-NanamiNeural`, `ko-KR-SunHiNeural`) and applies the same pace.
 
 ### 2. Storyboard, Prompts & Local Render Pipeline
 

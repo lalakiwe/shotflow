@@ -206,6 +206,11 @@ test("UR-1: the skill and setup tell agents to narrate with the piper high voice
   assert.match(skill, /Fall back to `edge-tts` only when the user wants a voice piper does not have/);
   assert.ok(!/tts_gen/.test(skill), "no hand-written TTS wrapper is asked for any more");
   assert.ok(!/recommend \*\*`edge-tts`\*\*/i.test(skill), "edge-tts is no longer the recommended default");
+  // T7A-7-7 / T7B-7-3: no leftover instruction contradicts the policy.
+  assert.ok(!/--pitch|--rate=/.test(skill), "no rate or pitch options are prescribed: the CLI has only --pace");
+  assert.ok(!/MultilingualNeural/.test(skill), "no edge-tts voice is recommended by mood");
+  assert.ok(!/do not write `"voice"` into `video\.json`/.test(skill), "init writes the default voice; the policy must not forbid it");
+  assert.match(skill, /`shotflow init` writes the default there/);
   const setup = fs.readFileSync(path.join(root, "scripts", "setup.sh"), "utf8");
   assert.match(setup, /pip" install -q --upgrade piper-tts/);
   assert.match(setup, /piper\.download_voices "\$PIPER_VOICE"/);
