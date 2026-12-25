@@ -15,7 +15,7 @@ import { buildSceneHtml } from "./renderer.mjs";
 import { STYLE_KITS } from "./styles/index.mjs";
 import { synthesizeSceneAudio } from "./tts.mjs";
 import { writeMusicWav } from "./music.mjs";
-import { COLOR_VF, FASTSTART, h264Args, muxDuration } from "./encode.mjs";
+import { COLOR_VF, FASTSTART, h264Args, movieTimescaleArgs, muxDuration } from "./encode.mjs";
 import { loudnormFilter, measureLoudness, mixWithBgm } from "./audio.mjs";
 import { safeJson } from "./html.mjs";
 import { ENV_WITH_PATH } from "./env.mjs";
@@ -1464,7 +1464,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
       ...(audioFilter ? ["-af", audioFilter] : []),
       "-vf", COLOR_VF, ...h264Args({ fps, gopSec: 1 }),
       "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
-      "-t", muxDuration(videoSec),
+      "-t", muxDuration(videoSec), ...movieTimescaleArgs(String(fps)),
       "-movflags", "+faststart", finalMp4
     ], { env: ENV_WITH_PATH, stdio: ["pipe", "inherit", "inherit"] });
     ff.stdin.on("error", () => {});

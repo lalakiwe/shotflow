@@ -47,3 +47,16 @@ export function h264Args({ fps = 30, crf = 18, preset = "medium", gopSec = 2 } =
 export function muxDuration(seconds) {
   return (Number(seconds) + 0.001).toFixed(6);
 }
+
+/**
+ * MP4/MOV edit lists store durations in the movie timescale, which defaults to 1/1000 s.
+ * A clip of 163 frames at 30 fps (5.4333 s) is then written as 5.433 s, and stream copies and
+ * concatenation inherit the missing third of a millisecond as a short frame at every cut.
+ * A timescale that is a multiple of the frame rate keeps every duration exact.
+ * `fpsArg` is the rational string from parseFps ("30", "24000/1001").
+ */
+export function movieTimescaleArgs(fpsArg) {
+  const [num] = String(fpsArg || "30").split("/").map(Number);
+  const base = Number.isFinite(num) && num > 0 ? Math.round(num) : 30;
+  return ["-movie_timescale", String(base >= 1000 ? base * 10 : base * 1000)];
+}

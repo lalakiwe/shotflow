@@ -4,9 +4,10 @@ import { execFile, execFileSync } from "node:child_process";
 import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { loadProject, resolveFps } from "./project.mjs";
-import { COLOR_VF, FASTSTART, h264Args, muxDuration } from "./encode.mjs";
+import { COLOR_VF, FASTSTART, h264Args, movieTimescaleArgs, muxDuration } from "./encode.mjs";
 import { buildAudioMaster, findBgm, loudnormFilter, measureLoudness, mixWithBgm } from "./audio.mjs";
 import { pickTextColor } from "./color.mjs";
+import { createSlotPool } from "./pool.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
 import { buildCaptionChunks, buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
 import {
@@ -356,6 +357,7 @@ export async function renderProject(projectDir, opts = {}) {
   const look = LOOKS[config.look] || LOOKS.midnight;
   const fpsInfo = resolveFps(opts.fps, config.fps);
   const fps = fpsInfo.value;
+  const timescale = movieTimescaleArgs(fpsInfo.arg); // exact frame durations in every MP4/MOV this render writes
   const outDir = path.join(projectDir, "out");
   const tmpDir = path.join(projectDir, ".shotflow_build");
   // Progress goes to stderr so stdout stays machine-readable; --quiet silences it.
@@ -378,6 +380,7 @@ export async function renderProject(projectDir, opts = {}) {
     });
   };
   const clipJobs = [];
+  const clipPool = createSlotPool(3); // at most three scene encodes at a time, however many scenes there are
   let succeeded = false;
   for (const w of configWarnings) log(`[warn] ${w}`);
   fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -503,9 +506,8 @@ export async function renderProject(projectDir, opts = {}) {
           transparent
             ? ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"]
             : ["-vf", COLOR_VF, ...h264Args({ fps })];
-        const clipJob = ffmpegAsync(
-          ["-y", "-v", "error", "-framerate", fpsInfo.arg, "-i", path.join(framesDir, `f_%05d.${frameExt}`), ...videoCodec, "-an", clipPath]
-        );
+        const clipArgs = ["-y", "-v", "error", "-framerate", fpsInfo.arg, "-i", path.join(framesDir, `f_%05d.${frameExt}`), ...videoCodec, ...timescale, "-an", clipPath];
+        const { job: clipJob } = await clipPool.start(() => ffmpegAsync(clipArgs));
         clipJob.catch(() => {}); // surfaced by Promise.all below
         clipJobs.push(clipJob);
         concatLines.push(`file '${clipPath.replaceAll("'", "'\\''")}'`);
@@ -520,7 +522,7 @@ export async function renderProject(projectDir, opts = {}) {
     const concatFile = path.join(tmpDir, "concat.txt");
     fs.writeFileSync(concatFile, concatLines.join("\n") + "\n");
     const mergedPath = path.join(tmpDir, `merged.${clipExt}`);
-    ffmpeg(["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", concatFile, "-c", "copy", mergedPath]);
+    ffmpeg(["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", concatFile, "-c", "copy", ...timescale, mergedPath]);
 
     // 5. Final export (MP4 / Transparent MOV / High-quality GIF)
     const totalSec = frameCursor / fps;
@@ -571,7 +573,7 @@ export async function renderProject(projectDir, opts = {}) {
       // The mix is exactly as long as the picture; -t trims the AAC encoder's end padding.
       const ffArgs = ["-y", "-v", "error", "-i", mergedPath, "-i", mixPath, "-map", "0:v", "-map", "1:a"];
       if (audioFilter) ffArgs.push("-af", audioFilter);
-      ffArgs.push("-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-t", muxDuration(totalSec), ...FASTSTART, videoPath);
+      ffArgs.push("-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-t", muxDuration(totalSec), ...timescale, ...FASTSTART, videoPath);
       log(`[audio] ${audioTracks.length} track(s), bgm: ${bgmPath ? path.basename(bgmPath) : "none"}, loudness: ${audioFilter ? "normalized to -14 LUFS" : "not normalized"}`);
       ffmpeg(ffArgs);
       audioSummary = {

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ENV_WITH_PATH, findChrome, loadPlaywright } from "./env.mjs";
 import { SIZES } from "./presets.mjs";
-import { COLOR_VF, h264Args } from "./encode.mjs";
+import { COLOR_VF, h264Args, movieTimescaleArgs, muxDuration } from "./encode.mjs";
 import { createFrameGrabber, openFramePipe } from "./framepipe.mjs";
 import { safeJson } from "./html.mjs";
 
@@ -1125,7 +1125,7 @@ export async function renderParallaxProject(projectDir, options = {}) {
     "-r", String(fps),
     ...(hasAudio ? ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] : []),
     "-c:a", "aac", "-b:a", "192k",
-    "-t", (totalFrames / fps).toFixed(6),
+    "-t", muxDuration(totalFrames / fps), ...movieTimescaleArgs(String(fps)),
     "-movflags", "+faststart",
     outMp4
   );

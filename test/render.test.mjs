@@ -268,3 +268,40 @@ test("EN-3: GIF export keeps a 720 px long edge by default and accepts --gif-wid
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("NF-5: every frame lasts exactly one frame period, including the first frame of each scene", RENDER, async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { h264Args, movieTimescaleArgs, COLOR_VF } = await import("../engine/encode.mjs");
+  const dir = tmpDir("ticks");
+  try {
+    // 1. The muxing fault in isolation: a dark slide that fades in and then holds (typical scene content),
+    //    61 frames = 2.0333 s. Without a frame-exact movie timescale the MP4 stores 2.033 s for the clip.
+    const frames = path.join(dir, "f_%05d.jpg");
+    const ff = (args) => execFileSync("ffmpeg", ["-y", "-v", "error", ...args]);
+    ff(["-f", "lavfi", "-i", "color=c=0x07090f:s=640x360:r=30,drawbox=x=200:y=150:w=240:h=40:c=white@0.8:t=fill,fade=t=in:d=0.5", "-frames:v", "61", "-q:v", "3", frames]);
+    const clip = path.join(dir, "clip.mp4");
+    ff(["-framerate", "30", "-i", frames, "-vf", COLOR_VF, ...h264Args({ fps: 30 }), ...movieTimescaleArgs("30"), "-an", clip]);
+    const ticksPerFrame = Number(probe(clip).video.time_base.split("/")[1]) / 30;
+    assert.equal(Number(probe(clip).video.duration_ts), 61 * ticksPerFrame, "a 61-frame clip must last exactly 61 frame periods");
+    assert.deepEqual(movieTimescaleArgs("24000/1001"), ["-movie_timescale", "240000"]);
+    assert.deepEqual(movieTimescaleArgs("30"), ["-movie_timescale", "30000"]);
+
+    // 2. End to end: the starter scenes (fade-in reveals on the midnight look), cut after 61 and 13 frames.
+    const proj = path.join(dir, "proj");
+    assert.equal(runCli(["init", proj]).status, 0);
+    const scenes = JSON.parse(fs.readFileSync(path.join(proj, "scenes.json"), "utf8")).slice(0, 3);
+    [61, 13, 76].forEach((n, i) => { scenes[i].durationSec = n / 30 + 0.001; });
+    fs.writeFileSync(path.join(proj, "scenes.json"), JSON.stringify(scenes));
+    const res = runCli(["render", proj, "--no-tts", "--quiet"]);
+    assert.equal(res.status, 0, res.stderr);
+    const file = path.join(proj, "out", "final.mp4");
+    const pts = execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts", "-of", "csv=p=0", file], { encoding: "utf8" })
+      .split(/\s+/).map((x) => Number.parseInt(x, 10)).filter(Number.isFinite);
+    assert.equal(pts.length, 150);
+    const deltas = new Set(pts.slice(1).map((p, i) => p - pts[i]));
+    assert.equal(deltas.size, 1, `frame intervals in stream ticks: ${[...deltas].join(", ")}`);
+    assert.equal(probe(file).video.avg_frame_rate, "30/1");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

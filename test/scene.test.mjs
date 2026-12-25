@@ -112,3 +112,27 @@ test("NF-7: caption lines are balanced instead of leaving one- or two-word orpha
     }
   }
 });
+
+test("NF-9: background jobs are capped at the pool size", async () => {
+  const { createSlotPool } = await import("../engine/pool.mjs");
+  const pool = createSlotPool(3);
+  let running = 0;
+  let peak = 0;
+  const jobs = [];
+  for (let i = 0; i < 12; i++) {
+    const { job } = await pool.start(async () => {
+      running++;
+      peak = Math.max(peak, running);
+      await new Promise((r) => setTimeout(r, 15));
+      running--;
+      if (i === 5) throw new Error("job 5 failed");
+      return i;
+    });
+    job.catch(() => {});
+    jobs.push(job);
+  }
+  const settled = await Promise.allSettled(jobs);
+  assert.equal(peak, 3, "never more than three jobs at once");
+  assert.equal(settled.filter((r) => r.status === "fulfilled").length, 11);
+  assert.equal(settled[5].reason.message, "job 5 failed", "a failed job still frees its slot and reports its error");
+});
