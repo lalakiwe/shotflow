@@ -375,3 +375,29 @@ test("FU-7-4 / TR-7-6: a Mode 1D final keeps render data between frames, denoise
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T14-8-1: 'blender render --final --eevee' gives a full-size, full-frame-rate final when Cycles does not fit the time", { skip: findBlenderBinary().found ? false : "Blender is not installed" }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-blender-eevee-"));
+  try {
+    initBlenderProject(dir, { size: "16:9", fps: 30, title: "Fast final", noTts: true, offline: true, beats: [{ title: "One", narration: "One.", durationSec: 1 }] });
+    const run = spawnSync(process.execPath, [CLI, "blender", "render", dir, "--final", "--eevee"], { encoding: "utf8", timeout: 400000 });
+    assert.equal(run.status, 0, (run.stderr || "").slice(-1200));
+    const result = JSON.parse(run.stdout.slice(run.stdout.lastIndexOf("\n{") + 1));
+    const s = result.renderSettings;
+    assert.match(s.engine, /EEVEE/);
+    assert.deepEqual([s.mode, s.width, s.height, s.percentage, s.fps], ["final", 1920, 1080, 100, 30], JSON.stringify(s));
+    assert.deepEqual(result.renderWarnings, [], "full size, so nothing to warn about");
+    const probe = execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate", "-of", "csv=p=0", result.videoPath], { encoding: "utf8" }).trim();
+    assert.equal(probe, "1920,1080,30/1");
+    assert.match(path.basename(result.videoPath), /^final\.mp4$/);
+    // The help and the skill name the option and say what it trades.
+    const help = execFileSync(process.execPath, [CLI, "--help"], { encoding: "utf8" });
+    assert.match(help, /shotflow blender render [^\n]*\[--eevee\]/);
+    const skill = fs.readFileSync(path.join(import.meta.dirname, "..", "SKILL.md"), "utf8");
+    const final = skill.slice(skill.indexOf("  5. **Final.**"), skill.indexOf("  6. **QC.**"));
+    assert.match(final, /--final --eevee/);
+    assert.match(final, /full size and full frame rate/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

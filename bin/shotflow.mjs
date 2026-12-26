@@ -49,7 +49,7 @@ Usage:
   shotflow style-gallery [--out <html-or-dir>] [--style <kit-id>] [--aspect 9:16|4:5|1:1|16:9] [--from-spec <beats.json>] [--scene <scene.js>] [--styles <id,id,...>] [--new-scene <scene.js>] [--title <title>] [--duration 6] [--render] [--res 720|1080] [--voice <tts-voice>] [--music <style>] [--no-tts] [--offline] [--fps 24]
   shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--pace 1.0] [--music <style>] [--no-tts] [--offline] [--force]
   shotflow master <audio-or-video> [--out <file>]
-  shotflow blender render <dir> [--draft|--final] [--stills <sec,sec,...>] [--samples <n>] [--scale <10-100>] [--no-captions] [--export-glb] [--timeout <seconds>]
+  shotflow blender render <dir> [--draft|--final] [--eevee] [--stills <sec,sec,...>] [--samples <n>] [--scale <10-100>] [--no-captions] [--export-glb] [--timeout <seconds>]
   shotflow check <video.mp4> [--lufs] [--strict-lufs] [--silent-ok] [--json] [--contact-sheet <out.jpg>] [--triplets <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
   shotflow doctor [--json]
   shotflow --help
@@ -727,6 +727,7 @@ async function main() {
           scale: { type: "string" },
           stills: { type: "string" },
           "no-captions": { type: "boolean", default: false },
+          eevee: { type: "boolean", default: false },
         },
       });
       const dir = positionals[0] || ".";
@@ -739,6 +740,7 @@ async function main() {
         scale: values.scale === undefined ? undefined : Number(values.scale),
         stills: values.stills,
         captions: !values["no-captions"],
+        eevee: values.eevee,
       });
       // Blender's own log went to this terminal above; the result is also in out/<mode>_qc.json.
       // Text the scene script found hard to read (also in out/<mode>_scene_warnings.json).

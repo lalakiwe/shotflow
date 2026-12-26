@@ -74,6 +74,7 @@ Run through ShotFlow (adds audio, captions, QC):
   shotflow blender render <dir> --stills 2,8,14      a few frames to judge the look (seconds into the video)
   shotflow blender render <dir> --draft              fast Eevee pass of the whole video
   shotflow blender render <dir> --final [--samples 24]   full size; --scale <percent> makes a smaller video and is reported
+  shotflow blender render <dir> --final --eevee          full size and frame rate with Eevee, when Cycles takes too long
 """
 
 import argparse
@@ -101,6 +102,7 @@ def parse_cli_args():
     parser.add_argument("--export-glb", default="")
     parser.add_argument("--samples", type=int, default=0, help="render samples (0 = the mode's default)")
     parser.add_argument("--scale", type=int, default=0, help="resolution in percent (0 = the mode's default)")
+    parser.add_argument("--engine", default="", help="final only: eevee renders the final with Eevee at full size and frame rate")
     parser.add_argument("--stills", default="", help="comma-separated seconds: render these frames as PNG instead of the video")
     return parser.parse_args(argv)
 
@@ -280,7 +282,7 @@ def configure_cycles_gpu(scene, preferred_backend="METAL"):
         scene.cycles.device = "CPU"
 
 
-def configure_render(scene, timeline, mode, samples=0, scale=0):
+def configure_render(scene, timeline, mode, samples=0, scale=0, engine=""):
     width = int(timeline.get("width", 1080))
     height = int(timeline.get("height", 1920))
     final_fps = int(timeline.get("fps", 30))
@@ -307,6 +309,19 @@ def configure_render(scene, timeline, mode, samples=0, scale=0):
                 continue
         if hasattr(scene, "eevee") and hasattr(scene.eevee, "taa_render_samples"):
             scene.eevee.taa_render_samples = 16
+    elif engine == "eevee":
+        # A final in Eevee: full size and full frame rate in a fraction of Cycles' time, for when a
+        # Cycles final does not fit the time available (flatter light, no ray-traced reflections).
+        scene.render.resolution_percentage = 100
+        scene.render.fps = final_fps
+        for eng in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"):
+            try:
+                scene.render.engine = eng
+                break
+            except Exception:
+                continue
+        if hasattr(scene, "eevee") and hasattr(scene.eevee, "taa_render_samples"):
+            scene.eevee.taa_render_samples = 64
     else:
         scene.render.resolution_percentage = 100
         scene.render.fps = final_fps
@@ -327,7 +342,7 @@ def configure_render(scene, timeline, mode, samples=0, scale=0):
     if scale > 0:
         scene.render.resolution_percentage = max(10, min(100, scale))
     if samples > 0:
-        if mode == "final":
+        if scene.render.engine == "CYCLES":
             scene.cycles.samples = samples
         elif hasattr(scene, "eevee") and hasattr(scene.eevee, "taa_render_samples"):
             scene.eevee.taa_render_samples = samples
@@ -448,7 +463,7 @@ def main():
         raise RuntimeError("This script must be executed inside Blender: blender -b -P scene_builder.py -- --mode draft")
 
     scene = reset_scene()
-    frame_scale = configure_render(scene, timeline, args.mode, samples=args.samples, scale=args.scale)
+    frame_scale = configure_render(scene, timeline, args.mode, samples=args.samples, scale=args.scale, engine=args.engine)
     build_studio_stage(scene)
     markers = build_beat_geometry(timeline.get("beats", []), frame_scale)
     setup_camera_rig(scene, markers)
@@ -852,6 +867,13 @@ export async function renderBlenderProject(dir, opts = {}) {
   if (samples > 0) bArgs.push("--samples", String(samples));
   if (scale > 0) bArgs.push("--scale", String(scale));
   if (stills.length > 0) bArgs.push("--stills", stills.join(","));
+  if (opts.eevee) {
+    if (mode !== "final") throw new Error("--eevee is for --final: a draft is already rendered with Eevee.");
+    if (!scriptText.includes('"--engine"')) {
+      throw new Error("This scene_builder.py was written by an older ShotFlow and does not read --engine. Run 'shotflow blender init <dir> --force' to get the current template (your file is kept as scene_builder.py.bak) and move your scene over.");
+    }
+    bArgs.push("--engine", "eevee");
+  }
   const timeoutMs = opts.timeoutMs ?? blenderTimeoutMs(JSON.parse(fs.readFileSync(timelinePath, "utf8")), mode, opts.timeoutSec);
   // The scene script reports text that will be hard to read (see text_warnings in scene_builder.py).
   const sceneWarningsPath = path.join(outSub, `${mode}_scene_warnings.json`);
