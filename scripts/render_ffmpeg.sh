@@ -7,8 +7,8 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:${SHOTFLOW_VENV_DIR:-$HOME/.shotfl
 # Combines keyframe images (p01.png..pNN.png), optional per-segment audio (a01.mp3..aNN.mp3),
 # optional subtitles.srt, and optional bgm.{mp3,wav,m4a,aac} into final.mp4 with smooth
 # Ken Burns motion (zoom in, zoom out, pan right, pan left in rotation; a picture much taller or wider than
-# the frame is travelled along instead) and hard cuts between segments, or dissolves and a closing fade with
-# SHOTFLOW_TRANSITION=dissolve.
+# the frame is travelled along instead; SHOTFLOW_MOVES=in,hold,left sets the move picture by picture) and
+# hard cuts between segments, or dissolves and a closing fade with SHOTFLOW_TRANSITION=dissolve.
 # Images are scaled to fill the frame; anything outside the target aspect ratio is cropped or panned across.
 #
 # Usage:
@@ -154,6 +154,21 @@ SEG_CLIPS=()
 SEG_FRAMES=()
 IMAGE_COUNT="${#IMAGES[@]}"
 
+# The move of each picture: by default they rotate (zoom in, zoom out, pan right, pan left).
+# SHOTFLOW_MOVES=in,hold,left sets them picture by picture; "auto" or a missing entry keeps the rotation.
+MOVE_NAMES="auto, in, out, right, left, up, down, hold"
+MOVES=()
+if [[ -n "${SHOTFLOW_MOVES:-}" ]]; then
+  IFS=',' read -r -a MOVES <<< "${SHOTFLOW_MOVES// /}"
+  for i in "${!MOVES[@]}"; do
+    case "${MOVES[$i]}" in
+      auto|in|out|right|left|up|down|hold|"") ;;
+      *) echo "Error: SHOTFLOW_MOVES: unknown move '${MOVES[$i]}' for picture $((i + 1)). Moves: ${MOVE_NAMES}." >&2; exit 1 ;;
+    esac
+  done
+  echo "  moves: $(printf '%s' "${SHOTFLOW_MOVES// /}" | sed 's/,/, /g')"
+fi
+
 for img in "${IMAGES[@]}"; do
   idx=$((idx + 1))
   base="$(basename "${img%.*}")" # e.g., p01
@@ -198,6 +213,7 @@ for img in "${IMAGES[@]}"; do
   fi
   render_dur="$(awk -v n="$render_frames" -v f="$FPS" 'BEGIN { printf "%.6f", n / f }')"
 
+  move="${MOVES[$((idx - 1))]:-auto}"
   if [[ -n "$KB_BIN" ]]; then
     # Motion rotates through zoom in, zoom out, pan right, pan left.
     px0="0"; px1="0"; py0="0"; py1="0"
@@ -219,6 +235,16 @@ for img in "${IMAGES[@]}"; do
       z0="1.02"; z1="1.06"
       if (( idx % 2 == 1 )); then px0="-1"; px1="1"; else px0="1"; px1="-1"; fi
     fi
+    # A move chosen for this picture replaces the rotation and the travel.
+    case "$move" in
+      in)    z0="1.0";  z1="1.18"; px0="0"; px1="0"; py0="0"; py1="0" ;;
+      out)   z0="1.18"; z1="1.0";  px0="0"; px1="0"; py0="0"; py1="0" ;;
+      right) z0="1.12"; z1="1.16"; px0="-1"; px1="1"; py0="0"; py1="0" ;;
+      left)  z0="1.16"; z1="1.12"; px0="1"; px1="-1"; py0="0"; py1="0" ;;
+      down)  z0="1.12"; z1="1.16"; px0="0"; px1="0"; py0="-1"; py1="1" ;;
+      up)    z0="1.16"; z1="1.12"; px0="0"; px1="0"; py0="1"; py1="-1" ;;
+      hold)  z0="1.0";  z1="1.0";  px0="0"; px1="0"; py0="0"; py1="0" ;;
+    esac
     # The helper reports heavy aspect crops on stderr (fd 3 is this script's stdout); no extra probe process needed.
     SHOTFLOW_CROP_NOTE="$ASPECT" "$KB_BIN" "$img" "$WIDTH" "$HEIGHT" "$FPS" "$render_dur" "$z0" "$z1" "$px0" "$px1" "$py0" "$py1" 2>&3 | \
       ffmpeg -y -v error -f rawvideo -pix_fmt bgra -s "${WIDTH}x${HEIGHT}" -r "$FPS" -i - \
@@ -236,15 +262,19 @@ for img in "${IMAGES[@]}"; do
     # Fallback: Supersample 4x before zoompan when Swift/CoreGraphics is unavailable
     UP_W=$((WIDTH * 4))
     UP_H=$((HEIGHT * 4))
-    if (( idx % 4 == 1 )); then
-      zp="zoompan=z='1.0+0.18*(on/${frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
-    elif (( idx % 4 == 2 )); then
-      zp="zoompan=z='1.18-0.18*(on/${frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
-    elif (( idx % 4 == 3 )); then
-      zp="zoompan=z='1.10+0.08*(on/${frames})':x='(iw-iw/zoom)*(on/${frames})':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
-    else
-      zp="zoompan=z='1.10+0.08*(on/${frames})':x='(iw-iw/zoom)*(1-on/${frames})':y='ih/2-(ih/zoom/2)':d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
+    if [[ "$move" == "auto" || -z "$move" ]]; then
+      case $(( idx % 4 )) in 1) move="in" ;; 2) move="out" ;; 3) move="right" ;; *) move="left" ;; esac
     fi
+    zp_tail="d=${frames}:s=${UP_W}x${UP_H}:fps=${FPS}"
+    case "$move" in
+      in)    zp="zoompan=z='1.0+0.18*(on/${frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':${zp_tail}" ;;
+      out)   zp="zoompan=z='1.18-0.18*(on/${frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':${zp_tail}" ;;
+      right) zp="zoompan=z='1.10+0.08*(on/${frames})':x='(iw-iw/zoom)*(on/${frames})':y='ih/2-(ih/zoom/2)':${zp_tail}" ;;
+      left)  zp="zoompan=z='1.10+0.08*(on/${frames})':x='(iw-iw/zoom)*(1-on/${frames})':y='ih/2-(ih/zoom/2)':${zp_tail}" ;;
+      down)  zp="zoompan=z='1.10+0.08*(on/${frames})':x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*(on/${frames})':${zp_tail}" ;;
+      up)    zp="zoompan=z='1.10+0.08*(on/${frames})':x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*(1-on/${frames})':${zp_tail}" ;;
+      hold)  zp="zoompan=z='1.0':x='0':y='0':${zp_tail}" ;;
+    esac
 
     vf="scale=${UP_W}:${UP_H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${UP_W}:${UP_H},${zp},scale=${WIDTH}:${HEIGHT}:flags=lanczos,${COLOR_VF}"
     ffmpeg -y -v error -i "$img" \

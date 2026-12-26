@@ -348,6 +348,43 @@ test("FU-7-19 / T1-7-2: Mode 1A subtitles are sized for a phone, keep an author'
   }
 });
 
+test("FU-8-9: Mode 1A takes the move of each picture from SHOTFLOW_MOVES, and names the moves when one is unknown", { skip: process.platform !== "darwin" ? "needs the CoreGraphics Ken Burns helper" : false }, () => {
+  const dir = tmpDir("moves1a");
+  const rgb = (file, t) => {
+    const px = execFileSync("ffmpeg", ["-v", "error", "-ss", String(t), "-i", file, "-frames:v", "1", "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+    return [px[0], px[1], px[2]];
+  };
+  try {
+    // Left half white, right half black: a pan changes the frame's brightness, a hold does not.
+    for (const name of ["p01.png", "p02.png", "p03.png"]) {
+      ff(["-f", "lavfi", "-i", "color=c=white:s=1280x720,drawbox=x=640:y=0:w=640:h=720:c=black:t=fill", "-frames:v", "1", path.join(dir, name)]);
+    }
+    const run = (moves) => execFileSync("bash", [SCRIPT, dir, "16:9", "2"], { env: { ...process.env, SHOTFLOW_RES: "360p", ...(moves === null ? {} : { SHOTFLOW_MOVES: moves }) }, stdio: "pipe", encoding: "utf8" });
+    const f = path.join(dir, "final.mp4");
+    const change = (from, to) => rgb(f, to)[0] - rgb(f, from)[0];
+    // Picture 1 holds, picture 2 pans left, picture 3 pans right (the rotation would zoom in, zoom out, pan right).
+    const log = run("hold,left,right");
+    assert.ok(Math.abs(change(0.1, 1.9)) < 3, `picture 1 holds still: ${change(0.1, 1.9)}`);
+    const second = change(2.1, 3.9);
+    const third = change(4.1, 5.9);
+    assert.ok(Math.abs(second) > 12 && Math.abs(third) > 12 && Math.sign(second) !== Math.sign(third), `pictures 2 and 3 pan in opposite directions: ${second}, ${third}`);
+    assert.match(log, /moves: hold, left, right/);
+    // "auto" and a short list leave the rotation in place for the other pictures.
+    run("auto,hold");
+    assert.ok(Math.abs(change(2.1, 3.9)) < 3, "picture 2 holds");
+    assert.ok(Math.abs(change(4.1, 5.9)) > 12, "picture 3 keeps its place in the rotation (pan right)");
+    let message = "";
+    try {
+      run("in,spin");
+    } catch (err) {
+      message = String(err.stderr || "");
+    }
+    assert.match(message, /SHOTFLOW_MOVES: unknown move 'spin' for picture 2\. Moves: auto, in, out, right, left, up, down, hold\./);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("T13-8-1 / T1-8-12: Mode 1A can dissolve between stills and fade out without changing the length, and sweeps a tall picture vertically in a wide frame", { skip: process.platform !== "darwin" ? "needs the CoreGraphics Ken Burns helper" : false }, () => {
   const dir = tmpDir("dissolve1a");
   const rgb = (file, t) => {
