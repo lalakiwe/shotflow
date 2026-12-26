@@ -483,7 +483,8 @@ export function ttsTimeoutMs(text = "") {
 
 /**
  * Narration for one scene. With `opts.cacheDir`, a recording is reused as long as the text, voice,
- * pace and engine choice are unchanged, so re-renders are fast and sound identical.
+ * pace and engine choice are unchanged, so re-renders are fast and sound identical. `opts.refreshCache`
+ * speaks again and replaces the cached recording.
  */
 export function synthesizeSceneAudio(scene, outDir, opts = {}) {
   const text = (scene.narration || "").trim();
@@ -500,7 +501,7 @@ export function synthesizeSceneAudio(scene, outDir, opts = {}) {
   const cachedMeta = path.join(opts.cacheDir, `${key}.json`);
   const mp3Path = path.join(outDir, `${scene.id}.mp3`);
 
-  if (fs.existsSync(cachedAudio) && fs.existsSync(cachedMeta)) {
+  if (!opts.refreshCache && fs.existsSync(cachedAudio) && fs.existsSync(cachedMeta)) {
     try {
       const meta = JSON.parse(fs.readFileSync(cachedMeta, "utf8"));
       fs.copyFileSync(cachedAudio, mp3Path);

@@ -606,7 +606,9 @@ export async function renderProject(projectDir, opts = {}) {
         pace: config.pace || 1.0,
         noTts: opts.noTts || outFormat === "gif",
         offline,
-        cacheDir: opts.ttsCache === false ? null : path.join(projectDir, ".shotflow_cache", "tts"),
+        cacheDir: path.join(projectDir, ".shotflow_cache", "tts"),
+        // --no-tts-cache: speak every clip again and put the new recording in the cache.
+        refreshCache: opts.ttsCache === false,
       });
       const totalFrames = Math.max(1, Math.round(tts.durationSec * fps));
       const snappedDurationSec = totalFrames / fps;

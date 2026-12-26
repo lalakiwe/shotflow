@@ -474,3 +474,44 @@ ffmpeg -y -v error -f lavfi -i "sine=frequency=220:duration=2" -ar 22050 -ac 1 "
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T7B-8-1: --no-tts-cache speaks again and replaces the cached clip, so the next render does not bring the old one back", { skip: canRender() ? false : "Chrome/Chromium or playwright-core not available" }, async () => {
+  const { createHash } = await import("node:crypto");
+  const dir = tmpDir("cache-refresh");
+  try {
+    const venv = path.join(dir, "venv");
+    fs.mkdirSync(path.join(venv, "bin"), { recursive: true });
+    // Each call writes a tone of a different pitch, so two recordings of the same text differ.
+    fs.writeFileSync(path.join(venv, "bin", "edge-tts"), `#!/bin/bash
+media=""; subs=""
+while [ $# -gt 0 ]; do case "$1" in --write-media) media="$2"; shift;; --write-subtitles) subs="$2"; shift;; esac; shift; done
+n=$(cat "${dir}/calls" 2>/dev/null || echo 0); echo $((n+1)) > "${dir}/calls"
+ffmpeg -y -v error -f lavfi -i "sine=frequency=$((300 + n * 100)):duration=2" -c:a libmp3lame "$media"
+printf 'WEBVTT\\n\\n00:00:00.100 --> 00:00:01.900\\nstand in\\n' > "$subs"
+`, { mode: 0o755 });
+    const env = { ...process.env, SHOTFLOW_VENV_DIR: venv, SHOTFLOW_PIPER_DIR: path.join(dir, "novoices") };
+    const proj = path.join(dir, "proj");
+    writeProject(proj, { title: "V", look: "studio", size: "1:1" }, [{ id: "a", layout: "hero", headline: "One", narration: "This line is spoken by the default voice." }]);
+    const cached = () => {
+      const cacheDir = path.join(proj, ".shotflow_cache", "tts");
+      const mp3 = fs.readdirSync(cacheDir).filter((f) => f.endsWith(".mp3"));
+      assert.equal(mp3.length, 1);
+      return createHash("md5").update(fs.readFileSync(path.join(cacheDir, mp3[0]))).digest("hex");
+    };
+    const scene = () => JSON.parse(fs.readFileSync(path.join(proj, "out", "render.json"), "utf8")).scenes[0];
+    const calls = () => Number(fs.readFileSync(path.join(dir, "calls"), "utf8"));
+    assert.equal(runCli(["render", proj], { env }).status, 0);
+    const first = cached();
+    assert.equal(runCli(["render", proj, "--no-tts-cache"], { env }).status, 0);
+    assert.equal(calls(), 2, "the clip was spoken again");
+    assert.equal(scene().ttsCached, false);
+    const second = cached();
+    assert.notEqual(second, first, "the cache now holds the new recording");
+    assert.equal(runCli(["render", proj], { env }).status, 0);
+    assert.equal(calls(), 2, "a plain render reuses it");
+    assert.equal(scene().ttsCached, true);
+    assert.equal(cached(), second);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
