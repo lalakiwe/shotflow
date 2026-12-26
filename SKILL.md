@@ -73,6 +73,20 @@ Before generating the full output, verify whether the user has provided:
 
 > If any required parameter (Segment Count, Aspect Ratio, Style, Mode, Language, or Target Model) is missing, ask concisely in a single bulleted message—including your recommended model(s)—before generating. Once confirmed (or if the user asks to proceed with defaults), execute the workflow below. *(Note: Modes 1A and 2–5 deliver in a single complete response. For **both Mode 1B and Mode 1C**, always generate and present the **interactive HTML preview first**, wait for explicit user confirmation, and **only then** render `final.mp4` unless the user explicitly asks to render immediately.)*
 
+## Requests for More Than One Video
+
+When a request asks for several videos (a series, one video per platform, or "one video per mode"), plan the set before making any video, so the videos belong together instead of looking like unrelated jobs.
+
+1. **Write the plan first** as `series.md` in the working folder, before you make the first video. Every video in the set follows it, and so does any other assistant working on the same request. It fixes:
+   - **Frame size and frame rate**: one aspect ratio, one frame size and one fps for the whole set, unless the user asks for different ones.
+   - **Look**: palette (hex values), typefaces, and the overall visual style, chosen so that every mode in the set can reproduce it.
+   - **Narration**: language and voice (see **Narration Voice Policy**); the same voice in every video.
+   - **Opening and closing**: the wording and layout of the opening title card and of the closing card, the same in every video apart from the video's own name.
+   - **Order and content**: the order of the videos and one line for each video saying what it covers and what it leaves to the others.
+2. **Make each video to the plan.** Where a mode cannot follow a point of the plan (for example a frame size it cannot render in the time available), do the closest thing and say so in the delivery; do not change the plan silently.
+3. **"One video per mode" / "every mode"**: the set covers all the modes, not only the ones that render here. Modes 1A, 1B, 1C and 1D are rendered locally (1D needs Blender). Modes 2 to 5 produce prompt packs for Google Flow and cannot be rendered on this machine: explain them in the set (in the last video, or in a short closing section of each) and deliver their prompt packs if the user wants them. Each video says where it sits among the modes: which mode it shows, and what the other modes are for.
+4. **Deliver the set together**: list every video with its size, duration and voice, and state every point where a video departs from `series.md`.
+
 ## Narration Voice Policy (All Local Modes: 1A, 1B, 1C, 1D)
 
 1. **Always narrate with the piper "high" voice.** It is the default of `shotflow render`, `shotflow style-gallery --render`, `shotflow blender init` and `shotflow tts` (English: `en_US-lessac-high`, offline, installed by `./scripts/setup.sh`). Do not ask the user which TTS engine to use, and do not change `"voice"` in `video.json` (`shotflow init` writes the default there) or pass `--voice` unless the user asked for a particular voice.
@@ -156,6 +170,7 @@ Whenever **Mode 1A**, **Mode 1B**, **Mode 1C**, or **Track C** requires local ex
 
 ### 1. Script, Unified Visual Bible & Anchor Foundation
 
+- **A set of videos**: if the request asks for more than one video, write `series.md` first (see **Requests for More Than One Video**); the script and visual bible of each video start from it.
 - **Storyboard Script & Pacing Check**: Exact timestamps, **one primary action/concept per shot**, and **speech pacing guardrail** (~2.5–3 words/sec English; ~3.5–4.5 chars/sec Mandarin; 0.5–1s buffer). For viral/social shorts, enforce a **0–2s high-impact visual hook**, 3 clear mid-video visual pivots, and a crisp branded freeze-frame ending.
 - **Self-Referential Visual Thread ("One-Take" Continuity Motif)**: Design one unifying visual thread that persists or morphs across cuts (e.g., a live measuring ruler, progress HUD ticker, morphing geometric core, or continuous camera dolly) so segments feel cohesive rather than like isolated slides.
 - **Fact Verification & `[PENDING]` Guardrail**: Whenever on-screen copy, charts, or narration cite statistics, historical dates, scientific facts, or product benchmarks, verify them via web search (or primary source repo/PRD) first and log sources in the Beat Table. Tag any unverified product claim or price as `[PENDING]`—never guess numbers.

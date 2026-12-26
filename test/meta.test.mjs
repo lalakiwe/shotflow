@@ -267,3 +267,32 @@ test("TR-7-2: the Mode 1D instructions say how to make a heavy title without fil
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("FU-7-5: SKILL.md says how to plan a request for more than one video so the set belongs together", () => {
+  const skill = fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8");
+  const start = skill.indexOf("## Requests for More Than One Video");
+  assert.ok(start > 0, "SKILL.md has a section for requests that ask for several videos");
+  assert.ok(start > skill.indexOf("## Parameter Check & Defaults") && start < skill.indexOf("## Steps"), "the section comes before the steps, with the other decisions made up front");
+  const section = skill.slice(start, skill.indexOf("\n## ", start + 5));
+  // One written plan, made before any video, that every video (and every assistant working on the set) follows.
+  assert.match(section, /series\.md/);
+  assert.match(section, /before (making|you make|rendering|starting) (any|the first)/i);
+  for (const [what, pattern] of [
+    ["frame size", /frame size|aspect ratio/i],
+    ["frame rate", /frame rate|fps/i],
+    ["look", /palette|look|visual style/i],
+    ["voice and language", /voice/i],
+    ["opening", /opening/i],
+    ["closing", /closing|ending|end card/i],
+    ["one line per video", /one line (for|per) (each )?video/i],
+  ]) {
+    assert.match(section, pattern, `the plan does not fix the ${what}`);
+  }
+  // "One video per mode": the set covers every mode, including the ones that cannot be rendered on this machine.
+  assert.match(section, /Modes? 2/);
+  assert.match(section, /cannot be rendered|not rendered|no local render/i);
+  assert.match(section, /where (it|the video|each video) (sits|belongs|fits)/i);
+  // The planning step points here.
+  const step1 = skill.slice(skill.indexOf("### 1. Script, Unified Visual Bible"), skill.indexOf("### 2. Storyboard"));
+  assert.match(step1, /Requests for More Than One Video/);
+});
