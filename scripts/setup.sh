@@ -118,7 +118,7 @@ check_env() {
   fi
 
   if [[ "$MODE" == "1a" || "$MODE" == "1b" || "$MODE" == "1c" || "$MODE" == "all" ]]; then
-    # Narration: piper with the high-quality voice is the default; edge-tts covers voices piper lacks.
+    # Narration: edge-tts (online) is the default voice; piper with its high-quality voice is the local one.
     local piper_bin=""
     if [[ -x "$VENV_DIR/bin/piper" ]]; then piper_bin="$VENV_DIR/bin/piper"; elif has_cmd piper; then piper_bin="$(command -v piper)"; fi
     local have_tts=0
@@ -131,13 +131,13 @@ check_env() {
       print_status "piper" "false" "Default narration voice not installed (./scripts/setup.sh --mode $MODE)"
     fi
     if [[ -x "$VENV_DIR/bin/edge-tts" ]]; then
-      print_status "edge-tts" "true" "$VENV_DIR/bin/edge-tts (used only for voices piper lacks)"
+      print_status "edge-tts" "true" "$VENV_DIR/bin/edge-tts (default narration voice, online)"
       have_tts=1
     elif has_cmd edge-tts; then
-      print_status "edge-tts" "true" "$(command -v edge-tts) (used only for voices piper lacks)"
+      print_status "edge-tts" "true" "$(command -v edge-tts) (default narration voice, online)"
       have_tts=1
     else
-      print_status "edge-tts" "false" "Optional: needed only for voices piper lacks (e.g. Chinese, Japanese, Korean)"
+      print_status "edge-tts" "false" "Missing: the default narration voice (online); without it narration falls back to piper"
     fi
     if (( have_tts == 0 )); then
       if [[ "$OS" == "Darwin" ]] && has_cmd say; then
@@ -244,8 +244,8 @@ else
   echo "-> ffmpeg already installed."
 fi
 
-# 2. Narration (Modes 1A, 1B, 1C): piper + its high-quality English voice (the default narration voice,
-#    offline) and edge-tts (online; only used for voices piper lacks) in an isolated venv.
+# 2. Narration (Modes 1A, 1B, 1C): edge-tts (the default narration voice, online) and piper + its
+#    high-quality English voice (the local voice: --offline, by name, fallback) in an isolated venv.
 if [[ "$MODE" == "1a" || "$MODE" == "1b" || "$MODE" == "1c" || "$MODE" == "all" ]]; then
   if ! has_cmd python3; then
     echo "-> Installing python3..."
@@ -270,7 +270,7 @@ if [[ "$MODE" == "1a" || "$MODE" == "1b" || "$MODE" == "1c" || "$MODE" == "all" 
     echo "-> piper voice $PIPER_VOICE already installed."
   fi
   if [[ ! -x "$VENV_DIR/bin/edge-tts" ]] && ! has_cmd edge-tts; then
-    echo "-> Installing edge-tts (online voices piper lacks)..."
+    echo "-> Installing edge-tts (the default narration voice, online)..."
     "$VENV_DIR/bin/pip" install -q --upgrade edge-tts
   elif [[ -x "$VENV_DIR/bin/edge-tts" ]]; then
     echo "-> Upgrading edge-tts in $VENV_DIR to prevent NoAudioReceived..."

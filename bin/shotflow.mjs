@@ -277,9 +277,9 @@ async function main() {
     console.log(`piper:      ${findPiperBinary() || "not installed (run ./scripts/setup.sh --mode 1b)"}`);
     console.log(`voices in ${piperVoiceDir()}: ${installed.length ? installed.join(", ") : "none"}`);
     for (const [lang, name] of Object.entries(PIPER_DEFAULT_VOICES)) {
-      console.log(`default (${lang}): ${name}${installed.includes(name) ? "" : `  [not installed: shotflow voices install ${name}]`}`);
+      console.log(`local voice (${lang}): ${name}${installed.includes(name) ? "" : `  [not installed: shotflow voices install ${name}]`}  (used with --offline, by name, and as the fallback)`);
     }
-    console.log(`edge-tts:   ${which("edge-tts") || "not installed"} (only for voices piper does not have, and for Chinese, Japanese and Korean)`);
+    console.log(`edge-tts:   ${which("edge-tts") || "not installed"} (the default narration voice in every language; online)`);
     console.log("More piper voices: https://huggingface.co/rhasspy/piper-voices (install with 'shotflow voices install <name>')");
     return;
   }
@@ -307,7 +307,7 @@ async function main() {
         out: { type: "string", default: "bgm.wav" },
       },
     });
-    if (!MUSIC_STYLES[values.style]) throw new Error(`Unknown music style '${values.style}'.`);
+    if (!MUSIC_STYLES[values.style]) throw new Error(`Unknown music style '${values.style}'. Styles: ${Object.keys(MUSIC_STYLES).join(", ")}.`);
     if (!SFX_PACKS[values.sfx]) throw new Error(`Unknown SFX pack '${values.sfx}'.`);
     const res = writeMusicWav(path.resolve(values.out), {
       style: values.style,

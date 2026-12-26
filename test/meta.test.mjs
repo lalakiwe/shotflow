@@ -327,3 +327,33 @@ test("TR-7-15: the Chinese README does not promise word-by-word sync that the sp
   assert.doesNotMatch(zh, /逐字觸發|逐字同步/, "reveals and captions follow sentence times for Chinese narration");
   assert.match(zh, /旁白時間觸發/);
 });
+
+test("T7L-8-1 / T7L-8-2 / T7L-8-3 / T3-8-6 / T3-8-7 / T3-8-9 / T8-8-6: the skill and the tools no longer contradict the voice, language and model rules, and name Mode 1D", () => {
+  const skill = fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8");
+  assert.doesNotMatch(skill, /falls back to edge-tts \(Chinese/);
+  assert.doesNotMatch(skill, /Always confirm target language; default to \*\*English\*\*/);
+  assert.doesNotMatch(skill, /\*\*Always ask\*\* the user to confirm which model/);
+  assert.doesNotMatch(skill, /Always prompt the user to confirm their target model\(s\) and include/);
+  assert.match(skill, /Generation Mode \(`1A`, `1B`, `1C`, `1D`, `2`/);
+  assert.match(skill, /Pre-Flight Environment Setup & Staging \(Modes 1A, 1B, 1C, 1D & Track C\)/);
+  assert.match(skill, /edge-tts returns a time for every word \(`word`\), in English and in Chinese/);
+  assert.match(skill, /warm-soul/, "all 21 music styles are listed");
+  // Step numbers inside the Mode 1B and Mode 1C procedures do not repeat.
+  for (const [from, to] of [["- **Mode 1B (ShotFlow Native Slide Engine)**", "- **Mode 1C (Procedural Code Video"], ["- **Mode 1C (Procedural Code Video", "- **Mode 1D (Blender 3D"]]) {
+    const block = skill.slice(skill.indexOf(from), skill.indexOf(to));
+    const numbers = [...block.matchAll(/^  (\d+)\. /gm)].map((m) => m[1]);
+    assert.ok(numbers.length >= 4 && new Set(numbers).size === numbers.length, `${from}: steps ${numbers.join(", ")}`);
+  }
+  const setup = fs.readFileSync(path.join(ROOT, "scripts", "setup.sh"), "utf8");
+  assert.doesNotMatch(setup, /used only for voices piper lacks/);
+  const voices = execFileSync(process.execPath, [CLI, "voices"], { encoding: "utf8" });
+  assert.match(voices, /edge-tts: .*the default narration voice in every language/);
+  assert.doesNotMatch(voices, /^default \(en\)/m);
+  let message = "";
+  try {
+    execFileSync(process.execPath, [CLI, "music", "--style", "nope", "--out", "/tmp/shotflow-nope.wav"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  } catch (err) {
+    message = String(err.stderr);
+  }
+  assert.match(message, /Unknown music style 'nope'\. Styles: lofi, .*warm-soul\./);
+});
