@@ -65,6 +65,8 @@ const CAPTION_CLEARANCE_PX = 12;
  */
 export const LAYOUT_FIT = { min: 0.7, max: 1.8, step: 0.05, fill: 0.92, wrapCodeBelow: 1.2, columnGain: 1.25 };
 const CODE_LINE_HEIGHT = 1.5;
+/** Running text under this share of the frame's short side (32 px on 1080) is reported as small. */
+const SMALL_TEXT_SHARE = 0.03;
 
 /** Runs in the page. Sets --cap, --cols and --fit on the root element and returns { scale, captionReserve, columns }. */
 function sfFitInPage(cfg) {
@@ -137,7 +139,12 @@ function sfFitInPage(cfg) {
   }
   root.style.setProperty("--cols", String(chosen.columns));
   root.style.setProperty("--fit", String(chosen.scale));
-  return { scale: chosen.scale, captionReserve: reserve, columns: chosen.columns };
+  // The smallest running text of the scene, for the "text is small" report.
+  let minTextPx = Infinity;
+  for (const el of stage.querySelectorAll(".bento-body, .feature-list li, .code-line, .subtitle")) {
+    if (el.getBoundingClientRect().height > 0) minTextPx = Math.min(minTextPx, parseFloat(getComputedStyle(el).fontSize));
+  }
+  return { scale: chosen.scale, captionReserve: reserve, columns: chosen.columns, minTextPx: Number.isFinite(minTextPx) ? Math.round(minTextPx) : null };
 }
 const sfFitSource = sfFitInPage.toString();
 
@@ -491,7 +498,7 @@ ${fontAssets.headLinks}
   .feature-row.stack { flex-direction: column; align-items: stretch; }
   .feature-list { list-style: none; display: flex; flex-direction: column; gap: ${u(20)}; flex: 1; font-size: ${u(30)}; line-height: 1.4; }
   .feature-list li { display: flex; align-items: center; gap: ${u(14)}; padding: ${u(18)} ${u(24)}; background: ${look.surface}; border: 1px solid ${look.surfaceBorder}; border-radius: ${u(16)}; }
-  .feature-img { max-width: ${isVertical ? "100%" : "48%"}; border-radius: ${u(18)}; border: 1px solid ${look.surfaceBorder}; box-shadow: 0 20px 50px rgba(0,0,0,0.4); }
+  .feature-img { max-width: ${isVertical ? "100%" : "48%"}; max-height: calc((${height - safePadding.top - safePadding.bottom}px - var(--cap)) * ${isVertical ? 0.38 : 0.7}); object-fit: contain; border-radius: ${u(18)}; border: 1px solid ${look.surfaceBorder}; box-shadow: 0 20px 50px rgba(0,0,0,0.4); }
   .feature-row.stack .feature-img { align-self: center; }
   .cta-pill {
     margin-top: ${u(12)}; padding: ${u(18)} ${u(42)}; border-radius: 999px; font-size: ${u(28)}; font-weight: 800;
@@ -698,6 +705,12 @@ export async function renderProject(projectDir, opts = {}) {
         if (sceneNeedsFonts) await fitPage.evaluate(() => document.fonts.ready.then(() => true));
         const fit = await fitPage.evaluate(() => window.sfFit());
         sceneTimings[sIdx].fit = fit;
+        const shortSide = Math.min(sizeCfg.width, sizeCfg.height);
+        if (fit && fit.minTextPx !== null && fit.minTextPx < SMALL_TEXT_SHARE * shortSide) {
+          overflowWarnings.push(
+            `${scene.id}: the text is small (${fit.minTextPx} px on a ${sizeCfg.width}x${sizeCfg.height} frame) because the scene holds a lot; remove items, shorten the text, or split the scene`
+          );
+        }
 
         // One frame: build the page for time f/fps, load it, capture it as PNG.
         const captureFrame = async (worker, f) => {

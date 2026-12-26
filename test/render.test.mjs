@@ -529,3 +529,31 @@ test("T7B-7-2 / FU-6-11 / FU-7-3: content is fitted above the captions, and a sc
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T8-8-1: a render says when a scene's text came out small, and a large picture no longer shrinks the text beside it", RENDER, async () => {
+  const { execFileSync } = await import("node:child_process");
+  const dir = tmpDir("smalltext");
+  try {
+    fs.mkdirSync(path.join(dir, "assets"), { recursive: true });
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1000x1000", "-frames:v", "1", path.join(dir, "assets", "big.png")]);
+    const code = (n) => Array.from({ length: n }, (_, i) => ({ text: `const step${i + 1} = encode(counter + ${i});` }));
+    writeProject(dir, { title: "S", look: "editorial", size: "16:9", captions: "subtle" }, [
+      { id: "longcode", layout: "code", headline: "Ten lines of code", codeLines: code(10), narration: "Ten lines are a lot for one frame.", durationSec: 2 },
+      { id: "shortcode", layout: "code", headline: "Three lines", codeLines: code(3), narration: "Three lines fit well.", durationSec: 2 },
+      { id: "picture", layout: "feature", headline: "A picture beside the points", bullets: ["First point", "Second point", "Third point"], imagePath: "assets/big.png", narration: "The picture sits beside the points.", durationSec: 2 },
+    ]);
+    const res = runCli(["render", dir, "--no-tts", "--quiet"]);
+    assert.equal(res.status, 0, res.stderr);
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "out", "render.json"), "utf8"));
+    const fit = Object.fromEntries(manifest.scenes.map((s) => [s.id, s.layoutFit]));
+    const layout = manifest.warnings.layout;
+    assert.equal(layout.length, 1, JSON.stringify(layout));
+    assert.match(layout[0], /^longcode: the text is small \(\d+ px on a 1920x1080 frame\) because the scene holds a lot; remove items, shorten the text, or split the scene/);
+    assert.ok(fit.longcode.minTextPx < 32 && fit.shortcode.minTextPx >= 40, JSON.stringify(fit));
+    // The picture is fitted into the free area, so the bullets keep a readable size.
+    assert.ok(fit.picture.scale >= 1.2 && fit.picture.minTextPx >= 36, JSON.stringify(fit.picture));
+    assert.match(res.stderr + res.stdout, /Layout warnings \(1\)/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
