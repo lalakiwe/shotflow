@@ -229,3 +229,33 @@ test("T4-7-4: check reports loudness more than 1 LU off target and a bitrate far
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("TR-8-13 / TR-8-14: check knows a file the tool made silent on purpose, and a draft render, from a tag in the file", () => {
+  const dir = tmpDir("qc-tags");
+  try {
+    const make = (name, comment, audio) => {
+      const out = path.join(dir, name);
+      ff(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-f", "lavfi", "-i", audio, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "60", ...TAGS,
+        "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", ...(comment ? ["-metadata", `comment=${comment}`] : []), out]);
+      return out;
+    };
+    const silence = "anullsrc=r=44100:cl=stereo";
+    const noise = "anoisesrc=color=pink:duration=4:seed=5,volume=0.25";
+    // Silent, no tag: an error, as before. Silent with the tool's tag: reported as information, passes.
+    const plain = checkVideo(make("silent.mp4", null, silence));
+    assert.ok(codes(plain).includes("AUDIO_SILENT") && plain.passed === false);
+    const tagged = checkVideo(make("parallax.mp4", "shotflow:silent-by-request", silence));
+    assert.equal(tagged.passed, true, JSON.stringify(tagged.actionableIssues));
+    const note = tagged.actionableIssues.find((i) => i.code === "AUDIO_SILENT");
+    assert.equal(note.severity, "info");
+    assert.match(note.fix, /without sound on purpose/);
+    // A draft is said to be one; it still passes as a file.
+    const draft = checkVideo(make("draft.mp4", "shotflow:draft", noise));
+    const flag = draft.actionableIssues.find((i) => i.code === "DRAFT_RENDER");
+    assert.ok(flag && flag.severity === "warn", JSON.stringify(codes(draft)));
+    assert.match(flag.fix, /draft render.*--final/);
+    assert.ok(!codes(checkVideo(make("final.mp4", null, noise))).includes("DRAFT_RENDER"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

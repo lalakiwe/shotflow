@@ -184,7 +184,10 @@ ffmpeg -y -v error -f lavfi -i "sine=frequency=220:duration=2.6" -af "volume='if
       return Number(/YMAX=(\d+)/.exec(res.stdout)[1]);
     };
     assert.ok(bright(1.0) > 180, `caption band at 1.0 s peaks at ${bright(1.0)}`);
-    assert.ok(JSON.parse(fs.readFileSync(out("draft_qc.json"), "utf8")).passed, "the draft passes check");
+    const draftQc = JSON.parse(fs.readFileSync(out("draft_qc.json"), "utf8"));
+    assert.ok(draftQc.passed, "the draft passes check");
+    // TR-8-14: the check says the file is a draft.
+    assert.equal(draftQc.actionableIssues.find((i) => i.code === "DRAFT_RENDER")?.severity, "warn", JSON.stringify(draftQc.actionableIssues));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

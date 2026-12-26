@@ -6,6 +6,9 @@ import { ENV_WITH_PATH } from "./env.mjs";
 
 const MAX_FFMPEG_BUFFER = 32 * 1024 * 1024;
 
+/** Markers ShotFlow writes into the comment tag of files it makes, so the check knows what they are. */
+export const SHOTFLOW_TAGS = { silent: "shotflow:silent-by-request", draft: "shotflow:draft" };
+
 /** Loudness within this many LU of -14 LUFS is on target (platforms normalize around -14). */
 const LUFS_TOLERANCE_LU = 1.0;
 /** Overall bitrate above this is more than a delivery file of up to 1080p needs (30 fps; 1.5x for higher frame rates). */
@@ -199,6 +202,11 @@ export function checkVideo(videoPath, opts = {}) {
   const variableFrameRate =
     Number.isFinite(nominalFps) && Number.isFinite(averageFps) && averageFps > 0 && Math.abs(nominalFps - averageFps) / nominalFps > 0.01;
   const durationSec = Number(Number.parseFloat(probe.format?.duration || "0").toFixed(2));
+  // Tags ShotFlow writes into its own files (see SHOTFLOW_TAGS): silent on purpose, or a draft render.
+  const fileComment = String(probe.format?.tags?.comment || "");
+  const silentByRequest = fileComment.includes(SHOTFLOW_TAGS.silent);
+  const isDraft = fileComment.includes(SHOTFLOW_TAGS.draft);
+  const silentOk = Boolean(opts.silentOk) || silentByRequest;
   // Size and overall bitrate: a delivery file far above BITRATE_WARN_MBPS is reported (it uploads slowly and gains nothing).
   const fileBytes = Number(probe.format?.size) || fs.statSync(videoPath).size;
   const fileSizeMB = Number((fileBytes / 1e6).toFixed(1));
@@ -394,8 +402,8 @@ export function checkVideo(videoPath, opts = {}) {
     probeErrors.length === 0 &&
     blackSegments.length === 0 &&
     freezeSegments.length === 0 &&
-    (!audioTooQuiet || (audioSilent && Boolean(opts.silentOk))) &&
-    (!audioSilent || Boolean(opts.silentOk)) &&
+    (!audioTooQuiet || (audioSilent && silentOk)) &&
+    (!audioSilent || silentOk) &&
     audioGaps.length === 0 &&
     complianceIssues.length === 0 &&
     (beatAudit ? beatAudit.aligned : true) &&
@@ -494,8 +502,10 @@ export function checkVideo(videoPath, opts = {}) {
     // Silence is an error unless the caller says it is intended (opts.silentOk / --silent-ok).
     actionableIssues.push({
       code: "AUDIO_SILENT",
-      severity: opts.silentOk ? "info" : "error",
-      fix: opts.silentOk
+      severity: silentOk ? "info" : "error",
+      fix: silentByRequest
+        ? "The audio track is silent for the whole video: ShotFlow made this file without sound on purpose (no --audio was given)."
+        : opts.silentOk
         ? "The audio track is silent for the whole video (accepted: --silent-ok)."
         : "The audio track is silent for the whole video. If that is intended, run check with --silent-ok. Otherwise add sound and render again: narration (render without --no-tts), a music bed (assets/bgm.wav), or for a parallax render --audio <file>.",
     });
@@ -526,6 +536,13 @@ export function checkVideo(videoPath, opts = {}) {
       code: "LUFS_OUT_OF_RANGE",
       severity: "warn",
       fix: `Integrated loudness is ${lufs.integratedLufs} LUFS; the target is -14 (within ${LUFS_TOLERANCE_LU} LU). Render again without --no-lufs, or run 'shotflow master <file>' (a fixed gain of ${(-14 - lufs.integratedLufs).toFixed(1)} dB, with a limiter if peaks would pass -1.5 dBTP).`,
+    });
+  }
+  if (isDraft) {
+    actionableIssues.push({
+      code: "DRAFT_RENDER",
+      severity: "warn",
+      fix: "This file is a draft render (reduced size or frame rate, preview quality). Render the final ('shotflow blender render <dir> --final', or '--final --eevee') before delivering.",
     });
   }
   if (bitrateHigh) {

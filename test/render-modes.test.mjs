@@ -43,6 +43,11 @@ test("EN-1 / MP-3 / MP-4 / MP-11: every encoder writes tagged limited-range BT.7
     )));
     const p = await renderParallaxProject(par, {});
     assertDeliveryProfile(assert, p.outMp4, { fps: "10/1", label: "parallax" });
+    // TR-8-13: a parallax render without --audio is silent on purpose, and the default check accepts it.
+    const { checkVideo } = await import("../engine/check.mjs");
+    const quiet = checkVideo(p.outMp4);
+    assert.equal(quiet.passed, true, JSON.stringify(quiet.actionableIssues));
+    assert.equal(quiet.actionableIssues.find((i) => i.code === "AUDIO_SILENT")?.severity, "info");
 
     // Site recording transcode (synthetic VP8 WebM stands in for Playwright's capture)
     const webm = path.join(dir, "cap.webm");

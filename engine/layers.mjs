@@ -8,6 +8,7 @@ import { COLOR_VF, h264Args, movieTimescaleArgs, muxDuration } from "./encode.mj
 import { createFrameGrabber, openFramePipe } from "./framepipe.mjs";
 import { muxProgramAudio } from "./audio.mjs";
 import { safeJson } from "./html.mjs";
+import { SHOTFLOW_TAGS } from "./check.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SEGMENT_SWIFT = path.resolve(__dirname, "../scripts/segment_plates.swift");
@@ -1124,7 +1125,8 @@ export async function renderParallaxProject(projectDir, options = {}) {
     "-vf", COLOR_VF,
     ...h264Args({ fps }),
     "-r", String(fps),
-    ...(hasAudio ? ["-an"] : ["-c:a", "aac", "-b:a", "192k", "-t", muxDuration(totalFrames / fps)]),
+    // No --audio: the silent track is the tool's doing, and the file says so for 'shotflow check'.
+    ...(hasAudio ? ["-an"] : ["-c:a", "aac", "-b:a", "192k", "-t", muxDuration(totalFrames / fps), "-metadata", `comment=${SHOTFLOW_TAGS.silent}`]),
     ...movieTimescaleArgs(String(fps)),
     "-movflags", "+faststart",
     pictureOut

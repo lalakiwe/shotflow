@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { SIZES } from "./presets.mjs";
 import { buildCaptionChunks, synthesizeSceneAudio } from "./tts.mjs";
 import { writeMusicWav } from "./music.mjs";
-import { checkVideo } from "./check.mjs";
+import { SHOTFLOW_TAGS, checkVideo } from "./check.mjs";
 import { ENV_WITH_PATH, which } from "./env.mjs";
 import { muxProgramAudio } from "./audio.mjs";
 import { burnCaptions } from "./captions.mjs";
@@ -956,6 +956,13 @@ export async function renderBlenderProject(dir, opts = {}) {
     }
   } else {
     muxProgramAudio(resolvedRawVideo, videoPath, { narration: narrationMaster, bgm: bgmPath, bgmVolume: 0.22, workDir: outSub });
+  }
+
+  // A draft says so in the file itself, so 'shotflow check' and anyone handed the file can tell.
+  if (mode === "draft") {
+    const tagged = path.join(outSub, ".draft_tagged.mp4");
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-i", videoPath, "-map", "0", "-c", "copy", "-metadata", `comment=${SHOTFLOW_TAGS.draft}`, "-movflags", "+faststart", tagged], { env: ENV_WITH_PATH });
+    fs.renameSync(tagged, videoPath);
   }
 
   const coverTime = Math.min(2.0, Math.max(0.2, (timeline.totalSec || 4) * 0.25));
