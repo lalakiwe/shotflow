@@ -476,7 +476,7 @@ test("T2-7-2: a Mode 1C scene file draws the beats, the style list can be limite
   }
 });
 
-test("T5-7-3: 'shotflow layers' splits one image into two real layers by default and says what extra layers are", RENDER, async () => {
+test("T5-7-3: 'shotflow layers' splits one image into two real layers by default and says what extra layers are", { ...RENDER, skip: RENDER.skip || (process.platform !== "darwin" ? "Automatic Vision segmentation requires macOS" : false) }, async () => {
   const { execFileSync } = await import("node:child_process");
   const dir = tmpDir("layers-default");
   try {

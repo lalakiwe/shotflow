@@ -243,13 +243,11 @@ test("T13-9-1 / T1-8-10: a slower pace (a negative edge-tts rate) still reaches 
   const { spawnSync } = await import("node:child_process");
   const helper = path.join(import.meta.dirname, "..", "scripts", "edge_tts_words.py");
   const args = edgeWordsArgs({ voice: "zh-TW-HsiaoChenNeural", rateArg: "-10%", textPath: "t.txt", mp3Path: "o.mp3", wordsPath: "o.json" });
+  // Always use --rate=-10% (single token) so older Python argparse versions (e.g. 3.9) never treat "-10%" as a flag.
+  assert.ok(args.includes("--rate=-10%"), `expected --rate=-10% in ${JSON.stringify(args)}`);
   const ok = spawnSync("python3", [helper, ...args, "--check-args"], { encoding: "utf8" });
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(ok.stdout.trim(), "-10%");
-  // What went wrong before: "--rate -10%" as two arguments reads "-10%" as an option.
-  const old = spawnSync("python3", [helper, "--voice", "v", "--rate", "-10%", "--file", "t.txt", "--write-media", "o.mp3", "--write-words", "o.json", "--check-args"], { encoding: "utf8" });
-  assert.notEqual(old.status, 0);
-  assert.match(old.stderr, /argument --rate: expected one argument/);
 });
 
 test("T3-9-1: a Chinese caption line does not end on a number or a word like 每 that belongs to the measure word after it", async () => {

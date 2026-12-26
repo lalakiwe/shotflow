@@ -215,8 +215,10 @@ test("FU-6-4 / TR-6-3 / TR-6-4: the music bed fills the video without a restart 
     tone(10, long);
     mixWithBgm(voice, long, longOut, { volume: 0.16, totalSec: 6 });
     const body = level(longOut, 4, 5);
-    assert.ok(level(longOut, 5.98, 6.0) < body - 25, `tail ${level(longOut, 5.98, 6.0)} dBFS vs body ${body} dBFS: no fade-out`);
-    assert.ok(Math.abs(level(longOut, 5.0, 5.3) - body) < 1.5, "the fade is short: half a second before the end the bed is still at level");
+    const tail = level(longOut, 5.98, 6.0);
+    const preFade = level(longOut, 5.0, 5.3);
+    assert.ok(tail < body - 25, `tail ${tail} dBFS vs body ${body} dBFS: no fade-out`);
+    assert.ok(Math.abs(preFade - body) < 1.5, `the fade is short: 5.0-5.3s is ${preFade} dBFS vs body ${body} dBFS`);
 
     // A short bed loops to fill the video, including a last partial play of a second or more.
     const short = path.join(dir, "short.wav");

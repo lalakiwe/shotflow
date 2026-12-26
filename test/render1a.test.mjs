@@ -284,7 +284,15 @@ ffmpeg -y -v error -f lavfi -i "sine=frequency=220:duration=2.6" -af "volume='if
     const first = run("narrate", proj, "--default-sec", "2");
     assert.equal(first.status, 0, first.stderr);
     assert.match(first.stdout, /a01\.mp3: piper \(en_US-lessac-high\), 2\.6\ds, timing: pauses/);
-    assert.match(first.stdout, /subtitles\.srt: \d+ cues over 3 segments \(8\.27s\)/, first.stdout); // the 2.62 s clips make two segments of 94 frames, then 2 s
+    // MP3 encoder padding differs slightly by platform/FFmpeg build (e.g. 2.60s on Linux vs 2.62s on macOS).
+    const segFrames = (clip) => Math.max(1, Math.floor(Number((Number(probe(path.join(proj, clip)).format.duration) + 0.5).toFixed(2)) * 30 + 0.5));
+    const f1 = segFrames("a01.mp3");
+    const f2 = segFrames("a02.mp3");
+    const f3 = 60;
+    const totalSec = ((f1 + f2 + f3) / 30).toFixed(2);
+    const clip2Start = f1 / 30;
+    const clip2End = (f1 + f2) / 30;
+    assert.match(first.stdout, new RegExp(`subtitles\\.srt: \\d+ cues over 3 segments \\(${totalSec.replace(".", "\\.")}s\\)`), first.stdout);
     for (const f of ["a01.mp3", "a01.words.json", "a02.mp3", "a02.words.json", "subtitles.srt"]) assert.ok(fs.existsSync(path.join(proj, f)), f);
 
     const cues = fs.readFileSync(path.join(proj, "subtitles.srt"), "utf8").trim().split(/\n\n+/).map((block) => {
@@ -295,14 +303,14 @@ ffmpeg -y -v error -f lavfi -i "sine=frequency=220:duration=2.6" -af "volume='if
     const at = (needle) => cues.find((c) => c.text.includes(needle));
     assert.ok(at("old house").from < 0.2, JSON.stringify(cues));
     assert.ok(Math.abs(at("Steam").from - 1.4) < 0.1, `second sentence of clip 1 appears at ${at("Steam").from}s, spoken at 1.4s`);
-    assert.ok(Math.abs(at("cat watches").from - 3.133) < 0.15, `clip 2 starts at ${at("cat watches").from}s; its segment starts at 3.133s`);
-    assert.ok(Math.abs(at("Rain").from - 4.533) < 0.1, JSON.stringify(cues));
-    assert.ok(cues.every((c) => c.to <= 6.267 + 0.01), "no cue runs into the silent third segment");
+    assert.ok(Math.abs(at("cat watches").from - clip2Start) < 0.15, `clip 2 starts at ${at("cat watches").from}s; its segment starts at ${clip2Start.toFixed(3)}s`);
+    assert.ok(Math.abs(at("Rain").from - (clip2Start + 1.4)) < 0.1, JSON.stringify(cues));
+    assert.ok(cues.every((c) => c.to <= clip2End + 0.01), "no cue runs into the silent third segment");
 
     // The render script cuts exactly where the subtitles assume.
     const file = render1a(proj, "2");
     const { video } = probe(file);
-    assert.equal(Number(video.nb_frames), 94 + 94 + 60, "segments of 94, 94 and 60 frames, as the subtitles assumed");
+    assert.equal(Number(video.nb_frames), f1 + f2 + f3, `segments of ${f1}, ${f2} and ${f3} frames, as the subtitles assumed`);
 
     // Unchanged texts are not spoken again.
     const again = run("narrate", proj, "--default-sec", "2");
