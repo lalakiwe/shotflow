@@ -48,6 +48,7 @@ Usage:
   shotflow export-backend <dir> --backend remotion|hyperframes [--out <dir>]
   shotflow style-gallery [--out <html-or-dir>] [--style <kit-id>] [--aspect 9:16|4:5|1:1|16:9] [--from-spec <beats.json>] [--scene <scene.js>] [--styles <id,id,...>] [--new-scene <scene.js>] [--title <title>] [--duration 6] [--render] [--res 720|1080] [--voice <tts-voice>] [--music <style>] [--no-tts] [--offline] [--fps 24]
   shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--pace 1.0] [--music <style>] [--no-tts] [--offline] [--force]
+  shotflow master <audio-or-video> [--out <file>]
   shotflow blender render <dir> [--draft|--final] [--stills <sec,sec,...>] [--samples <n>] [--scale <10-100>] [--no-captions] [--export-glb] [--timeout <seconds>]
   shotflow check <video.mp4> [--lufs] [--strict-lufs] [--silent-ok] [--json] [--contact-sheet <out.jpg>] [--triplets <out.jpg>] [--ai-people] [--ai-disclosed] [--beats <beats.json>] [--cuts <t1,t2,...>]
   shotflow doctor [--json]
@@ -280,6 +281,18 @@ async function main() {
     }
     console.log(`edge-tts:   ${which("edge-tts") || "not installed"} (only for voices piper does not have, and for Chinese, Japanese and Korean)`);
     console.log("More piper voices: https://huggingface.co/rhasspy/piper-voices (install with 'shotflow voices install <name>')");
+    return;
+  }
+
+  if (command === "master") {
+    // Loudness for a mix made outside the engine: the same measured gain and limiter the renders use.
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { out: { type: "string" } } });
+    const input = positionals[0];
+    if (!input) throw new Error("Usage: shotflow master <audio-or-video> [--out <file>]");
+    const ext = path.extname(input);
+    const out = values.out || path.join(path.dirname(input), `${path.basename(input, ext)}_master${ext || ".wav"}`);
+    const { masterFile } = await import("../engine/audio.mjs");
+    console.log(JSON.stringify(masterFile(path.resolve(input), path.resolve(out)), null, 2));
     return;
   }
 

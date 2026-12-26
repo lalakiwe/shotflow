@@ -119,6 +119,38 @@ export function loudnessFilter(measured, target = LOUDNESS_TARGET) {
 
 // Ducking: the bed plays DUCK_GAP_GAIN louder than `volume` in pauses and is pulled back to
 // roughly `volume` while the voice is present, so `bgmVolume` keeps meaning "level under speech".
+/**
+ * Masters a finished mix (audio file, or a video whose picture is copied unchanged) to the loudness target
+ * the engine uses everywhere: one measured gain, plus a limiter only when peaks would pass the ceiling.
+ * For mixes made outside the engine (a hand-written Mode 1C script, an edited soundtrack).
+ */
+export function masterFile(input, output, target = LOUDNESS_TARGET) {
+  if (!fs.existsSync(input)) throw new Error(`File not found: ${input}`);
+  if (path.resolve(input) === path.resolve(output)) throw new Error("Choose an output path different from the input.");
+  const streams = spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", input], { encoding: "utf8", env: ENV_WITH_PATH });
+  const kinds = (streams.stdout || "").split(/\r?\n/).map((line) => line.trim());
+  if (!kinds.includes("audio")) throw new Error(`${input} has no audio stream to master.`);
+  const hasVideo = kinds.includes("video");
+  const measured = measureLoudness(input, target);
+  const filter = loudnessFilter(measured, target);
+  if (!filter) throw new Error(`${input} is silent: there is nothing to bring to ${target.I} LUFS.`);
+  fs.mkdirSync(path.dirname(path.resolve(output)), { recursive: true });
+  const lossless = /\.(wav|flac)$/i.test(output);
+  const audioCodec = lossless ? ["-ar", String(MASTER_SAMPLE_RATE)] : ["-c:a", "aac", "-b:a", "192k", "-ar", "44100"];
+  const args = ["-y", "-v", "error", "-i", input, "-af", filter, ...(hasVideo ? ["-c:v", "copy"] : ["-vn"]), ...audioCodec, ...(hasVideo ? ["-movflags", "+faststart"] : []), output];
+  const run = spawnSync("ffmpeg", args, { encoding: "utf8", env: ENV_WITH_PATH });
+  if (run.error || run.status !== 0) throw new Error(`ffmpeg could not master ${input}: ${(run.stderr || "").trim().split(/\r?\n/).slice(-2).join(" | ")}`);
+  const after = measureLoudness(output, target);
+  return {
+    output,
+    video: hasVideo ? "copied unchanged" : null,
+    before: { lufs: Number(measured.input_i), truePeak: Number(measured.input_tp) },
+    gainDb: Number((target.I - Number(measured.input_i)).toFixed(2)),
+    limiter: filter.includes("alimiter"),
+    after: after ? { lufs: Number(after.input_i), truePeak: Number(after.input_tp) } : null,
+  };
+}
+
 export const DUCK_GAP_GAIN = 2.5;
 const DUCK_COMPRESSOR = "sidechaincompress=threshold=0.03:ratio=5:attack=15:release=350";
 

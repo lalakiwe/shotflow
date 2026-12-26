@@ -310,3 +310,14 @@ test("FU-7-4 / TR-7-6: the Mode 1D final step keeps the project's frame size and
   assert.match(final, /\[warn\]/, "the step says what the size warning means");
   assert.match(final, /renderSettings|render_settings\.json/, "the step says where the settings used are recorded");
 });
+
+test("T4-7-3 / TR-7-9: the Mode 1C hand-mix recipe masters with 'shotflow master', not one-pass loudnorm", () => {
+  const skill = fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8");
+  assert.doesNotMatch(skill, /amix`[^\n]*loudnorm=I=-14/, "the recipe no longer chains loudnorm after amix");
+  assert.match(skill, /shotflow master <audio-or-video>/);
+  const recipe = skill.slice(skill.indexOf("pass the exact computed `adelay` values"));
+  assert.match(recipe.slice(0, 700), /shotflow master/);
+  assert.match(recipe.slice(0, 700), /do not (use|add) [^.]*loudnorm/i);
+  const help = execFileSync(process.execPath, [CLI, "--help"], { encoding: "utf8" });
+  assert.match(help, /shotflow master <audio-or-video> \[--out <file>\]/);
+});

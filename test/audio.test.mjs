@@ -311,3 +311,48 @@ test("T3-7-7: generated sound effects are the same every time", async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T4-7-3 / TR-7-9: 'shotflow master' brings a hand-made mix to -14 LUFS with one fixed gain, and copies a video's picture", () => {
+  const dir = tmpDir("master");
+  const meanDb = (file, from, to) => {
+    const run = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-vn", "-af", `atrim=${from}:${to},volumedetect`, "-f", "null", "-"], { encoding: "utf8" });
+    return Number(/mean_volume: (-?[\d.]+) dB/.exec(run.stderr)[1]);
+  };
+  try {
+    // A mix with a wide loudness range: 4 s quiet, 2 s loud. One-pass loudnorm would ride the gain on this.
+    const mix = path.join(dir, "premix.wav");
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=6", "-af", "volume='if(lt(t,4),0.02,0.5)':eval=frame", "-ar", "48000", "-ac", "2", mix]);
+    const out = path.join(dir, "master.wav");
+    const res = runCli(["master", mix, "--out", out]);
+    assert.equal(res.status, 0, res.stderr);
+    const info = JSON.parse(res.stdout);
+    assert.ok(Math.abs(info.after.lufs + 14) <= 1.0, JSON.stringify(info));
+    assert.ok(info.after.truePeak <= -1.0, JSON.stringify(info));
+    assert.ok(Math.abs(Number(probe(out).format.duration) - Number(probe(mix).format.duration)) < 0.002, "the length is unchanged");
+    // The quiet part moves by the same gain as reported: the balance of the mix is kept.
+    const quietGain = meanDb(out, 0.5, 3.5) - meanDb(mix, 0.5, 3.5);
+    assert.ok(Math.abs(quietGain - info.gainDb) <= 0.3, `quiet part moved ${quietGain.toFixed(2)} dB, reported gain ${info.gainDb} dB`);
+
+    // A video: the picture is copied, only the sound changes.
+    const video = path.join(dir, "in.mp4");
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=30:duration=2", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-af", "volume=0.05", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", video]);
+    const mastered = runCli(["master", video]);
+    assert.equal(mastered.status, 0, mastered.stderr);
+    const vinfo = JSON.parse(mastered.stdout);
+    assert.equal(vinfo.output, path.join(dir, "in_master.mp4"));
+    assert.equal(vinfo.video, "copied unchanged");
+    const frames = (file) => execFileSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:v", "-c", "copy", "-f", "md5", "-"], { encoding: "utf8" }).trim();
+    assert.equal(frames(vinfo.output), frames(video), "the video stream is bit-identical");
+    assert.ok(Math.abs(vinfo.after.lufs + 14) <= 1.0, JSON.stringify(vinfo));
+
+    // Silence and missing files are refused with a reason.
+    const silent = path.join(dir, "silent.wav");
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "1", silent]);
+    const refused = runCli(["master", silent]);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /is silent: there is nothing to bring to -14 LUFS/);
+    assert.match(runCli(["master", path.join(dir, "nope.wav")]).stderr, /File not found/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
