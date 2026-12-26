@@ -39,8 +39,22 @@ function createSceneApi(env) {
   };
   // Progress that starts when the narration says `word` (falls back to `fallback` seconds into the beat).
   const said = (word, fallback = 0.3, each = 0.6) => {
-    const needle = String(word).toLowerCase();
-    const hit = (beat.words || []).find((w) => String(w.text || "").toLowerCase().includes(needle));
+    const bare = (v) => String(v || "").toLowerCase().replace(/\s+/g, "");
+    const needle = bare(word);
+    const words = beat.words || [];
+    let hit = needle ? words.find((w) => bare(w.text).includes(needle)) : null;
+    if (!hit && needle) {
+      // The word may be spread over several timed entries (Chinese is timed character by character, and
+      // the voice service splits words where it likes): the entry that holds its first character counts.
+      const parts = words.map((w) => bare(w.text));
+      const at = parts.join("").indexOf(needle);
+      for (let i = 0, pos = 0; at >= 0 && i < parts.length; pos += parts[i].length, i++) {
+        if (at < pos + parts[i].length) {
+          hit = words[i];
+          break;
+        }
+      }
+    }
     const startAt = hit ? hit.startSec - beat.start : fallback;
     return easeOutExpo(clamp((local - startAt) / each, 0, 1));
   };

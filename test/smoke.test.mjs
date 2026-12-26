@@ -493,3 +493,21 @@ test("T7B-7-8: code lines keep their indentation", async () => {
     await browser.close();
   }
 });
+
+test("T2-8-2: s.said() finds a Chinese word that the voice service split over several timed entries", async () => {
+  const vm = await import("node:vm");
+  const source = fs.readFileSync(path.join(import.meta.dirname, "..", "engine", "mode1c", "scene_api.js"), "utf8");
+  const sandbox = { W: 1080, H: 1920, ctx: {}, clamp: (v, a, b) => Math.max(a, Math.min(b, v)), easeOutExpo: (x) => x, springOut: (x) => x, createRNG: () => () => 0.5, slicePolyline: (p) => p, drawAdaptiveStroke() {}, drawAdaptiveWash() {}, wrapLines: (t) => [t] };
+  vm.createContext(sandbox);
+  vm.runInContext(`${source}\nthis.createSceneApi = createSceneApi;`, sandbox);
+  const words = [..."春水堂把粉圓加進奶茶"].map((ch, i) => ({ text: ch, startSec: 10 + i, endSec: 11 + i }));
+  words.splice(5, 0, { text: "MP4", startSec: 14.5, endSec: 14.9 });
+  const at = (local) => sandbox.createSceneApi({ kit: {}, beat: { start: 10, words }, index: 0, local, dur: 12, t: 10 + local, boil: 0, pal: {}, dark: false });
+  // "加進" starts with the 7th entry (16 s in the video, 6 s into the beat); each = 1 s so progress is linear.
+  assert.equal(at(5.9).said("加進", 0.3, 1), 0);
+  assert.ok(Math.abs(at(6.5).said("加進", 0.3, 1) - 0.5) < 0.01);
+  assert.ok(Math.abs(at(2.5).said("堂把", 0.3, 1) - 0.5) < 0.01, "a word that spans two entries");
+  assert.ok(Math.abs(at(5.0).said("mp4", 0.3, 1) - 0.5) < 0.01, "a single entry still matches, whatever its case");
+  // A word that is never said falls back to the given time.
+  assert.ok(Math.abs(at(0.8).said("珍珠", 0.3, 1) - 0.5) < 0.01);
+});
