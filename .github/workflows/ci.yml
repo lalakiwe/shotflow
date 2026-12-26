@@ -3,13 +3,34 @@ on:
   push:
     branches: [main]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  fast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install FFmpeg & shellcheck
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg shellcheck
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test:fast
+
+  e2e:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,5 +46,4 @@ jobs:
       - run: npm ci
       - name: Install Playwright's ffmpeg (video capture for 'shotflow record')
         run: npx playwright-core install ffmpeg
-      - run: npm run lint
-      - run: npm test
+      - run: npm run test:e2e

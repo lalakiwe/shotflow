@@ -144,7 +144,7 @@ test("T6-7-1 / T6-7-2: Mode 1D caption cues come from the timeline, and render o
   }
 });
 
-test("T6-7-1 / T6-7-3: a Blender draft has burned-in captions, subtitles.srt, and its own cover and contact sheet", { skip: findBlenderBinary().found ? false : "Blender is not installed" }, () => {
+test("T6-7-1 / T6-7-3: a Blender draft has burned-in captions, subtitles.srt, and its own cover and contact sheet", { skip: !findBlenderBinary().found ? "Blender is not installed" : process.env.SHOTFLOW_TEST_BLENDER !== "1" ? "set SHOTFLOW_TEST_BLENDER=1 to run full Blender render tests" : false }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-blender-real-"));
   try {
     // Stand-in voice: 1.0 s of tone, 0.4 s pause, 1.2 s of tone.
@@ -336,7 +336,7 @@ test("TR-7-2: 'shotflow blender render' reports Chinese text with an outline off
   }
 });
 
-test("FU-7-4 / TR-7-6: a Mode 1D final keeps render data between frames, denoises on the render device, reports its settings, and warns when it is smaller than the project", { skip: findBlenderBinary().found ? false : "Blender is not installed" }, () => {
+test("FU-7-4 / TR-7-6: a Mode 1D final keeps render data between frames, denoises on the render device, reports its settings, and warns when it is smaller than the project", { skip: !findBlenderBinary().found ? "Blender is not installed" : process.env.SHOTFLOW_TEST_BLENDER !== "1" ? "set SHOTFLOW_TEST_BLENDER=1 to run full Blender render tests" : false }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-blender-final-"));
   const render = (...flags) => {
     const run = spawnSync(process.execPath, [CLI, "blender", "render", dir, ...flags], { encoding: "utf8", timeout: 400000 });
@@ -379,7 +379,7 @@ test("FU-7-4 / TR-7-6: a Mode 1D final keeps render data between frames, denoise
   }
 });
 
-test("T14-8-1: 'blender render --final --eevee' gives a full-size, full-frame-rate final when Cycles does not fit the time", { skip: findBlenderBinary().found ? false : "Blender is not installed" }, () => {
+test("T14-8-1: 'blender render --final --eevee' gives a full-size, full-frame-rate final when Cycles does not fit the time", { skip: !findBlenderBinary().found ? "Blender is not installed" : process.env.SHOTFLOW_TEST_BLENDER !== "1" ? "set SHOTFLOW_TEST_BLENDER=1 to run full Blender render tests" : false }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-blender-eevee-"));
   try {
     initBlenderProject(dir, { size: "16:9", fps: 30, title: "Fast final", noTts: true, offline: true, beats: [{ title: "One", narration: "One.", durationSec: 1 }] });

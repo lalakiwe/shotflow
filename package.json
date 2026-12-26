@@ -12,7 +12,10 @@
   "license": "Apache-2.0",
   "scripts": {
     "lint": "node scripts/lint.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:fast": "node --test test/blender.test.mjs test/check.test.mjs test/layers.test.mjs test/meta.test.mjs test/render1a.test.mjs test/security.test.mjs",
+    "test:e2e": "node --test test/audio.test.mjs test/render-modes.test.mjs test/render-safety.test.mjs test/render.test.mjs test/scene.test.mjs test/smoke.test.mjs test/tts.test.mjs",
+    "test:blender": "SHOTFLOW_TEST_BLENDER=1 node --test test/blender.test.mjs"
   },
   "dependencies": {
     "katex": "^0.19.2",

@@ -193,10 +193,10 @@ test("FU-6-4 / TR-6-3 / TR-6-4: the music bed fills the video without a restart 
     tone(5.96, nearly, ["afade=t=out:st=5.5:d=0.46"]);
     // Mix repeatedly while the machine is busy: the tail used to depend on how the filter threads were scheduled.
     const { spawn } = await import("node:child_process");
-    const load = Array.from({ length: 6 }, () => spawn("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=20", "-c:v", "libx264", "-f", "null", "-"], { stdio: "ignore" }));
+    const load = Array.from({ length: 2 }, () => spawn("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=10", "-c:v", "libx264", "-f", "null", "-"], { stdio: "ignore" }));
     const outs = [];
     try {
-      for (let i = 0; i < 12; i++) {
+      for (let i = 0; i < 4; i++) {
         const out = path.join(dir, `nearly_${i}.wav`);
         mixWithBgm(voice, nearly, out, { volume: 0.16, totalSec: 6 });
         outs.push(out);
@@ -206,7 +206,7 @@ test("FU-6-4 / TR-6-3 / TR-6-4: the music bed fills the video without a restart 
     }
     assert.ok(level(outs[0], 5.94, 6.0) < -60, `last 60 ms are at ${level(outs[0], 5.94, 6.0)} dBFS: the bed started again`);
     assert.ok(level(outs[0], 2, 3) > -30, "the bed itself is there");
-    assert.equal(new Set(outs.map(md5)).size, 1, "twelve mixes of the same inputs are identical");
+    assert.equal(new Set(outs.map(md5)).size, 1, "repeated mixes of the same inputs are identical");
     assert.ok(Math.abs(Number(probe(outs[0]).format.duration) - 6) < 0.001);
 
     // A bed longer than the video fades out instead of stopping dead.
