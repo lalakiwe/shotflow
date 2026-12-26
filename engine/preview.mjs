@@ -1637,6 +1637,13 @@ export async function exportMode1CVideo(outDir, opts = {}) {
         if (audit.elements < MODE1C_MIN_ELEMENTS) {
           warnings.push(`beat ${beat.id}: the scene draws ${audit.elements} elements; a beat needs at least ${MODE1C_MIN_ELEMENTS} (background, subject with its parts, foreground).`);
         }
+        // The beat must not open on an empty picture (a title or caption alone until the first reveal).
+        if (beat.end - beat.start >= 2.5) {
+          const opening = await page.evaluate((t) => window.sceneAudit(t), beat.start + 1.0);
+          if (opening && opening.elements < 2) {
+            warnings.push(`beat ${beat.id}: one second in, the picture is still empty (${opening.elements} element${opening.elements === 1 ? "" : "s"}). Bring the background and the main subject in from the start of the beat (s.reveal(0, n)) and keep s.said() for the details the voice names.`);
+          }
+        }
         const a = audit.area;
         for (const box of audit.texts.filter((b) => b.shown)) {
           if (box.x < a.x - 2 || box.x + box.w > a.x + a.w + 2 || box.y < a.y - 2 || box.y + box.h > a.y + a.h + 2) {

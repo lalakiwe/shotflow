@@ -26,7 +26,9 @@
 //   s.enter(progress, x, y, () => { ...plain canvas drawing on s.ctx... })   fade + rise + scale entrance
 //
 // Rules the render checks: at least 12 elements per beat (background, subject with its parts, foreground),
-// at least two things that keep moving, and every text inside s.area. Never use Math.random() or the
+// something on screen within the first second of every beat (start the background and the main subject
+// with s.reveal(0, n); s.said() is for the details the voice names later), at least two things that keep
+// moving, and every text inside s.area. Never use Math.random() or the
 // clock: everything must depend only on the values in `s`, so each frame is the same on every run.
 
 SHOTFLOW_SCENE = {

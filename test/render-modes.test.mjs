@@ -723,6 +723,27 @@ test("TR-8-4 / FU-8-7 / REG-8-1: in a custom scene a pencil-watercolour fill is 
   }
 });
 
+test("TR-8-7 / FU-8-13 (Mode 1C): a scene whose beat shows nothing for its first second is reported", RENDER, async () => {
+  const { exportMode1CVideo } = await import("../engine/preview.mjs");
+  const { findChrome } = await import("../engine/env.mjs");
+  const dir = tmpDir("c-empty-open");
+  try {
+    const beats = [{ id: "01", title: "One", narration: "x", durationSec: 5 }, { id: "02", title: "Two", narration: "y", durationSec: 5 }];
+    // Fourteen elements, but in beat 1 all of them wait three seconds; beat 2 starts at once.
+    const scene = path.join(dir, "late.js");
+    fs.writeFileSync(scene, `SHOTFLOW_SCENE = { drawBeat(ctx, s) {
+  const go = s.index === 0 ? s.said("no such word", 3) : s.reveal(0, 1);
+  for (let i = 0; i < 14; i++) { const [dx, dy] = s.drift(i, 3); s.circle(s.area.x + (s.area.w * (i + 0.5)) / 14 + dx, s.area.cy + dy, s.unit * 0.03, { fill: s.pal.primary, progress: go }); }
+} };
+`);
+    const res = await exportMode1CVideo(path.join(dir, "out"), { beats, style: "riso", aspect: "16:9", scenePath: scene, noTts: true, fps: 12, chromePath: findChrome() });
+    assert.deepEqual(res.warnings.filter((w) => /one second in/.test(w)), ["beat 01: one second in, the picture is still empty (0 elements). Bring the background and the main subject in from the start of the beat (s.reveal(0, n)) and keep s.said() for the details the voice names."]);
+    assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "engine", "mode1c", "scene_template.js"), "utf8"), /something on screen within the first second of every beat/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("T2-8-9: at a Mode 1C beat change the caption card shows one text, not the old and the new on top of each other", RENDER, async () => {
   const { buildMode1CStyleGalleryHtml } = await import("../engine/preview.mjs");
   const { findChrome } = await import("../engine/env.mjs");
