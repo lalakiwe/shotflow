@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { ROOT, canRender, loudness as loudnessOf, probe, runCli, tmpDir, writeProject } from "./helpers.mjs";
+import { IS_WIN, ROOT, canRender, loudness as loudnessOf, probe, runCli, tmpDir, writeProject } from "./helpers.mjs";
 
 const RENDER = canRender() ? {} : { skip: "Chrome/Chromium or playwright-core not available" };
 const ff = (args) => execFileSync("ffmpeg", ["-y", "-v", "error", ...args]);
@@ -32,14 +32,16 @@ test("RL-1: background music is found as wav/m4a/mp3 in assets/ or the project r
     assert.match(res.stdout, /BGM:\s+.*assets[\\/]bgm\.wav/);
     assert.ok(volume(path.join(dir, "out", "final.mp4")).mean > -60, "assets/bgm.wav must be audible in the output");
 
-    // Mode 1A accepts the same extensions next to the stills.
-    const a = path.join(dir, "a");
-    fs.mkdirSync(a);
-    ff(["-f", "lavfi", "-i", "color=c=navy:s=360x640", "-frames:v", "1", path.join(a, "p01.png")]);
-    fs.copyFileSync(path.join(dir, "assets", "bgm.wav"), path.join(a, "bgm.wav"));
-    execFileSync("bash", [path.join(ROOT, "scripts", "render_ffmpeg.sh"), a, "9:16", "1"], { env: { ...process.env, SHOTFLOW_RES: "360p" }, stdio: "pipe" });
-    assert.ok(volume(path.join(a, "final.mp4")).mean > -60, "Mode 1A must mix bgm.wav");
-    assert.ok(probe(path.join(a, "final.mp4")).audio);
+    // Mode 1A accepts the same extensions next to the stills (POSIX bash script).
+    if (!IS_WIN) {
+      const a = path.join(dir, "a");
+      fs.mkdirSync(a);
+      ff(["-f", "lavfi", "-i", "color=c=navy:s=360x640", "-frames:v", "1", path.join(a, "p01.png")]);
+      fs.copyFileSync(path.join(dir, "assets", "bgm.wav"), path.join(a, "bgm.wav"));
+      execFileSync("bash", [path.join(ROOT, "scripts", "render_ffmpeg.sh"), a, "9:16", "1"], { env: { ...process.env, SHOTFLOW_RES: "360p" }, stdio: "pipe" });
+      assert.ok(volume(path.join(a, "final.mp4")).mean > -60, "Mode 1A must mix bgm.wav");
+      assert.ok(probe(path.join(a, "final.mp4")).audio);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

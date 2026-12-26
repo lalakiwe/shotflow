@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { normalizeScenes } from "../engine/project.mjs";
-import { canRender, probe, runCli, tmpDir, writeProject } from "./helpers.mjs";
+import { POSIX_SKIP, canRender, probe, runCli, tmpDir, writeProject } from "./helpers.mjs";
 
 const RENDER = canRender() ? {} : { skip: "Chrome/Chromium or playwright-core not available" };
 
@@ -326,7 +326,7 @@ test("NF-5: every frame lasts exactly one frame period, including the first fram
   }
 });
 
-test("SE-4: --offline keeps a render off the network (no web fonts, no online TTS) and the README lists every network path", RENDER, async () => {
+test("SE-4: --offline keeps a render off the network (no web fonts, no online TTS) and the README lists every network path", { ...RENDER, skip: RENDER.skip || POSIX_SKIP }, async () => {
   const readme = fs.readFileSync(path.join(import.meta.dirname, "..", "README.md"), "utf8");
   const section = readme.slice(readme.indexOf("## Network use"));
   assert.ok(readme.includes("## Network use"), "README needs a 'Network use' section");

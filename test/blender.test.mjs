@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { findBlenderBinary, initBlenderProject } from "../engine/blender.mjs";
-import { CLI } from "./helpers.mjs";
+import { CLI, findPythonBin } from "./helpers.mjs";
 
 test("findBlenderBinary returns structured detection result", () => {
   const info = findBlenderBinary();
@@ -42,7 +42,7 @@ test("initBlenderProject scaffolds Audio-First timeline, valid Python bpy script
     assert.ok(timeline.beats[1].startFrame >= timeline.beats[0].endFrame);
 
     // Ensure generated Python script has valid syntax (no Blender install required)
-    execFileSync("python3", ["-m", "py_compile", res.scriptPath]);
+    execFileSync(findPythonBin(), ["-m", "py_compile", res.scriptPath]);
 
     const preview = fs.readFileSync(res.previewHtmlPath, "utf8");
     assert.match(preview, /out\/draft\.mp4/);
@@ -131,7 +131,7 @@ test("T6-7-1 / T6-7-2: Mode 1D caption cues come from the timeline, and render o
       assert.ok(script.includes(piece), `scene template lacks ${piece}`);
     }
     assert.ok(!/\.use_nodes = True\n(?!\s)/.test(script.replace(/if mat\.node_tree is None:\n\s+mat\.use_nodes = True/, "")), "materials are created through make_material()");
-    execFileSync("python3", ["-m", "py_compile", res.scriptPath]);
+    execFileSync(findPythonBin(), ["-m", "py_compile", res.scriptPath]);
     if (findBlenderBinary().found) {
       await assert.rejects(() => renderBlenderProject(dir, { samples: 1.5 }), /--samples must be a whole number/);
       await assert.rejects(() => renderBlenderProject(dir, { scale: 5 }), /--scale is a resolution percentage from 10 to 100/);
