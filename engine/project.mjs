@@ -153,8 +153,8 @@ export function validateVideoConfig(config) {
   if (config.size !== undefined && !SIZES[config.size]) {
     throw new Error(`video.json: unknown size '${config.size}'. Use one of: ${Object.keys(SIZES).join(", ")}.`);
   }
-  if (config.captions !== undefined && !["bold", "subtle", "none", false].includes(config.captions)) {
-    throw new Error(`video.json: unknown captions mode '${config.captions}'. Use bold, subtle, or none.`);
+  if (config.captions !== undefined && !["large", "bold", "subtle", "none", false].includes(config.captions)) {
+    throw new Error(`video.json: unknown captions mode '${config.captions}'. Use large, bold, subtle, or none.`);
   }
   return Object.keys(config)
     .filter((k) => !VIDEO_KEYS.has(k))

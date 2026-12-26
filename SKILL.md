@@ -97,7 +97,7 @@ When a request asks for several videos (a series, one video per platform, or "on
 
 ## Mode 1B Project Reference (`video.json` and `scenes.json`)
 
-**`video.json`** (one object): `title`, `look` (`midnight` | `studio` | `editorial` | `blueprint`), `size` (`16:9` | `9:16` | `4:5` | `1:1`), `fps` (default 30), `voice` (see **Narration Voice Policy**), `pace` (default 1.0; lower is slower), `captions` (`"bold"` | `"subtle"`; omit for none), `bgm` (path to a music file; otherwise `assets/bgm.*` is used), `bgmVolume` (default 0.16), `googleFonts`.
+**`video.json`** (one object): `title`, `look` (`midnight` | `studio` | `editorial` | `blueprint`), `size` (`16:9` | `9:16` | `4:5` | `1:1`), `fps` (default 30), `voice` (see **Narration Voice Policy**), `pace` (default 1.0; lower is slower), `captions` (the narration line being spoken, burned in at the bottom of the safe area: `"subtle"` 3.8% of the frame's short side, `"bold"` 5%, `"large"` 6.6% for a request such as "big captions"; omit for none. The position is fixed), `bgm` (path to a music file; otherwise `assets/bgm.*` is used), `bgmVolume` (default 0.16), `googleFonts`.
 
 **`scenes.json`** (a list of scenes, shown in order). Every scene:
 

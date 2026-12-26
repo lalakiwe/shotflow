@@ -10,6 +10,7 @@ import { buildAudioMaster, findBgm, loudnessFilter, measureLoudness, mixWithBgm 
 import { pickTextColor } from "./color.mjs";
 import { createFrameGrabber, openFramePipe } from "./framepipe.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
+import { CAPTION_FONT_SHARE } from "./captions.mjs";
 import { safeJson } from "./html.mjs";
 import { buildCaptionChunks, buildSrt, enforceCharacterBudget, findTriggerTime, mixedVoiceNotice, synthesizeSceneAudio } from "./tts.mjs";
 import {
@@ -354,7 +355,7 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
 
   // On-screen captions (video.json "captions": "bold" | "subtle"): the narration line being spoken,
   // placed at the bottom edge of the safe area.
-  const captionMode = ["bold", "subtle"].includes(renderOpts.captions) && !transparent ? renderOpts.captions : null;
+  const captionMode = Object.hasOwn(CAPTION_FONT_SHARE, renderOpts.captions || "") && !transparent ? renderOpts.captions : null;
   let captionHtml = "";
   let allCaptionTexts = [];
   if (captionMode && scene.narration) {
@@ -363,7 +364,7 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
     const active = chunks.find((c, i) => currentSec >= c.startSec - 0.05 && currentSec < (i + 1 < chunks.length ? chunks[i + 1].startSec - 0.05 : c.endSec + 0.35));
     if (active) captionHtml = `<div class="sf-caption ${captionMode}"><span>${esc(active.text)}</span></div>`;
   }
-  const captionSize = captionMode === "bold" ? stage.fontPx(0.05) : stage.fontPx(0.038);
+  const captionSize = stage.fontPx(CAPTION_FONT_SHARE[captionMode] || CAPTION_FONT_SHARE.subtle);
 
   const stageTransform = gagType === "diagonal-tilt" ? "transform: rotate(-3.5deg);" : "";
   const morphP = morphType && currentSec > durationSec - morphWindow
@@ -447,7 +448,7 @@ ${fontAssets.headLinks}
   .stage { width: 100%; height: 100%; padding-bottom: var(--cap); display: flex; align-items: center; justify-content: center; ${stageTransform} }
   .sf-caption { position: fixed; left: ${safePadding.left}px; right: ${safePadding.right}px; bottom: ${safePadding.bottom}px; display: flex; justify-content: center; z-index: 14; pointer-events: none; }
   .sf-caption span { font-size: ${captionSize}px; line-height: 1.3; text-align: center; text-wrap: balance; padding: 0.35em 0.8em; border-radius: 0.5em; background: rgba(8, 10, 16, 0.72); color: #ffffff; }
-  .sf-caption.bold span { font-weight: 800; }
+  .sf-caption.bold span, .sf-caption.large span { font-weight: 800; }
   .sf-caption.subtle span { font-weight: 600; background: rgba(8, 10, 16, 0.5); }
   .sf-hud { position: fixed; top: ${Math.max(24, safePadding.top - 48)}px; right: ${Math.max(28, safePadding.right)}px; white-space: nowrap; font-family: ${look.fontMono}; font-size: 16px; color: ${look.muted}; background: ${look.surface}; border: 1px solid ${look.surfaceBorder}; padding: 6px 14px; border-radius: 999px; z-index: 15; display: flex; align-items: center; gap: 10px; }
   .sf-stitch span, .sf-tape span { display: inline-block; height: 4px; background: ${look.accent}; border-radius: 4px; min-width: 12px; max-width: 120px; }
@@ -693,7 +694,7 @@ export async function renderProject(projectDir, opts = {}) {
           featureMediaTag: resolveFeatureMediaTag(scene, projectDir),
         };
         const captionTexts =
-          ["bold", "subtle"].includes(config.captions) && !transparent && scene.narration
+          Object.hasOwn(CAPTION_FONT_SHARE, config.captions || "") && !transparent && scene.narration
             ? buildCaptionChunks(scene.narration, cues, durationSec).map((chunk) => chunk.text)
             : [];
         const sceneNeedsFonts = waitForFonts || Boolean(scene.formula);

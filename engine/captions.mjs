@@ -13,6 +13,12 @@ import { SIZES } from "./presets.mjs";
 import { escapeHtml } from "./html.mjs";
 
 /** Safe-area padding for a frame of this size: the preset with the nearest aspect ratio, scaled. */
+/**
+ * Caption text height as a share of the frame's short side, the same in every mode:
+ * subtle 3.8% (41 px on 1080), bold 5% (54 px), large 6.6% (71 px).
+ */
+export const CAPTION_FONT_SHARE = { subtle: 0.038, bold: 0.05, large: 0.066 };
+
 export function captionGeometry(width, height, mode = "bold") {
   const ratio = width / height;
   const nearest = Object.values(SIZES).reduce((best, size) =>
@@ -24,7 +30,7 @@ export function captionGeometry(width, height, mode = "bold") {
     left: Math.round(nearest.safePadding.left * scale),
     right: Math.round(nearest.safePadding.right * scale),
     bottom: Math.round(nearest.safePadding.bottom * scale),
-    fontPx: Math.max(12, Math.round(minSide * (mode === "subtle" ? 0.03 : 0.044))),
+    fontPx: Math.max(12, Math.round(minSide * (CAPTION_FONT_SHARE[mode] || CAPTION_FONT_SHARE.bold))),
   };
 }
 

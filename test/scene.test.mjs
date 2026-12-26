@@ -275,3 +275,31 @@ test("T3-8-1: Chinese narration that names a few Latin words is still captioned 
   const latin = buildCaptionChunks("Our Taipei cafe is called 老屋 and it opens at seven every morning.", [], 6).map((c) => c.text);
   assert.equal(latin.join(" "), "Our Taipei cafe is called 老屋 and it opens at seven every morning.");
 });
+
+test("T10-8-1: captions can be asked for large, and every mode's burned-in captions share the same sizes", async () => {
+  const { CAPTION_FONT_SHARE, captionGeometry } = await import("../engine/captions.mjs");
+  assert.deepEqual(CAPTION_FONT_SHARE, { subtle: 0.038, bold: 0.05, large: 0.066 });
+  const scene = { id: "c", layout: "hero", headline: "h", narration: "A caption line." };
+  const size = async (mode, sizeKey) => Number((await buildSceneHtml(scene, LOOKS.midnight, SIZES[sizeKey], 0.5, 3, [], process.cwd(), { captions: mode, sizeKey })).match(/\.sf-caption span \{ font-size: (\d+)px/)[1]);
+  assert.deepEqual([await size("subtle", "9:16"), await size("bold", "9:16"), await size("large", "9:16")], [41, 54, 71]);
+  assert.match(await buildSceneHtml(scene, LOOKS.midnight, SIZES["9:16"], 0.5, 3, [], process.cwd(), { captions: "large", sizeKey: "9:16" }), /<div class="sf-caption large"><span>A caption line\.<\/span>/);
+  // Mode 1D and parallax captions (burned in after the render) use the same share of the frame.
+  assert.deepEqual(["subtle", "bold", "large"].map((m) => captionGeometry(1080, 1920, m).fontPx), [41, 54, 71]);
+  // The project loader accepts it and the reference documents it.
+  const { loadProject } = await import("../engine/project.mjs");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-capl-"));
+  try {
+    fs.writeFileSync(path.join(dir, "video.json"), JSON.stringify({ title: "T", captions: "large" }));
+    fs.writeFileSync(path.join(dir, "scenes.json"), JSON.stringify([scene]));
+    assert.equal(loadProject(dir).config.captions, "large");
+    fs.writeFileSync(path.join(dir, "video.json"), JSON.stringify({ title: "T", captions: "huge" }));
+    assert.throws(() => loadProject(dir), /unknown captions mode 'huge'\. Use large, bold, subtle, or none\./);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  const skill = fs.readFileSync(path.join(import.meta.dirname, "..", "SKILL.md"), "utf8");
+  assert.match(skill, /"large"[^\n]*6\.6%/);
+});
