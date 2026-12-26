@@ -3,7 +3,8 @@ set -euo pipefail
 REAL_HOME="${HOME:-$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || echo "")}"
 VENV_DIR="${SHOTFLOW_VENV_DIR:-$HOME/.shotflow-venv}"
 [[ ! -d "$VENV_DIR" && -d "$REAL_HOME/.shotflow-venv" ]] && VENV_DIR="$REAL_HOME/.shotflow-venv"
-# Default narration voice: the piper "high" model (see engine/tts.mjs PIPER_DEFAULT_VOICES)
+# Local narration voice (used with --offline, by name, and as the fallback): the piper "high" model
+# (see engine/tts.mjs PIPER_DEFAULT_VOICES). The default voice is edge-tts, installed below as well.
 PIPER_VOICE="en_US-lessac-high"
 PIPER_DIR="${SHOTFLOW_PIPER_DIR:-$HOME/.shotflow-cache/piper}"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$VENV_DIR/bin:$REAL_HOME/.shotflow-venv/bin:$PATH"

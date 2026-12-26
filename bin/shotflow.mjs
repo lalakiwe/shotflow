@@ -54,10 +54,10 @@ Usage:
   shotflow doctor [--json]
   shotflow --help
 
-Narration voice: the piper "high" voice of the narration's language (English: en_US-lessac-high) unless
---voice or "voice" in video.json names another one. A piper voice name (see 'shotflow voices') is spoken by
-piper; any other name (for example en-US-AvaNeural or zh-TW-HsiaoChenNeural) is spoken by edge-tts, which
-sends the text to an online service. Chinese, Japanese and Korean narration uses edge-tts by default.
+Narration voice: the edge-tts neural voice of the narration's language (English: en-US-AndrewNeural,
+Chinese: zh-TW-HsiaoChenNeural) unless --voice or "voice" in video.json names another one. edge-tts sends
+the narration text to an online service. A piper voice name (see 'shotflow voices', for example
+en_US-lessac-high) is spoken by piper on this machine, and --offline always uses piper.
 `;
 
 /**

@@ -114,12 +114,12 @@ export async function collectDoctorChecks() {
     piperReady,
     false,
     piperReady
-      ? `${piper}, voices: ${piperVoices.join(", ")} (default narration voice, offline)`
+      ? `${piper}, voices: ${piperVoices.join(", ")} (local narration voice: --offline, by name, and the fallback)`
       : piper
-        ? `${piper}, but the default voice is missing: run 'shotflow voices install ${defaultVoice}'`
-        : "not installed (default narration voice): run './scripts/setup.sh --mode 1b'"
+        ? `${piper}, but the local voice is missing: run 'shotflow voices install ${defaultVoice}'`
+        : "not installed (local narration voice for --offline): run './scripts/setup.sh --mode 1b'"
   );
-  add("edge-tts", edge, false, edge || "not installed (online neural TTS: only for voices piper lacks, and Chinese/Japanese/Korean narration)");
+  add("edge-tts", edge, false, edge ? `${edge} (default narration voice, online)` : "not installed (default narration voice, online): run './scripts/setup.sh --mode 1b'");
   add("say", sayVoices.length > 0, false, sayVoices.length > 0 ? `${sayVoices.length} macOS voices (last-resort fallback, robotic)` : "not available (macOS only)");
   add("tts", edge || sayVoices.length > 0 || piperReady, false, edge || sayVoices.length > 0 || piperReady ? "at least one TTS engine available" : "NO TTS ENGINE: narration needs piper, edge-tts, or macOS say (or render with --no-tts)");
 

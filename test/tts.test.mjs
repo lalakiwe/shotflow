@@ -94,41 +94,53 @@ test("RL-8: an unreadable audio file fails with a clear duration error", async (
   }
 });
 
-test("UR-1: narration defaults to the piper high voice; edge-tts is used only for voices piper does not have", async () => {
+test("UR-2: narration defaults to the edge-tts neural voice; piper is the local voice for --offline, by name, and as the fallback", async () => {
   const { planNarration } = await import("../engine/tts.mjs");
   const all = { piper: true, piperModel: (name) => (name === "en_US-lessac-high" || name === "en_US-ryan-high" ? `/voices/${name}.onnx` : null), edge: true, say: true };
   const engines = (plan) => plan.attempts.map((a) => `${a.engine}:${a.voice}`);
   const EN = "Water at ninety two degrees pulls sugars out of the grounds.";
   const ZH = "九十二度的水先把糖分帶出來。";
 
-  // No voice asked for: piper high first, even though edge-tts is installed.
-  assert.deepEqual(engines(planNarration({ text: EN, available: all })), ["piper:en_US-lessac-high", "edge-tts:en-US-AndrewNeural", "say:en-US-AndrewNeural"]);
-  assert.equal(planNarration({ text: EN, available: all }).attempts[0].model, "/voices/en_US-lessac-high.onnx");
-  // Another piper voice by name.
-  assert.equal(engines(planNarration({ text: EN, voice: "en_US-ryan-high", available: all }))[0], "piper:en_US-ryan-high");
-  // A voice piper does not have: edge-tts, with piper as the fallback before the system voice.
-  assert.deepEqual(engines(planNarration({ text: EN, voice: "en-US-AvaNeural", available: all })), ["edge-tts:en-US-AvaNeural", "piper:en_US-lessac-high", "say:en-US-AvaNeural"]);
-  // A language without a piper high voice: edge-tts.
+  // No voice asked for: the online neural voice first, piper high as the local stand-by, then the system voice.
+  const def = planNarration({ text: EN, available: all });
+  assert.deepEqual(engines(def), ["edge-tts:en-US-AndrewNeural", "piper:en_US-lessac-high", "say:en-US-AndrewNeural"]);
+  assert.equal(def.attempts[1].model, "/voices/en_US-lessac-high.onnx");
+  assert.match(def.notices.join(" "), /edge-tts, an online service.*--offline/, "the plan says the text goes to an online service");
   assert.deepEqual(engines(planNarration({ text: ZH, available: all })), ["edge-tts:zh-TW-HsiaoChenNeural", "say:zh-TW-HsiaoChenNeural"]);
-  // --offline never plans the online engine.
-  assert.deepEqual(engines(planNarration({ text: EN, voice: "en-US-AvaNeural", offline: true, available: all })), ["piper:en_US-lessac-high", "say:en-US-AvaNeural"]);
-  assert.deepEqual(engines(planNarration({ text: ZH, offline: true, available: all })), ["say:zh-TW-HsiaoChenNeural"]);
+  // A named edge-tts voice.
+  assert.deepEqual(engines(planNarration({ text: EN, voice: "en-US-AvaNeural", available: all })), ["edge-tts:en-US-AvaNeural", "piper:en_US-lessac-high", "say:en-US-AvaNeural"]);
+  // A piper voice by name stays on piper.
+  const ryan = planNarration({ text: EN, voice: "en_US-ryan-high", available: all });
+  assert.equal(engines(ryan)[0], "piper:en_US-ryan-high");
+  assert.doesNotMatch(ryan.notices.join(" "), /online service/);
+  // --offline never plans the online engine: piper high speaks, without a complaint when no voice was named.
+  const offline = planNarration({ text: EN, offline: true, available: all });
+  assert.deepEqual(engines(offline), ["piper:en_US-lessac-high", "say:en-US-AndrewNeural"]);
+  assert.deepEqual(offline.notices, []);
+  const offlineNamed = planNarration({ text: EN, voice: "en-US-AvaNeural", offline: true, available: all });
+  assert.deepEqual(engines(offlineNamed), ["piper:en_US-lessac-high", "say:en-US-AvaNeural"]);
+  assert.match(offlineNamed.notices.join(" "), /'en-US-AvaNeural' needs edge-tts, which --offline does not allow/);
+  const offlineZh = planNarration({ text: ZH, offline: true, available: all });
+  assert.deepEqual(engines(offlineZh), ["say:zh-TW-HsiaoChenNeural"]);
+  assert.match(offlineZh.notices.join(" "), /needs edge-tts, which --offline does not allow/);
 
-  // piper or its voice missing: say so, and fall back rather than fail.
-  const noPiper = planNarration({ text: EN, available: { ...all, piper: false } });
+  // An engine or voice missing: say so, and fall back rather than fail.
+  const noEdge = planNarration({ text: EN, available: { ...all, edge: false } });
+  assert.deepEqual(engines(noEdge), ["piper:en_US-lessac-high", "say:en-US-AndrewNeural"]);
+  assert.match(noEdge.notices.join(" "), /edge-tts is not installed, so the default narration voice is unavailable.*setup\.sh/);
+  const noEdgeNamed = planNarration({ text: EN, voice: "en-US-AvaNeural", available: { ...all, edge: false } });
+  assert.match(noEdgeNamed.notices.join(" "), /'en-US-AvaNeural' needs edge-tts, which is not installed/);
+  const noPiper = planNarration({ text: EN, voice: "en_US-lessac-high", available: { ...all, piper: false } });
   assert.deepEqual(engines(noPiper), ["edge-tts:en-US-AndrewNeural", "say:en-US-AndrewNeural"]);
-  assert.match(noPiper.notices.join(" "), /piper is not installed.*setup\.sh/);
+  assert.match(noPiper.notices.join(" "), /piper is not installed/);
   const noVoice = planNarration({ text: EN, voice: "en_GB-cori-high", available: all });
   assert.deepEqual(engines(noVoice), ["piper:en_US-lessac-high", "edge-tts:en-US-AndrewNeural", "say:en-US-AndrewNeural"]);
   assert.match(noVoice.notices.join(" "), /voice 'en_GB-cori-high' is not installed.*shotflow voices install en_GB-cori-high/);
-  const noEdge = planNarration({ text: EN, voice: "en-US-AvaNeural", available: { ...all, edge: false } });
-  assert.deepEqual(engines(noEdge), ["piper:en_US-lessac-high", "say:en-US-AvaNeural"]);
-  assert.match(noEdge.notices.join(" "), /'en-US-AvaNeural' needs edge-tts, which is not installed/);
   // A forced engine is respected.
   assert.deepEqual(engines(planNarration({ text: EN, ttsEngine: "say", available: all })), ["say:en-US-AndrewNeural"]);
 });
 
-test("UR-1: the CLI speaks with piper by default and with edge-tts when asked for a voice piper lacks", () => {
+test("UR-2: the CLI speaks with edge-tts by default, says it is online, and with piper offline or by name", () => {
   const dir = tmpDir("piperdefault");
   try {
     // Stand-in engines that record how they were called and write two seconds of tone.
@@ -162,32 +174,43 @@ printf 'WEBVTT\\n\\n00:00:00.100 --> 00:00:01.900\\nstand in\\n' > "$subs"
     };
 
     const first = tts("Water at ninety two degrees pulls sugars out of the grounds.", "--out", path.join(dir, "a.mp3"));
-    assert.match(calls().at(-1), /^piper --model \S+en_US-lessac-high\.onnx /, "piper is the default even with edge-tts installed");
-    assert.match(first.stdout, /piper \(en_US-lessac-high\)/);
+    assert.match(calls().at(-1), /^edge-tts --voice en-US-AndrewNeural /, "the neural voice is the default");
+    assert.match(first.stdout, /edge-tts \(en-US-AndrewNeural\)/);
+    assert.match(first.stderr, /Note: .*edge-tts, an online service/);
     assert.ok(fs.statSync(path.join(dir, "a.mp3")).size > 1000);
 
     tts("Water at ninety two degrees pulls sugars out of the grounds.", "--voice", "en-US-AvaNeural", "--out", path.join(dir, "b.mp3"));
-    assert.match(calls().at(-1), /^edge-tts --voice en-US-AvaNeural /, "a voice piper lacks goes to edge-tts");
+    assert.match(calls().at(-1), /^edge-tts --voice en-US-AvaNeural /, "a named edge-tts voice");
+    tts("Water at ninety two degrees pulls sugars out of the grounds.", "--voice", "en_US-lessac-high", "--out", path.join(dir, "b2.mp3"));
+    assert.match(calls().at(-1), /^piper --model \S+en_US-lessac-high\.onnx /, "a piper voice by name stays on piper");
 
     tts("九十二度的水先把糖分帶出來，苦味還來不及出現。", "--out", path.join(dir, "c.mp3"));
-    assert.match(calls().at(-1), /^edge-tts --voice zh-TW-HsiaoChenNeural /, "no piper high voice for this language");
+    assert.match(calls().at(-1), /^edge-tts --voice zh-TW-HsiaoChenNeural /, "the neural voice of the narration's language");
 
     tts("Water at ninety two degrees pulls sugars out of the grounds.", "--voice", "en-US-AvaNeural", "--offline", "--out", path.join(dir, "d.mp3"));
     assert.match(calls().at(-1), /^piper /, "--offline stays local");
 
-    tts("Slower narration for a calm scene with a longer line.", "--pace", "0.8", "--out", path.join(dir, "e.mp3"));
+    const local = tts("Water at ninety two degrees pulls sugars out of the grounds.", "--offline", "--out", path.join(dir, "d2.mp3"));
+    assert.match(calls().at(-1), /^piper --model \S+en_US-lessac-high\.onnx /, "--offline with no voice named: piper high");
+    assert.doesNotMatch(local.stderr, /Note:/);
+    tts("Slower narration for a calm scene with a longer line.", "--pace", "0.8", "--offline", "--out", path.join(dir, "e.mp3"));
     assert.match(calls().at(-1), /--length_scale 1\.25/, "pace maps to piper's length scale");
 
-    // A rendered project records the piper voice, and new projects ask for it by name.
+    // A rendered project records the voice that spoke, and new projects name the default voice.
     const proj = path.join(dir, "proj");
     assert.equal(runCli(["init", proj, "--format", "product-launch", "--lang", "en"], { env }).status, 0);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(proj, "video.json"), "utf8")).voice, "en_US-lessac-high");
-    writeProject(proj, { title: "V", look: "studio", size: "1:1", voice: "en_US-lessac-high" }, [{ id: "a", layout: "hero", headline: "One", narration: "This line is spoken by the default voice." }]);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(proj, "video.json"), "utf8")).voice, "en-US-AndrewNeural");
+    writeProject(proj, { title: "V", look: "studio", size: "1:1", voice: "en-US-AndrewNeural" }, [{ id: "a", layout: "hero", headline: "One", narration: "This line is spoken by the default voice." }]);
     if (canRender()) {
       const render = runCli(["render", proj, "--no-tts-cache"], { env });
       assert.equal(render.status, 0, render.stderr);
       const scene = JSON.parse(fs.readFileSync(path.join(proj, "out", "render.json"), "utf8")).scenes[0];
-      assert.deepEqual([scene.ttsEngine, scene.voice], ["piper", "en_US-lessac-high"]);
+      assert.deepEqual([scene.ttsEngine, scene.voice], ["edge-tts", "en-US-AndrewNeural"]);
+      assert.match(render.stderr + render.stdout, /edge-tts, an online service/);
+      const offlineRender = runCli(["render", proj, "--no-tts-cache", "--offline"], { env });
+      assert.equal(offlineRender.status, 0, offlineRender.stderr);
+      const local = JSON.parse(fs.readFileSync(path.join(proj, "out", "render.json"), "utf8")).scenes[0];
+      assert.deepEqual([local.ttsEngine, local.voice], ["piper", "en_US-lessac-high"]);
     }
 
     const doctor = runCli(["voices"], { env });
@@ -198,14 +221,15 @@ printf 'WEBVTT\\n\\n00:00:00.100 --> 00:00:01.900\\nstand in\\n' > "$subs"
   }
 });
 
-test("UR-1: the skill and setup tell agents to narrate with the piper high voice", () => {
+test("UR-2: the skill tells agents to narrate with the edge-tts neural voice, with piper as the local voice; setup installs both", () => {
   const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
   const skill = fs.readFileSync(path.join(root, "SKILL.md"), "utf8");
   assert.match(skill, /## Narration Voice Policy/);
-  assert.match(skill, /Always narrate with the piper "high" voice/);
-  assert.match(skill, /Fall back to `edge-tts` only when the user wants a voice piper does not have/);
+  assert.match(skill, /Narrate with the `edge-tts` neural voice of the narration's language/);
+  assert.match(skill, /online service/);
+  assert.match(skill, /The piper "high" voice is the local voice/);
+  assert.doesNotMatch(skill, /Always narrate with the piper "high" voice|piper high voice by default|narration by the piper high voice by default/);
   assert.ok(!/tts_gen/.test(skill), "no hand-written TTS wrapper is asked for any more");
-  assert.ok(!/recommend \*\*`edge-tts`\*\*/i.test(skill), "edge-tts is no longer the recommended default");
   // T7A-7-7 / T7B-7-3: no leftover instruction contradicts the policy.
   assert.ok(!/--pitch|--rate=/.test(skill), "no rate or pitch options are prescribed: the CLI has only --pace");
   assert.ok(!/MultilingualNeural/.test(skill), "no edge-tts voice is recommended by mood");

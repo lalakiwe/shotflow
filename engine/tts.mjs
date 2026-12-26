@@ -320,14 +320,18 @@ export function ttsAvailability() {
 /**
  * Decides which engines to try for one narration, in order.
  *
- * - No voice asked for: the piper high voice of the narration's language.
- * - A piper voice asked for: that voice.
- * - Any other voice (an edge-tts id such as "en-US-AvaNeural"), or a language without a piper high
- *   voice: edge-tts, because piper cannot provide it.
- * - `offline` never plans edge-tts (it sends the text to an online service).
+ * - No voice asked for: the edge-tts neural voice of the narration's language (an online service), with
+ *   the piper high voice as the local stand-by.
+ * - An edge-tts voice asked for (such as "en-US-AvaNeural"): that voice.
+ * - A piper voice asked for: that voice, on this machine.
+ * - `offline` never plans edge-tts (it sends the text to an online service): the piper high voice speaks.
  * Later entries are fallbacks so a render does not stop when an engine is missing or fails; `notices`
  * says, once, why the first choice was not available.
  */
+/** Printed once per run when narration goes to edge-tts. */
+export const ONLINE_NOTICE =
+  "narration is spoken by edge-tts, an online service: the narration text is sent to it. Use --offline (or a piper voice such as en_US-lessac-high) to keep it on this machine.";
+
 export function planNarration({ text = "", voice, offline = false, ttsEngine, available = ttsAvailability() } = {}) {
   const lang = detectLang(text);
   const notices = [];
@@ -351,31 +355,38 @@ export function planNarration({ text = "", voice, offline = false, ttsEngine, av
     if (explain) notices.push(`piper voice '${piperName(requested)}' is not installed: run 'shotflow voices install ${piperName(requested)}'.`);
     if (requested !== defaultPiper) addPiper(defaultPiper, { explain: false });
   };
+  const askedEdge = Boolean(voice) && !wantsPiper;
   const addEdge = ({ explain }) => {
     if (offline) {
-      if (explain) notices.push(`voice '${edgeVoice}' needs edge-tts, which --offline does not allow.`);
+      // With no voice named, the piper high voice is simply the offline voice; a language without one is told why.
+      if (explain && (askedEdge || !defaultPiper)) notices.push(`voice '${edgeVoice}' needs edge-tts, which --offline does not allow.`);
       return;
     }
     if (!available.edge) {
-      if (explain) notices.push(`voice '${edgeVoice}' needs edge-tts, which is not installed: run './scripts/setup.sh --mode 1b'.`);
+      if (explain) {
+        notices.push(
+          askedEdge
+            ? `voice '${edgeVoice}' needs edge-tts, which is not installed: run './scripts/setup.sh --mode 1b'.`
+            : "edge-tts is not installed, so the default narration voice is unavailable: run './scripts/setup.sh --mode 1b'."
+        );
+      }
       return;
     }
+    if (explain) notices.push(ONLINE_NOTICE);
     attempts.push({ engine: "edge-tts", voice: edgeVoice });
   };
   const addSay = () => {
     if (available.say) attempts.push({ engine: "say", voice: edgeVoice });
   };
 
-  if (voice && !wantsPiper) {
-    // The user asked for a voice piper does not have.
-    addEdge({ explain: true });
-    addPiper(defaultPiper, { explain: false });
-  } else if (wantsPiper || defaultPiper) {
-    addPiper(wantsPiper ? voice : defaultPiper, { explain: true });
+  if (wantsPiper) {
+    // The user asked for a piper voice: narration stays on this machine.
+    addPiper(voice, { explain: true });
     addEdge({ explain: false });
   } else {
-    // No piper high voice for this language.
+    // The default, or a named edge-tts voice: the online neural voice, with piper high as the local stand-by.
     addEdge({ explain: true });
+    addPiper(defaultPiper, { explain: false });
   }
   addSay();
 
