@@ -188,3 +188,44 @@ test("T7A-7-8: the triplet sheet covers every cut asked for and the report says 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T4-7-4: check reports loudness more than 1 LU off target and a bitrate far above what the picture needs", () => {
+  const dir = tmpDir("qc-loud");
+  try {
+    const base = path.join(dir, "base.mp4");
+    ff(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=5", "-f", "lavfi", "-i", "anoisesrc=color=pink:duration=5:seed=7,volume=0.2",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "60", ...TAGS, "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", base]);
+    const measured = checkVideo(base).audio.lufs.integratedLufs;
+    const at = (target, name) => {
+      const out = path.join(dir, name);
+      ff(["-i", base, "-c:v", "copy", "-af", `volume=${(target - measured).toFixed(2)}dB`, "-c:a", "aac", "-ar", "44100", "-ac", "2", out]);
+      return out;
+    };
+    const onTarget = checkVideo(at(-14, "on.mp4"));
+    assert.ok(!codes(onTarget).includes("LUFS_OUT_OF_RANGE"), JSON.stringify(onTarget.audio.lufs));
+    // 1.8 LU under the target used to pass without a word (the tolerance was 2.5 LU).
+    const off = checkVideo(at(-15.8, "off.mp4"));
+    const issue = off.actionableIssues.find((i) => i.code === "LUFS_OUT_OF_RANGE");
+    assert.ok(issue, `-15.8 LUFS is reported: ${JSON.stringify(off.audio.lufs)}`);
+    assert.equal(issue.severity, "warn");
+    assert.match(issue.fix, /shotflow master/);
+    assert.equal(off.passed, true, "a warning by default");
+    assert.equal(checkVideo(at(-15.8, "off2.mp4"), { strictLufs: true }).passed, false, "--strict-lufs fails it");
+    assert.equal(off.audio.lufs.toleranceLu, 1);
+
+    // 10 s of 720p at about 20 Mb/s: far more than delivery needs.
+    const big = path.join(dir, "big.mp4");
+    ff(["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=10,noise=alls=40:allf=t", "-f", "lavfi", "-i", "anoisesrc=color=pink:duration=10:seed=5,volume=0.25",
+      "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "20M", "-minrate", "20M", "-maxrate", "20M", "-bufsize", "20M", "-pix_fmt", "yuv420p", "-g", "60", ...TAGS, "-c:a", "aac", "-shortest", big]);
+    const heavy = checkVideo(big);
+    const bitrate = heavy.actionableIssues.find((i) => i.code === "BITRATE_HIGH");
+    assert.ok(bitrate, `bitrate ${heavy.video.bitrateMbps} Mb/s, ${heavy.video.fileSizeMB} MB: ${codes(heavy)}`);
+    assert.equal(bitrate.severity, "warn");
+    assert.match(bitrate.fix, /\d+(\.\d+)? Mb\/s .*\d+(\.\d+)? MB/);
+    assert.ok(heavy.video.bitrateMbps > 12 && heavy.video.fileSizeMB > 20);
+    assert.ok(!codes(onTarget).includes("BITRATE_HIGH"));
+    assert.ok(onTarget.video.bitrateMbps > 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

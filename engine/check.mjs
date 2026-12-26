@@ -6,6 +6,12 @@ import { ENV_WITH_PATH } from "./env.mjs";
 
 const MAX_FFMPEG_BUFFER = 32 * 1024 * 1024;
 
+/** Loudness within this many LU of -14 LUFS is on target (platforms normalize around -14). */
+const LUFS_TOLERANCE_LU = 1.0;
+/** Overall bitrate above this is more than a delivery file of up to 1080p needs (30 fps; 1.5x for higher frame rates). */
+const BITRATE_WARN_MBPS = 12;
+const BITRATE_WARN_MIN_MB = 20;
+
 function formatProbeError(label, run) {
   if (run.error) return `${label}: ${run.error.message}`;
   const detail = (run.stderr || "").trim().split(/\r?\n/).slice(-3).join(" | ");
@@ -62,7 +68,8 @@ export function measureLufs(mediaPath) {
     integratedLufs,
     truePeakDbfs,
     targetLufs: -14.0,
-    withinTolerance: integratedLufs !== null ? Math.abs(integratedLufs - -14.0) <= 2.5 : false,
+    toleranceLu: LUFS_TOLERANCE_LU,
+    withinTolerance: integratedLufs !== null ? Math.abs(integratedLufs - -14.0) <= LUFS_TOLERANCE_LU : false,
   };
 }
 
@@ -192,6 +199,10 @@ export function checkVideo(videoPath, opts = {}) {
   const variableFrameRate =
     Number.isFinite(nominalFps) && Number.isFinite(averageFps) && averageFps > 0 && Math.abs(nominalFps - averageFps) / nominalFps > 0.01;
   const durationSec = Number(Number.parseFloat(probe.format?.duration || "0").toFixed(2));
+  // Size and overall bitrate: a delivery file far above BITRATE_WARN_MBPS is reported (it uploads slowly and gains nothing).
+  const fileBytes = Number(probe.format?.size) || fs.statSync(videoPath).size;
+  const fileSizeMB = Number((fileBytes / 1e6).toFixed(1));
+  const bitrateMbps = durationSec > 0 ? Number(((fileBytes * 8) / durationSec / 1e6).toFixed(1)) : 0;
 
   // Stream ends (start + duration): audio and video should finish together.
   const streamEnd = (st) => {
@@ -391,6 +402,8 @@ export function checkVideo(videoPath, opts = {}) {
     (duckingAudit ? duckingAudit.passed : true) &&
     (lufs && opts.strictLufs ? lufs.withinTolerance : true);
 
+  const bitrateLimit = BITRATE_WARN_MBPS * (fps > 31 ? 1.5 : 1) * Math.max(1, ((vStream?.width || 0) * (vStream?.height || 0)) / (1920 * 1080));
+  const bitrateHigh = bitrateMbps > bitrateLimit && fileSizeMB > BITRATE_WARN_MIN_MB;
   const actionableIssues = [];
   if (probeErrors.length > 0) {
     actionableIssues.push({
@@ -512,7 +525,14 @@ export function checkVideo(videoPath, opts = {}) {
     actionableIssues.push({
       code: "LUFS_OUT_OF_RANGE",
       severity: "warn",
-      fix: `Integrated loudness is ${lufs.integratedLufs} LUFS; the target is -14. Render again without --no-lufs, or apply a fixed gain of ${(-14 - lufs.integratedLufs).toFixed(1)} dB (with a limiter if peaks would pass -1.5 dBTP).`,
+      fix: `Integrated loudness is ${lufs.integratedLufs} LUFS; the target is -14 (within ${LUFS_TOLERANCE_LU} LU). Render again without --no-lufs, or run 'shotflow master <file>' (a fixed gain of ${(-14 - lufs.integratedLufs).toFixed(1)} dB, with a limiter if peaks would pass -1.5 dBTP).`,
+    });
+  }
+  if (bitrateHigh) {
+    actionableIssues.push({
+      code: "BITRATE_HIGH",
+      severity: "warn",
+      fix: `The file is ${bitrateMbps} Mb/s (${fileSizeMB} MB for ${durationSec} s), more than a ${vStream?.width || 0}x${vStream?.height || 0} delivery needs. Re-encode with a quality setting (for example ffmpeg -c:v libx264 -crf 18 -preset slow) unless you need a mezzanine file.`,
     });
   }
   if (complianceIssues.length > 0) {
@@ -547,6 +567,8 @@ export function checkVideo(videoPath, opts = {}) {
       variableFrameRate,
       durationSec,
       codec: vStream?.codec_name || null,
+      bitrateMbps,
+      fileSizeMB,
       pixFmt,
       colorRange: vStream?.color_range || null,
       colorSpace: vStream?.color_space || null,
