@@ -12,7 +12,7 @@
   - **Track C — 參考影片風格與節奏分析**：`scripts/analyze_ref_video.py` 自動擷取時間對齊影格（上限 100 幀 / 2 fps）與字幕，分析剪輯節奏、運鏡與開場鉤子（支援本地 `.mp4`/`.mov` 或 YouTube/TikTok/Vimeo/Loom 連結）。
 - **八種生成模式（本地渲染 + 雲端生片）**：
   - **Mode 1A（本地純 FFmpeg）**：靜態關鍵影格 + 4 倍超取樣防抖 Ken Burns 運鏡（`scripts/render_ffmpeg.sh`）+ `shotflow tts` 旁白（預設 piper high voice）+ CoreGraphics 比例字幕疊加（`scripts/render_subtitles.swift`，支援 `SHOTFLOW_BRAND_TERMS` 品牌高亮）→ `final.mp4`。
-  - **Mode 1B（ShotFlow 原生動態圖像引擎）**：獨立 Node.js 引擎（`bin/shotflow.mjs` + `engine/`），支援逐字觸發 TTS、HTML5/CSS/SVG WWDC 與解說版型（`hero`、`feature`、`code`、`bento`、`cta`）、網站品牌擷取（`capture`）、DOM 溢位檢查、FFmpeg 混音與背景音樂自動 Ducking、以及自動化品管（`check` + 4×3 總覽圖）。
+  - **Mode 1B（ShotFlow 原生動態圖像引擎）**：獨立 Node.js 引擎（`bin/shotflow.mjs` + `engine/`），支援依旁白時間觸發的進場動畫（中文旁白以句子為單位對齊語音）、HTML5/CSS/SVG WWDC 與解說版型（`hero`、`feature`、`code`、`bento`、`cta`）、網站品牌擷取（`capture`）、DOM 溢位檢查、FFmpeg 混音與背景音樂自動 Ducking、以及自動化品管（`check` + 4×3 總覽圖）。
   - **Mode 1C（單檔程序化動畫 & Hybrid WebGL 2.5D — Canvas / SVG / Three.js + React 18 播放器）**：單一可執行 `render_mode1c.sh` 內嵌完整 `index.html`（heredoc），提供 **React 18 互動式時間軸預覽播放器**（播放／暫停 `Space`、拖曳時間軸、段落快跳、安全框 `S`、音效靜音 `M` 與 `?render=1` 無頭輸出模式）、35 種 2D 手繪質感配方（`engine/styles/index.mjs`）＋ 10 種 3D 原生畫風（`engine/styles/scene3d.mjs`），並支援 **Hybrid WebGL 2.5D 圖層動畫**（高畫質故事圖版 + macOS `Vision` 像素級前景／背景分離與方向修補 + Three.js 2.5D 深度位移 + UV 校準 `headExcl` 臉部隔離關節揮爪 + `UnrealBloomPass` + `ffprobe` 零重疊語音同步，並以 `shotflow master` 做 `-14 LUFS` 響度母帶（單一量測增益，不會忽大忽小））。一律先交付互動式 `index.html` 預覽，待確認後再輸出 `out/final.mp4`。
   - **Mode 1D（`shotflow blender` — 無頭 Blender `bpy` 程序化 3D 電影級渲染）**：兩階段管線（`engine/blender.mjs`），適合電影級 3D 燈光、幾何與可重複使用的資產：
     - `shotflow blender init <dir> [--from-spec <beats.json>] [--size 9:16|16:9|1:1|4:5] [--fps 30] [--title <title>] [--voice <voice>] [--pace 1.0] [--music <style>] [--no-tts]`：免安裝 Blender 即可建立專案，輸出確定性音訊先行 `timeline.json`（鎖定 `startFrame`/`endFrame`、`audio/narration_master.wav`、`audio/bgm.wav`）、可編輯 `scene_builder.py`（`bpy`）與 `preview.html`。
@@ -71,7 +71,7 @@ node bin/shotflow.mjs blender render ./my-3d --final --export-glb
 **Track B｜自動擷取產品官網與程式碼製作 SaaS 發表會影片（Mode 1B `capture` + `render`）：**
 
 ```text
-請使用 shotflow (Mode 1B) 閱讀 ./my-saas 的程式碼，並從 https://myapp.example.com 擷取實際畫面截圖與品牌色票，製作一支 6 段式 16:9 Studio 潔淨風格的繁體中文產品發表會影片（含動態程式碼字卡、逐字同步旁白與 BGM 自動避讓），完成後執行 shotflow check 品管。
+請使用 shotflow (Mode 1B) 閱讀 ./my-saas 的程式碼，並從 https://myapp.example.com 擷取實際畫面截圖與品牌色票，製作一支 6 段式 16:9 Studio 潔淨風格的繁體中文產品發表會影片（含動態程式碼字卡、與旁白同步的字卡與 BGM 自動避讓），完成後執行 shotflow check 品管。
 ```
 
 **Track A｜單檔 Three.js / Canvas 程序化 3D 動畫（Mode 1C）：**

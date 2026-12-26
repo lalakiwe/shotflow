@@ -321,3 +321,9 @@ test("T4-7-3 / TR-7-9: the Mode 1C hand-mix recipe masters with 'shotflow master
   const help = execFileSync(process.execPath, [CLI, "--help"], { encoding: "utf8" });
   assert.match(help, /shotflow master <audio-or-video> \[--out <file>\]/);
 });
+
+test("TR-7-15: the Chinese README does not promise word-by-word sync that the speech engines do not deliver", () => {
+  const zh = fs.readFileSync(path.join(ROOT, "README.zh-TW.md"), "utf8");
+  assert.doesNotMatch(zh, /逐字觸發|逐字同步/, "reveals and captions follow sentence times for Chinese narration");
+  assert.match(zh, /旁白時間觸發/);
+});
