@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadPlaywright } from "./env.mjs";
+import { loadPlaywright, launchChrome } from "./env.mjs";
 
 /**
  * Captures a live website's desktop screenshot, palette, fonts, title, and headings
@@ -9,7 +9,7 @@ import { loadPlaywright } from "./env.mjs";
 export async function captureSite(url, outDir, opts = {}) {
   const { chromium } = await loadPlaywright();
   fs.mkdirSync(outDir, { recursive: true });
-  const browser = await chromium.launch({
+  const browser = await launchChrome(chromium, {
     headless: true,
     executablePath: opts.chromePath || undefined,
   });

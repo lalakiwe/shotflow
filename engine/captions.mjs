@@ -7,7 +7,7 @@
  * the frame its time falls on (a concat list of stills is only accurate to 1/25 s).
  */
 import { execFileSync, spawn } from "node:child_process";
-import { ENV_WITH_PATH, findChrome, loadPlaywright } from "./env.mjs";
+import { ENV_WITH_PATH, findChrome, loadPlaywright, launchChrome } from "./env.mjs";
 import { FASTSTART, h264Args, movieTimescaleArgs } from "./encode.mjs";
 import { SIZES } from "./presets.mjs";
 import { escapeHtml } from "./html.mjs";
@@ -42,7 +42,7 @@ function captionPage(text, { width, height, mode }) {
 /** One transparent full-frame PNG per distinct text ("" gives an empty frame). Returns a Map text -> Buffer. */
 export async function renderCaptionImages(texts, { width, height, mode = "bold", chromePath } = {}) {
   const { chromium } = await loadPlaywright();
-  const browser = await chromium.launch({ headless: true, executablePath: chromePath || findChrome() || undefined });
+  const browser = await launchChrome(chromium, { headless: true, executablePath: chromePath || findChrome() || undefined });
   const images = new Map();
   try {
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });

@@ -134,3 +134,34 @@ test("GN-5: the TTS time limit grows with the length of the narration", async ()
   assert.equal(ttsTimeoutMs("x".repeat(1000)), 200_000);
   assert.ok(ttsTimeoutMs("x".repeat(100_000)) <= 600_000, "capped at ten minutes");
 });
+
+test("NF-17: a Chrome that hangs at startup is given up on quickly and started again, and every engine launch goes through that", async () => {
+  const { launchChrome, CHROME_LAUNCH } = await import("../engine/env.mjs");
+  const timeoutError = () => Object.assign(new Error("browserType.launch: Timeout 40000ms exceeded."), { name: "TimeoutError" });
+  // Two hung starts, then a good one.
+  const seen = [];
+  const notes = [];
+  const flaky = { launch: async (options) => { seen.push(options); if (seen.length < 3) throw timeoutError(); return { ok: true }; } };
+  const browser = await launchChrome(flaky, { headless: true, executablePath: "/x/chrome" }, { note: (line) => notes.push(line) });
+  assert.deepEqual(browser, { ok: true });
+  assert.equal(seen.length, 3);
+  assert.ok(seen.every((o) => o.timeout === CHROME_LAUNCH.timeoutMs && o.headless === true && o.executablePath === "/x/chrome"), JSON.stringify(seen));
+  assert.ok(CHROME_LAUNCH.timeoutMs <= 60000 && CHROME_LAUNCH.tries >= 3);
+  assert.equal(notes.length, 2);
+  assert.match(notes[0], /Chrome did not start within \d+ s; starting it again \(try 2 of \d\)/);
+  // Never starts: a message that says what happened and what to do, not a bare Playwright timeout.
+  let calls = 0;
+  await assert.rejects(
+    () => launchChrome({ launch: async () => { calls++; throw timeoutError(); } }, { headless: true }, { note: () => {} }),
+    /Chrome did not start after \d tries of \d+ s each\. The machine may be busy \(other renders, a GPU job\); wait for them or stop them and run the command again\./
+  );
+  assert.equal(calls, CHROME_LAUNCH.tries);
+  // Another kind of failure is not retried.
+  let other = 0;
+  await assert.rejects(() => launchChrome({ launch: async () => { other++; throw new Error("executable doesn't exist"); } }, {}, { note: () => {} }), /executable doesn't exist/);
+  assert.equal(other, 1);
+  // No engine module starts Chrome on its own.
+  const engineDir = path.join(import.meta.dirname, "..", "engine");
+  const direct = fs.readdirSync(engineDir).filter((f) => f.endsWith(".mjs") && f !== "env.mjs" && /chromium\.launch\(/.test(fs.readFileSync(path.join(engineDir, f), "utf8")));
+  assert.deepEqual(direct, [], "these modules call chromium.launch directly");
+});

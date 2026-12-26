@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { ENV_WITH_PATH, findChrome, loadPlaywright } from "./env.mjs";
+import { ENV_WITH_PATH, findChrome, loadPlaywright, launchChrome } from "./env.mjs";
 import { SIZES } from "./presets.mjs";
 import { COLOR_VF, h264Args, movieTimescaleArgs, muxDuration } from "./encode.mjs";
 import { createFrameGrabber, openFramePipe } from "./framepipe.mjs";
@@ -691,7 +691,7 @@ export async function prepareLayersProject(inputPath, outDir, options = {}) {
 
   const { chromium } = await loadPlaywright();
   const executablePath = options.chromePath || findChrome();
-  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  const browser = await launchChrome(chromium, { headless: true, ...(executablePath ? { executablePath } : {}) });
   const page = await browser.newPage();
 
   const scenes = [];
@@ -1132,7 +1132,7 @@ export async function renderParallaxProject(projectDir, options = {}) {
 
   const { chromium } = await loadPlaywright();
   const executablePath = options.chromePath || findChrome();
-  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  const browser = await launchChrome(chromium, { headless: true, ...(executablePath ? { executablePath } : {}) });
   let pipe = null;
   try {
     const page = await browser.newPage({
@@ -1194,7 +1194,7 @@ export async function assembleSemanticLayers(specOrPath, outDir, options = {}) {
 
   const { chromium } = await loadPlaywright();
   const executablePath = options.chromePath || findChrome();
-  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  const browser = await launchChrome(chromium, { headless: true, ...(executablePath ? { executablePath } : {}) });
   const page = await browser.newPage();
 
   const manifestScenes = [];

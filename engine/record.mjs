@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
+import { ENV_WITH_PATH, loadPlaywright, launchChrome } from "./env.mjs";
 import { FASTSTART, colorVf, h264Args } from "./encode.mjs";
 
 /** Transcodes Playwright's VP8 WebM capture to the shared 30 fps H.264 delivery profile. */
@@ -37,7 +37,7 @@ export async function recordSite(url, outDir, opts = {}) {
   const steps = Array.isArray(opts.steps) ? opts.steps : [];
 
   try {
-    const browser = await chromium.launch({
+    const browser = await launchChrome(chromium, {
       headless: true,
       executablePath: opts.chromePath || undefined,
     });

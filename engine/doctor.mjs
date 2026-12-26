@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { ENV_WITH_PATH, findChrome, which } from "./env.mjs";
+import { ENV_WITH_PATH, findChrome, which, launchChrome } from "./env.mjs";
 import { PIPER_DEFAULT_VOICES, findPiperBinary, listPiperVoices, listSayVoices } from "./tts.mjs";
 import { findBlenderBinary } from "./blender.mjs";
 
@@ -40,7 +40,7 @@ async function probeBrowser(chromePath) {
   let browser;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-doctor-"));
   try {
-    browser = await chromium.launch({ headless: true, executablePath: chromePath || undefined });
+    browser = await launchChrome(chromium, { headless: true, executablePath: chromePath || undefined });
     result.launched = true;
     const page = await browser.newPage();
     result.webglRenderer = await page.evaluate(() => {

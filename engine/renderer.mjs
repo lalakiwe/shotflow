@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
-import { ENV_WITH_PATH, loadPlaywright } from "./env.mjs";
+import { ENV_WITH_PATH, loadPlaywright, launchChrome } from "./env.mjs";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { loadProject, resolveFps } from "./project.mjs";
 import { COLOR_VF, FASTSTART, h264Args, movieTimescaleArgs, muxDuration } from "./encode.mjs";
@@ -630,7 +630,7 @@ export async function renderProject(projectDir, opts = {}) {
     //    several pages capture in parallel; separate browser processes scale better than tabs of one browser.
     const { chromium } = await loadPlaywright();
     const launched = await Promise.allSettled(
-      Array.from({ length: browserCount }, () => chromium.launch({ headless: true, executablePath: opts.chromePath || undefined }))
+      Array.from({ length: browserCount }, () => launchChrome(chromium, { headless: true, executablePath: opts.chromePath || undefined }))
     );
     const browsers = launched.filter((r) => r.status === "fulfilled").map((r) => r.value);
     const failedLaunch = launched.find((r) => r.status === "rejected");

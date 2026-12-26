@@ -40,3 +40,29 @@ export async function loadPlaywright() {
     throw new Error("Missing 'playwright-core'. Run './scripts/setup.sh --mode 1b' (or 'npm install') first.");
   }
 }
+
+/** A headless Chrome that has not come up in this time is given up on and started again, this many times. */
+export const CHROME_LAUNCH = { timeoutMs: 40000, tries: 3 };
+
+/**
+ * Starts Chrome through Playwright. On a busy machine (other renders, a GPU job) Chrome sometimes hangs at
+ * startup: the process exists but never answers. Waiting does not help, starting again does, so a start
+ * that times out is retried instead of failing the render after minutes.
+ */
+export async function launchChrome(chromium, options = {}, { note = (line) => process.stderr.write(`${line}\n`) } = {}) {
+  const seconds = Math.round(CHROME_LAUNCH.timeoutMs / 1000);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await chromium.launch({ ...options, timeout: CHROME_LAUNCH.timeoutMs });
+    } catch (err) {
+      const timedOut = err?.name === "TimeoutError" || /Timeout \d+ms exceeded/.test(String(err?.message));
+      if (!timedOut) throw err;
+      if (attempt >= CHROME_LAUNCH.tries) {
+        throw new Error(
+          `Chrome did not start after ${CHROME_LAUNCH.tries} tries of ${seconds} s each. The machine may be busy (other renders, a GPU job); wait for them or stop them and run the command again.`
+        );
+      }
+      note(`Note: Chrome did not start within ${seconds} s; starting it again (try ${attempt + 1} of ${CHROME_LAUNCH.tries}).`);
+    }
+  }
+}

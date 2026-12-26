@@ -19,7 +19,7 @@ import { writeMusicWav } from "./music.mjs";
 import { COLOR_VF, FASTSTART, h264Args, movieTimescaleArgs, muxDuration } from "./encode.mjs";
 import { loudnessFilter, measureLoudness, mixWithBgm } from "./audio.mjs";
 import { safeJson } from "./html.mjs";
-import { ENV_WITH_PATH } from "./env.mjs";
+import { ENV_WITH_PATH, launchChrome } from "./env.mjs";
 import { toSafeId } from "./project.mjs";
 
 function esc(s = "") {
@@ -48,7 +48,7 @@ export async function generateLookPreviews(projectDir, outDir, opts = {}) {
   if (opts.renderPng !== false) {
     try {
       const { chromium } = await import("playwright-core");
-      const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
+      const browser = await launchChrome(chromium, { headless: true, executablePath: opts.chromePath || undefined });
       try {
         const page = await browser.newPage({ viewport: { width: sizeCfg.width, height: sizeCfg.height } });
         for (const item of items) {
@@ -97,7 +97,7 @@ export async function generateStoryboardSheet(projectDir, outDir, opts = {}) {
   if (opts.renderThumbnails !== false) {
     try {
       const { chromium } = await import("playwright-core");
-      const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
+      const browser = await launchChrome(chromium, { headless: true, executablePath: opts.chromePath || undefined });
       try {
         const page = await browser.newPage({ viewport: { width: sizeCfg.width, height: sizeCfg.height } });
         for (let i = 0; i < scenes.length; i++) {
@@ -233,7 +233,7 @@ export async function exportArtworkTrio(htmlPath, outDir, opts = {}) {
 
   try {
     const { chromium } = await import("playwright-core");
-    const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
+    const browser = await launchChrome(chromium, { headless: true, executablePath: opts.chromePath || undefined });
     try {
       const page = await browser.newPage({ viewport: { width, height } });
       await page.goto(pathToFileURL(absHtml).href, { waitUntil: "load" });
@@ -1556,7 +1556,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
   const mixedVoices = mixedVoiceNotice(spokenBy);
   if (mixedVoices) warnings.push(mixedVoices);
   const { chromium } = await import("playwright-core");
-  const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
+  const browser = await launchChrome(chromium, { headless: true, executablePath: opts.chromePath || undefined });
   let ff = null;
   try {
     const page = await browser.newPage({ viewport: dims });
