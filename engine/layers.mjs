@@ -510,7 +510,9 @@ function drawCoverLayer(targetCtx, img, dx, dy, scale, opacity = 1, rotDeg = 0, 
 
 function renderParticles(t, kind, camX = 0, camY = 0, seed = 101) {
   if (!kind || kind === "none") return;
-  const count = kind === "bokeh" ? 18 : kind === "rain" ? 48 : 36;
+  const count = kind === "bokeh" ? 18 : kind === "rain" ? 48 : kind === "snow" ? 140 : 36;
+  const unit = Math.min(MANIFEST.width, MANIFEST.height) / 1080;
+  const wrap = (v) => ((v % 1) + 1) % 1;
   ctx.save();
   for (let i = 0; i < count; i++) {
     const r1 = hash2(i, seed);
@@ -531,14 +533,35 @@ function renderParticles(t, kind, camX = 0, camY = 0, seed = 101) {
       continue;
     }
 
-    const speedY = kind === "snow" ? 0.08 + r3 * 0.06 : kind === "stars" ? 0 : -0.025 - r3 * 0.02;
+    if (kind === "snow") {
+      // Snowflakes: many, white and falling. Near flakes are larger, softer and faster than far ones,
+      // so snow reads as snow and not as the drifting specks of "dust".
+      const near = r3 * r3;
+      const radius = (2.2 + near * 7.5) * unit;
+      const drift = Math.sin(t * (0.6 + r1) + i) * (0.006 + near * 0.012);
+      const px = wrap(r1 + drift - camX * depth * 0.00035) * MANIFEST.width;
+      const py = wrap(r2 + t * (0.05 + near * 0.09) - camY * depth * 0.00035) * MANIFEST.height;
+      const alpha = 0.85 - near * 0.3 - r2 * 0.15;
+      ctx.fillStyle = "#ffffff";
+      ctx.globalAlpha = alpha * 0.22;
+      ctx.beginPath();
+      ctx.arc(px, py, radius * 1.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.arc(px, py, radius, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
+
+    const speedY = kind === "stars" ? 0 : -0.025 - r3 * 0.02;
     const sway = Math.sin(t * 0.7 + i) * 0.02;
     const px = ((r1 + sway - camX * depth * 0.00035) % 1 + 1) % 1 * MANIFEST.width;
     const py = ((r2 + t * speedY - camY * depth * 0.00035) % 1 + 1) % 1 * MANIFEST.height;
     const radius = kind === "bokeh" ? 10 + r3 * 22 : kind === "embers" ? 3.2 + r3 * 4.0 : 1.5 + r3 * 3.2;
     const twinkle = kind === "stars" || kind === "fairy_motes" || kind === "embers" ? 0.55 + 0.45 * Math.sin(t * 3.0 + i * 1.9) : 1;
     ctx.globalAlpha = (kind === "bokeh" ? 0.08 + r1 * 0.08 : kind === "embers" ? 0.55 + r2 * 0.35 : 0.28 + r2 * 0.4) * twinkle;
-    ctx.fillStyle = kind === "snow" || kind === "stars" ? "#ffffff" : kind === "embers" ? "#ffb347" : kind === "fairy_motes" ? "#a7f3d0" : "#ffe8c2";
+    ctx.fillStyle = kind === "stars" ? "#ffffff" : kind === "embers" ? "#ffb347" : kind === "fairy_motes" ? "#a7f3d0" : "#ffe8c2";
     if (kind === "embers") {
       ctx.shadowColor = "#ff7b00";
       ctx.shadowBlur = 12;
@@ -590,7 +613,12 @@ window.renderAtTime = function renderAtTime(t) {
       : rawPreset;
 
     const ordered = [...sc.layers].sort((a, b) => (b.zDepth ?? 0.5) - (a.zDepth ?? 0.5));
-    let camX = 0, camY = 0, camZoom = 0, yawShift = 0;
+    let camX = 0, camY = 0, camZoom = 0, yawShift = 0, panX = 0;
+    // A pan carries the whole picture across the frame (every layer by the same amount, so it uncovers
+    // nothing behind the subject) on top of the small per-layer parallax shift. It uses up to 60% of the
+    // margin the zoom leaves at the sides, at most 3.5% of the width each way.
+    const sideMargin = (baseZoom + strength * 0.55 * 0.45 - 1) * 0.5;
+    const panTravel = 2 * MANIFEST.width * Math.max(0, Math.min(0.035, sideMargin * 0.6));
     if (preset === "dolly-in") {
       camZoom = ease * strength;
     } else if (preset === "dolly-out") {
@@ -598,9 +626,11 @@ window.renderAtTime = function renderAtTime(t) {
     } else if (preset === "pan-left") {
       camX = (0.5 - ease) * ampX * 1.4;
       camZoom = strength * 0.55;
+      panX = (0.5 - ease) * panTravel;
     } else if (preset === "pan-right") {
       camX = (ease - 0.5) * ampX * 1.4;
       camZoom = strength * 0.55;
+      panX = (ease - 0.5) * panTravel;
     } else if (preset === "orbit-lite") {
       camX = Math.sin(theta) * ampX;
       camY = (1 - Math.cos(theta)) * 0.5 * ampY;
@@ -616,7 +646,7 @@ window.renderAtTime = function renderAtTime(t) {
       const z = Number(layer.zDepth ?? 0.5);
       const parallax = Number(layer.parallax ?? Math.max(0.15, 1.15 - z * 0.85));
       const layerScale = baseZoom + camZoom * (0.45 + parallax * 0.85);
-      let dx = camX * parallax + yawShift * 6 * (1 - z);
+      let dx = camX * parallax + panX + yawShift * 6 * (1 - z);
       let dy = camY * parallax;
       let rotDeg = Number(layer.rotDeg || 0) * Math.sin(theta);
       let opacity = Number(layer.opacity ?? 1);
@@ -634,7 +664,7 @@ window.renderAtTime = function renderAtTime(t) {
       const blur = layer.role === "background" ? bgBlurPx : 0;
       drawCoverLayer(targetCtx, img, dx, dy, layerScale, opacity, rotDeg, blur);
     }
-    return { camX, camY };
+    return { camX: camX + panX, camY };
   }
 
   ctx.clearRect(0, 0, MANIFEST.width, MANIFEST.height);
@@ -659,7 +689,9 @@ window.renderAtTime = function renderAtTime(t) {
     ctx.drawImage(offB, 0, 0);
   }
 
-  renderParticles(t, MANIFEST.atmosphere?.particles || "none", camInfo.camX, camInfo.camY, 101 + index);
+  // Weather keeps falling across a cut; other particles get new positions per scene.
+  const particleKind = MANIFEST.atmosphere?.particles || "none";
+  renderParticles(t, particleKind, camInfo.camX, camInfo.camY, particleKind === "snow" || particleKind === "rain" ? 101 : 101 + index);
 
   const vig = Number(MANIFEST.atmosphere?.vignette ?? 0.22);
   if (vig > 0) {

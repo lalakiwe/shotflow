@@ -535,6 +535,71 @@ test("FU-8-2 / T5-7-4 / TR-7-4: behind a cut-out subject the background continue
   }
 });
 
+test("TR-8-5 / FU-8-12 / T5-7-7: a parallax pan travels across the picture, and snow is visible and unlike dust", RENDER, async () => {
+  const { buildLayersManifest, buildParallaxHtml } = await import("../engine/layers.mjs");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { chromium } = await import("playwright-core");
+  const { execFileSync } = await import("node:child_process");
+  const dir = tmpDir("pan-snow");
+  const W = 1080, H = 1920;
+  try {
+    fs.mkdirSync(path.join(dir, "layers"), { recursive: true });
+    // A dark background with one white vertical stripe in the middle: its position shows how far the pan went.
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", `color=c=0x202830:s=${W}x${H}`, "-vf", `drawbox=x=${W / 2 - 10}:y=0:w=20:h=${H}:color=white:t=fill`, "-frames:v", "1", path.join(dir, "layers", "bg.png")]);
+    const page = (camera, particles) => {
+      const file = path.join(dir, `${camera}-${particles}.html`);
+      fs.writeFileSync(file, buildParallaxHtml(buildLayersManifest(
+        [{ id: "01", duration: 4, layers: [{ id: "bg", role: "background", src: "layers/bg.png", zDepth: 1, parallax: 0.2 }] }],
+        { width: W, height: H, fps: 30, camera, particles, vignette: 0, grain: 0 }
+      ), { inlineAssets: { "layers/bg.png": `data:image/png;base64,${fs.readFileSync(path.join(dir, "layers", "bg.png")).toString("base64")}` } }));
+      return file;
+    };
+    const browser = await chromium.launch({ headless: true, executablePath: findChrome(), timeout: 30000 });
+    try {
+      const tab = await browser.newPage({ viewport: { width: 540, height: 960 } });
+      const open = async (file) => {
+        await tab.goto(`file://${file}?render=1`, { waitUntil: "load" });
+        await tab.waitForFunction(() => window.__parallaxReady === true, null, { timeout: 20000 });
+      };
+      // Centre of the stripe on the middle row, as a share of the width.
+      const stripeAt = (t) => tab.evaluate((time) => {
+        window.renderAtTime(time);
+        const c = document.querySelector("canvas");
+        const row = c.getContext("2d").getImageData(0, Math.round(c.height / 2), c.width, 1).data;
+        let sum = 0, n = 0;
+        for (let x = 0; x < c.width; x++) if (row[x * 4] > 200) { sum += x; n++; }
+        return n ? sum / n / c.width : null;
+      }, t);
+      await open(page("pan-right", "none"));
+      const right = (await stripeAt(3.99)) - (await stripeAt(0));
+      assert.ok(right > 0.05, `pan-right carries the background ${(right * 100).toFixed(1)}% of the width to the right (it was under 1%)`);
+      await open(page("pan-left", "none"));
+      const left = (await stripeAt(3.99)) - (await stripeAt(0));
+      assert.ok(left < -0.05, `pan-left carries it ${(left * 100).toFixed(1)}%`);
+
+      // Share of the frame that particles light up, away from the stripe.
+      const lit = () => tab.evaluate(() => {
+        window.renderAtTime(1.5);
+        const c = document.querySelector("canvas");
+        const d = c.getContext("2d").getImageData(0, 0, Math.round(c.width * 0.4), c.height).data;
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 3 * 0x30 + 90) n++;
+        return n / (d.length / 4);
+      });
+      await open(page("dolly-in", "snow"));
+      const snow = await lit();
+      await open(page("dolly-in", "dust"));
+      const dust = await lit();
+      assert.ok(snow > 0.004, `snow covers ${(snow * 100).toFixed(2)}% of the frame (it was 0.05%: a few specks)`);
+      assert.ok(snow > dust * 4, `snow (${(snow * 100).toFixed(2)}%) is clearly more than dust (${(dust * 100).toFixed(2)}%)`);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("T2-8-3: a held Mode 1C picture keeps moving (slow push-in), so a scene that follows the motion rules passes the freeze check", RENDER, async () => {
   const { exportMode1CVideo } = await import("../engine/preview.mjs");
   const { checkVideo } = await import("../engine/check.mjs");
