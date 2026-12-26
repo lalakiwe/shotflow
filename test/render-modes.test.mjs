@@ -555,3 +555,43 @@ test("T2-8-4: in a custom scene the pencil-watercolour style draws graphite penc
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T2-8-9: at a Mode 1C beat change the caption card shows one text, not the old and the new on top of each other", RENDER, async () => {
+  const { buildMode1CStyleGalleryHtml } = await import("../engine/preview.mjs");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { chromium } = await import("playwright-core");
+  const dir = tmpDir("c-overlap");
+  try {
+    const scene = path.join(dir, "scene.js");
+    fs.writeFileSync(scene, "SHOTFLOW_SCENE = { camera: false, drawBeat() {} };\n");
+    const html = path.join(dir, "index.html");
+    buildMode1CStyleGalleryHtml(html, { styles: ["flat-vector"], aspect: "16:9", scenePath: scene, title: "One title", beats: [
+      { id: "01", title: "First heading", narration: "The first caption line is here.", durationSec: 4 },
+      { id: "02", title: "Second heading", narration: "A different second line.", durationSec: 4 },
+    ] });
+    const browser = await chromium.launch({ headless: true, executablePath: findChrome(), timeout: 30000 });
+    try {
+      const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+      await page.goto(`file://${html}?render=1`, { waitUntil: "load" });
+      // Lower third of the frame (the caption card) at three moments of beat 2: mid-dissolve, just after, settled.
+      const card = (t) => page.evaluate((time) => {
+        window.renderAtTime(time);
+        const c = document.querySelector("canvas");
+        const d = c.getContext("2d").getImageData(0, Math.round(c.height * 0.62), c.width, Math.round(c.height * 0.38)).data;
+        const gray = new Array(d.length / 4);
+        for (let i = 0; i < gray.length; i++) gray[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3;
+        return gray;
+      }, t);
+      const diff = (a, b) => a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length;
+      const settled = await card(4 + 2.0);
+      const mid = await card(4 + 0.2);
+      const before = await card(3.9);
+      assert.ok(diff(before, settled) > 0.3, "the two beats have different caption cards (the comparison can see text)");
+      assert.ok(diff(mid, settled) < 0.05, `mid-dissolve the card already shows only the new text (difference ${diff(mid, settled).toFixed(3)})`);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

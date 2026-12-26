@@ -1084,12 +1084,13 @@ ${inlineStylesCode}
     }
   }
 
-  function drawBeatFrame(kit, beat, localT, dur, t, boil) {
+  function drawBeatFrame(kit, beat, localT, dur, t, boil, withText = true) {
     const meta = STYLE_META[kit.id] || {};
     const isDark = Boolean(meta.dark);
     const pal = isDark ? PALETTES.dark : PALETTES.light;
     const p = clamp(localT / Math.max(0.2, dur), 0, 1);
 
+    if (withText !== "only") {
     // Layer 1: Background + atmospheric horizon
     if (typeof kit.drawBackground === "function") {
       kit.drawBackground(ctx, W, H);
@@ -1148,11 +1149,14 @@ ${inlineStylesCode}
     }
     ctx.restore();
     }
+    }
 
     // Layer 3: Typography inside safe zone. The card fades in over the first half second of the beat
     // (by time, not by share of the beat), so it is on screen when the narration starts.
-    const b3 = easeOutExpo(clamp((localT - 0.12) / 0.38, 0, 1));
-    if (b3 > 0.01) {
+    // After the first beat the card is there from the first frame: at a beat change the picture dissolves
+    // but the text cuts, like subtitles (two texts fading through each other are unreadable).
+    const b3 = BEATS.indexOf(beat) > 0 ? 1 : easeOutExpo(clamp((localT - 0.12) / 0.38, 0, 1));
+    if (withText && b3 > 0.01) {
       ctx.save();
       ctx.globalAlpha = b3;
       const padX = W * 0.09;
@@ -1226,11 +1230,13 @@ ${inlineStylesCode}
     const state = findBeatAt(t);
     ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    drawBeatFrame(kit, state.beat, state.local, state.dur, t, boil);
+    const dissolving = state.index > 0 && state.local < MORPH_SEC;
+    // During a dissolve the new beat's text is drawn last, on top of both pictures.
+    drawBeatFrame(kit, state.beat, state.local, state.dur, t, boil, !dissolving);
 
-    // Beat change: the finished previous beat is drawn whole into an offscreen buffer and dissolved out over
-    // the new one, so the drawing and its caption card fade together from 100 % (no snap, no one-frame pop).
-    if (state.index > 0 && state.local < MORPH_SEC) {
+    // Beat change: the finished previous beat's picture (without its heading and caption card) is drawn into
+    // an offscreen buffer and dissolved out over the new one, under the new beat's text.
+    if (dissolving) {
       const alpha = 1 - clamp(state.local / MORPH_SEC, 0, 1);
       if (alpha > 0.004) {
         if (ghostCanvas.width !== canvas.width || ghostCanvas.height !== canvas.height) {
@@ -1242,7 +1248,7 @@ ${inlineStylesCode}
         try {
           ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
           ctx.clearRect(0, 0, W, H);
-          drawBeatFrame(kit, prev, prev.end - prev.start, prev.end - prev.start, t, boil);
+          drawBeatFrame(kit, prev, prev.end - prev.start, prev.end - prev.start, t, boil, false);
         } finally {
           ctx = stageCtx;
         }
@@ -1252,6 +1258,8 @@ ${inlineStylesCode}
         ctx.drawImage(ghostCanvas, 0, 0);
         ctx.restore();
       }
+      ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
+      drawBeatFrame(kit, state.beat, state.local, state.dur, t, boil, "only");
     }
     return state;
   }
