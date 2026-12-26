@@ -557,3 +557,39 @@ test("T8-8-1: a render says when a scene's text came out small, and a large pict
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T8-8-3 / T7B-7-7: the storyboard estimates each scene's length from its narration, draws the captions, and reports small text", RENDER, async () => {
+  const { execFileSync } = await import("node:child_process");
+  const dir = tmpDir("storyboard");
+  try {
+    const code = Array.from({ length: 10 }, (_, i) => ({ text: `const step${i + 1} = encode(counter + ${i});` }));
+    writeProject(dir, { title: "S", look: "studio", size: "16:9", captions: "bold" }, [
+      { id: "talk", layout: "hero", headline: "A long line", narration: "A short link looks like magic, but it is a lookup table with a counter, a base sixty two encoder and a redirect that takes a few milliseconds." },
+      { id: "zh", layout: "hero", headline: "中文", narration: "先建立專案，再逐格算出每一個畫面，最後檢查黑畫面與響度，總共只要三行指令。" },
+      { id: "quiet", layout: "hero", headline: "No narration", durationSec: 3 },
+      { id: "code", layout: "code", headline: "Ten lines", codeLines: code, narration: "Ten lines are a lot." },
+    ]);
+    const res = runCli(["storyboard", dir]);
+    assert.equal(res.status, 0, res.stderr);
+    const board = JSON.parse(fs.readFileSync(path.join(dir, "storyboard", "storyboard.json"), "utf8"));
+    const panel = Object.fromEntries(board.panels.map((p) => [p.id, p]));
+    const len = (p) => p.endSec - p.startSec;
+    // 27 English words and 34 Chinese characters are not 4.5 s each.
+    assert.ok(len(panel.talk) >= 7 && len(panel.talk) <= 13 && panel.talk.lengthFrom === "narration (estimate)", JSON.stringify(panel.talk));
+    assert.ok(len(panel.zh) >= 6 && len(panel.zh) <= 12, JSON.stringify(panel.zh));
+    assert.ok(Math.abs(len(panel.quiet) - 3) < 0.01 && panel.quiet.lengthFrom === "durationSec");
+    assert.ok(Math.abs(board.totalSec - board.panels.at(-1).endSec) < 0.01);
+    assert.match(board.note, /estimate/i, "the board says its lengths are estimates");
+    // Captions are drawn on the thumbnails (bottom band differs from the same project without captions).
+    const band = (file) => execFileSync("ffmpeg", ["-v", "error", "-i", file, "-vf", "crop=iw:ih*0.2:0:ih*0.76,scale=64:8,format=gray", "-f", "md5", "-"], { encoding: "utf8" }).trim();
+    const withCaptions = band(path.join(dir, "storyboard", "thumb_01.png"));
+    writeProject(dir, { title: "S", look: "studio", size: "16:9" }, JSON.parse(fs.readFileSync(path.join(dir, "scenes.json"), "utf8")));
+    assert.equal(runCli(["storyboard", dir, "--out", path.join(dir, "plain")]).status, 0);
+    assert.notEqual(withCaptions, band(path.join(dir, "plain", "thumb_01.png")), "the caption line is on the thumbnail");
+    // The small-text report of the render is already in the storyboard.
+    assert.ok((board.warnings || []).some((w) => /^code: the text is small \(\d+ px/.test(w)), JSON.stringify(board.warnings));
+    assert.match(res.stderr, /\[warn\] code: the text is small/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

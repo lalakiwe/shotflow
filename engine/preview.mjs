@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { buildSceneHtml } from "./renderer.mjs";
 import { STYLE_KITS } from "./styles/index.mjs";
-import { buildCaptionChunks, mixedVoiceNotice, synthesizeSceneAudio } from "./tts.mjs";
+import { buildCaptionChunks, estimateWordTimings, mixedVoiceNotice, synthesizeSceneAudio } from "./tts.mjs";
 import { createFrameGrabber } from "./framepipe.mjs";
 import { writeMusicWav } from "./music.mjs";
 import { COLOR_VF, FASTSTART, h264Args, movieTimescaleArgs, muxDuration } from "./encode.mjs";
@@ -75,14 +75,25 @@ export async function generateStoryboardSheet(projectDir, outDir, opts = {}) {
   const sizeCfg = SIZES[video.size || "16:9"] || SIZES["16:9"];
   fs.mkdirSync(outDir, { recursive: true });
 
+  // Scene length: the render measures the narration clip; without one, this is an estimate from the text
+  // (about 2.8 English words or 4.2 Chinese characters per second, plus the pause after the clip).
+  const sceneLength = (s) => {
+    const text = String(s.narration || "").trim();
+    if (!text) return { sec: s.durationSec || 4.5, from: s.durationSec ? "durationSec" : "default" };
+    const cjk = (text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g) || []).length;
+    const words = text.replace(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g, " ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+    return { sec: Number((words / 2.8 + cjk / 4.2 + 0.9).toFixed(2)), from: "narration (estimate)" };
+  };
   let cursor = 0;
+  const warnings = [];
   const panels = scenes.map((s, idx) => {
-    const dur = s.durationSec || 4.5;
+    const { sec: dur, from } = sceneLength(s);
     const panel = {
       panel: idx + 1,
       id: s.id || `scene_${idx + 1}`,
       startSec: Number(cursor.toFixed(2)),
       endSec: Number((cursor + dur).toFixed(2)),
+      lengthFrom: from,
       layout: s.layout || "hero",
       headline: s.headline || "",
       narration: s.narration || "",
@@ -102,9 +113,14 @@ export async function generateStoryboardSheet(projectDir, outDir, opts = {}) {
         const page = await browser.newPage({ viewport: { width: sizeCfg.width, height: sizeCfg.height } });
         for (let i = 0; i < scenes.length; i++) {
           const s = scenes[i];
-          const dur = s.durationSec || 4.5;
-          const html = await buildSceneHtml(s, look, sizeCfg, dur * 0.9, dur, [], projectDir, {});
+          const dur = panels[i].endSec - panels[i].startSec;
+          // The same page the render draws near the end of the scene: captions on if the project has them.
+          const html = await buildSceneHtml(s, look, sizeCfg, dur * 0.9, dur, estimateWordTimings(s.narration || "", dur), projectDir, { captions: video.captions, sizeKey: video.size || "16:9" });
           await page.setContent(html, { waitUntil: "load" });
+          const fit = await page.evaluate(() => (window.sfFit ? window.sfFit() : null));
+          if (fit && fit.minTextPx !== null && fit.minTextPx < 0.03 * Math.min(sizeCfg.width, sizeCfg.height)) {
+            warnings.push(`${panels[i].id}: the text is small (${fit.minTextPx} px on a ${sizeCfg.width}x${sizeCfg.height} frame) because the scene holds a lot; remove items, shorten the text, or split the scene`);
+          }
           const thumbName = `thumb_${String(i + 1).padStart(2, "0")}.png`;
           await page.screenshot({ path: path.join(outDir, thumbName), type: "png" });
           panels[i].thumbFile = thumbName;
@@ -118,7 +134,8 @@ export async function generateStoryboardSheet(projectDir, outDir, opts = {}) {
   }
 
   const jsonPath = path.join(outDir, "storyboard.json");
-  fs.writeFileSync(jsonPath, JSON.stringify({ title: video.title, totalSec: Number(cursor.toFixed(2)), panels }, null, 2));
+  const note = "Scene lengths are estimates from the narration text; the render measures the real clips, so the video will differ by a few seconds.";
+  fs.writeFileSync(jsonPath, JSON.stringify({ title: video.title, totalSec: Number(cursor.toFixed(2)), note, warnings, panels }, null, 2));
 
   const cardsHtml = panels
     .map(
@@ -210,7 +227,7 @@ show(0);
 </body></html>`
   );
 
-  return { jsonPath, htmlPath, panelCount: panels.length, totalSec: Number(cursor.toFixed(2)) };
+  return { jsonPath, htmlPath, panelCount: panels.length, totalSec: Number(cursor.toFixed(2)), note, warnings };
 }
 
 export async function exportArtworkTrio(htmlPath, outDir, opts = {}) {
