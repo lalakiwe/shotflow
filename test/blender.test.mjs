@@ -189,3 +189,146 @@ ffmpeg -y -v error -f lavfi -i "sine=frequency=220:duration=2.6" -af "volume='if
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("TR-7-2: Mode 1D Chinese titles stay legible: add_text has a bold weight, and an outline offset on Chinese text is reported", { skip: findBlenderBinary().found ? false : "Blender is not installed" }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-blender-glyph-"));
+  // How much of the text's bounding box is background enclosed by strokes: the counters of 續 and 航.
+  // Fattened outlines merge and leave only slivers. (Counting the enclosed regions does not work: fused
+  // strokes leave more small ones.) Measured on this render: regular 0.027, bold 0.041, fused 0.007.
+  const enclosedArea = (png) => {
+    const W = 640, H = 360;
+    const raw = execFileSync("ffmpeg", ["-v", "error", "-i", png, "-vf", `scale=${W}:${H}`, "-f", "rawvideo", "-pix_fmt", "gray", "-"], { maxBuffer: 1 << 26 });
+    const ink = (x, y) => raw[y * W + x] > 110;
+    let x0 = W, x1 = -1, y0 = H, y1 = -1;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (ink(x, y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    assert.ok(x1 > x0 && y1 > y0, `no text found in ${png}`);
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    const seen = new Uint8Array(bw * bh);
+    let enclosed = 0;
+    for (let sy = 0; sy < bh; sy++) for (let sx = 0; sx < bw; sx++) {
+      if (seen[sy * bw + sx] || ink(x0 + sx, y0 + sy)) continue;
+      const stack = [[sx, sy]];
+      seen[sy * bw + sx] = 1;
+      let size = 0, edge = false;
+      while (stack.length) {
+        const [cx, cy] = stack.pop();
+        size++;
+        if (cx === 0 || cy === 0 || cx === bw - 1 || cy === bh - 1) edge = true;
+        for (const [nx, ny] of [[cx + 1, cy], [cx - 1, cy], [cx, cy + 1], [cx, cy - 1]]) {
+          if (nx < 0 || ny < 0 || nx >= bw || ny >= bh || seen[ny * bw + nx] || ink(x0 + nx, y0 + ny)) continue;
+          seen[ny * bw + nx] = 1;
+          stack.push([nx, ny]);
+        }
+      }
+      if (!edge) enclosed += size;
+    }
+    return { enclosed: Number((enclosed / (bw * bh)).toFixed(4)), width: bw, height: bh };
+  };
+  try {
+    initBlenderProject(dir, { size: "16:9", fps: 24, title: "Glyphs", noTts: true, offline: true, beats: [{ title: "One", narration: "One." }] });
+    fs.writeFileSync(path.join(dir, "glyph_driver.py"), `
+import bpy, math, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import scene_builder as sb
+out = sys.argv[sys.argv.index("--") + 1]
+
+def shoot(name, make):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sb._font_cache.clear()
+    scene = bpy.context.scene
+    obj = make()
+    bpy.context.view_layer.update()
+    cam_data = bpy.data.cameras.new("cam"); cam_data.type = "ORTHO"; cam_data.ortho_scale = 2.6
+    cam = bpy.data.objects.new("cam", cam_data); scene.collection.objects.link(cam)
+    cam.location = (0.0, -10.0, 0.0); cam.rotation_euler = (math.radians(90), 0.0, 0.0); scene.camera = cam
+    world = bpy.data.worlds.new("w"); world.use_nodes = True
+    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0); scene.world = world
+    scene.render.engine = "CYCLES"; scene.cycles.samples = 8; scene.cycles.use_denoising = False
+    scene.render.resolution_x = 640; scene.render.resolution_y = 360; scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"; scene.render.filepath = os.path.join(out, name + ".png")
+    bpy.ops.render.render(write_still=True)
+    print("GLYPH %s font=%s height=%.4f offset=%.4f warnings=%r" % (name, obj.data.font.name, obj.dimensions.y, obj.data.offset, sb.text_warnings()))
+
+def fattened():
+    obj = sb.add_text("續航", location=(0.0, 0.0, 0.0), size=1.0)
+    obj.data.offset = 0.012
+    return obj
+
+first = lambda paths: next((p for p in paths if os.path.exists(p)), None)
+print("GLYPHENV separate_bold=%s" % (first(sb.FONT_CANDIDATES["bold"]) not in (None, first(sb.FONT_CANDIDATES["regular"]))))
+shoot("regular", lambda: sb.add_text("續航", location=(0.0, 0.0, 0.0), size=1.0))
+shoot("bold", lambda: sb.add_text("續航", location=(0.0, 0.0, 0.0), size=1.0, weight="bold"))
+shoot("fattened", fattened)
+# A machine without a bold Chinese font: bold text falls back to the regular font, still without an offset.
+sb.FONT_CANDIDATES["bold"] = []
+shoot("nobold", lambda: sb.add_text("續航", location=(0.0, 0.0, 0.0), size=1.0, weight="bold"))
+`);
+    const run = spawnSync(findBlenderBinary().path, ["--background", "--factory-startup", "--python", path.join(dir, "glyph_driver.py"), "--", dir], { encoding: "utf8", timeout: 240000 });
+    const lines = Object.fromEntries([...(run.stdout || "").matchAll(/^GLYPH (\w+) font=(.*?) height=([\d.]+) offset=([\d.]+) warnings=(.*)$/gm)].map((m) => [m[1], { font: m[2], height: Number(m[3]), offset: Number(m[4]), warnings: m[5] }]));
+    assert.deepEqual(Object.keys(lines), ["regular", "bold", "fattened", "nobold"], `${(run.stdout || "").slice(-900)}\n${(run.stderr || "").slice(-900)}`);
+    const seen = Object.fromEntries(["regular", "bold", "fattened", "nobold"].map((name) => [name, enclosedArea(path.join(dir, `${name}.png`))]));
+    const label = JSON.stringify({ lines, seen });
+    // The helper never fattens outlines, in either weight, and both stay legible.
+    assert.equal(lines.regular.offset, 0, label);
+    assert.equal(lines.bold.offset, 0, label);
+    assert.ok(seen.regular.enclosed >= 0.018 && seen.bold.enclosed >= 0.018, `the counters of 續航 are open: ${label}`);
+    // The control: an outline offset closes them, and the measurement sees it.
+    assert.ok(seen.fattened.enclosed <= 0.012, `the measurement detects fused strokes: ${label}`);
+    // Bold is a heavier font drawn at the same height, so swapping weights does not change the layout.
+    // (On a machine whose only Chinese font is one file, bold and regular are that same font.)
+    const separateBold = /^GLYPHENV separate_bold=True$/m.test(run.stdout || "");
+    if (separateBold) assert.notEqual(lines.bold.font, lines.regular.font, label);
+    if (process.platform === "darwin") assert.ok(separateBold, "macOS ships a bold Chinese font the template knows about");
+    assert.ok(Math.abs(lines.bold.height / lines.regular.height - 1) <= 0.08, `bold and regular have the same height: ${label}`);
+    // Without a bold font the regular one is used, at the regular size, legible, and the log says so.
+    assert.equal(lines.nobold.font, lines.regular.font, label);
+    assert.equal(lines.nobold.offset, 0, label);
+    assert.ok(Math.abs(lines.nobold.height - lines.regular.height) < 0.001 && seen.nobold.enclosed >= 0.018, label);
+    assert.match(run.stdout, /\[shotflow\] note: no bold font with Chinese glyphs was found; bold text uses the regular font\./);
+    assert.equal(lines.nobold.warnings, "[]", label);
+    // Only the fattened Chinese text is reported.
+    assert.equal(lines.regular.warnings, "[]", label);
+    assert.equal(lines.bold.warnings, "[]", label);
+    assert.match(lines.fattened.warnings, /outline offset 0\.012 .*續航.*weight="bold"/, label);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("TR-7-2: 'shotflow blender render' reports Chinese text with an outline offset, and only for the render that has it", { skip: findBlenderBinary().found ? false : "Blender is not installed" }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-blender-warn-"));
+  const script = path.join(dir, "scene_builder.py");
+  const render = () => {
+    const run = spawnSync(process.execPath, [CLI, "blender", "render", dir, "--draft", "--stills", "0.5"], { encoding: "utf8", timeout: 240000 });
+    assert.equal(run.status, 0, (run.stderr || "").slice(-1200));
+    const result = JSON.parse(run.stdout.slice(run.stdout.lastIndexOf("\n{") + 1));
+    const report = JSON.parse(fs.readFileSync(path.join(dir, "out", "draft_scene_warnings.json"), "utf8"));
+    return { warned: (run.stderr || "").split("\n").filter((line) => line.startsWith("[warn] ")), result, report };
+  };
+  try {
+    initBlenderProject(dir, { size: "9:16", fps: 24, title: "Brew Buddy", noTts: true, offline: true, beats: [{ title: "One", narration: "One." }] });
+    const clean = fs.readFileSync(script, "utf8");
+    const anchor = "    setup_camera_rig(scene, markers)\n";
+    assert.equal(clean.split(anchor).length, 2, "the scaffold builds the scene in main() as this test expects");
+
+    // The scaffold as written: nothing to report.
+    const first = render();
+    assert.deepEqual([first.warned, first.result.sceneWarnings, first.report], [[], [], []]);
+    assert.equal(first.result.stills.length, 1);
+
+    // A hero tagline thickened with the curve offset, as an author might do for a heavier look.
+    fs.writeFileSync(script, clean.replace(anchor, `${anchor}    tagline = add_text("30 天續航", location=(0.0, 0.0, 3.2), size=0.4, name="Tagline")\n    tagline.data.offset = 0.012\n`));
+    const fat = render();
+    assert.equal(fat.warned.length, 1, JSON.stringify(fat.warned));
+    assert.match(fat.warned[0], /^\[warn\] text object "Tagline" has an outline offset 0\.012 on Chinese, Japanese or Korean text \("30 天續航"\): dense characters fill in\. Set offset to 0 and use add_text\(\.\.\., weight="bold"\) for a heavier title\.$/);
+    assert.deepEqual(fat.result.sceneWarnings, fat.report);
+    assert.equal(fat.report.length, 1);
+
+    // The bold weight instead: the report is empty again, so an earlier render's finding is not repeated.
+    fs.writeFileSync(script, clean.replace(anchor, `${anchor}    add_text("30 天續航", location=(0.0, 0.0, 3.2), size=0.4, name="Tagline", weight="bold")\n`));
+    const bold = render();
+    assert.deepEqual([bold.warned, bold.result.sceneWarnings, bold.report], [[], [], []]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

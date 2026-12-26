@@ -720,6 +720,8 @@ async function main() {
         captions: !values["no-captions"],
       });
       // Blender's own log went to this terminal above; the result is also in out/<mode>_qc.json.
+      // Text the scene script found hard to read (also in out/<mode>_scene_warnings.json).
+      for (const warning of res.sceneWarnings || []) console.error(`[warn] ${warning}`);
       console.log(JSON.stringify(res, null, 2));
       return;
     }

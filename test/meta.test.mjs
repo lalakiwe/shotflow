@@ -247,3 +247,23 @@ test("T2-7-2: SKILL.md sends 2D Mode 1C work through the built-in player and a s
   const code = (template + api).split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
   assert.ok(!/Math\.random|Date\.now/.test(code), "the toolkit and the starter are pure functions of time");
 });
+
+test("TR-7-2: the Mode 1D instructions say how to make a heavy title without filling in Chinese characters", async () => {
+  const { initBlenderProject } = await import("../engine/blender.mjs");
+  const skill = fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8");
+  const section = skill.slice(skill.indexOf("- **Mode 1D (Blender 3D"), skill.indexOf("- **Mode 2 (Google Flow"));
+  const dir = fs.mkdtempSync(path.join((await import("node:os")).tmpdir(), "shotflow-meta-1d-"));
+  try {
+    initBlenderProject(dir, { size: "9:16", fps: 24, title: "T", noTts: true, offline: true, beats: [{ title: "One", narration: "One." }] });
+    const script = fs.readFileSync(path.join(dir, "scene_builder.py"), "utf8");
+    const header = script.slice(0, script.indexOf("import argparse"));
+    for (const [where, text] of [["SKILL.md Mode 1D", section], ["scene_builder.py header", header]]) {
+      assert.ok(text.includes('weight="bold"'), `${where} does not name add_text(..., weight="bold")`);
+      assert.match(text, /(never|do not|don't)[^.]*\boffset\b/i, `${where} does not warn against thickening text with the curve offset`);
+      assert.match(text, /\[warn\]/, `${where} does not say what a [warn] line from the render means`);
+    }
+    assert.ok(section.includes("add_text()"), "the procedure still names the helper");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

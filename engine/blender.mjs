@@ -66,6 +66,9 @@ frame_at() so objects move when the voice says so. Do not draw the narration: Sh
 captions in after the render, in the lower part of the frame (keep that band free of important content).
 Text in the scene (a product name, a number) goes through add_text(), which loads a font that has
 Latin and CJK glyphs.
+For a heavy title use add_text(..., weight="bold"): a bold font at the same height. Do not thicken
+text with the curve's offset, extrude or bevel, because the strokes of dense Chinese characters merge.
+ShotFlow prints a [warn] line for text that will be hard to read (text_warnings()); fix it before the final.
 
 Run through ShotFlow (adds audio, captions, QC):
   shotflow blender render <dir> --stills 2,8,14      a few frames to judge the look (seconds into the video)
@@ -141,46 +144,107 @@ def make_material(name, color, roughness=0.4, emission=0.0, metallic=0.0):
     return mat
 
 
-FONT_CANDIDATES = [
-    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-    "/Library/Fonts/Arial Unicode.ttf",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
-    "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJKtc-Bold.otf",
-    "C:/Windows/Fonts/msjhbd.ttc",
-    "C:/Windows/Fonts/arialuni.ttf",
-]
+# Fonts with Latin and CJK glyphs, by weight. Bold is a real bold face: Chinese text must never be made
+# heavier with the curve's outline offset (see text_warnings).
+FONT_CANDIDATES = {
+    "bold": [
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJKtc-Bold.otf",
+        "C:/Windows/Fonts/msjhbd.ttc",
+    ],
+    "regular": [
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/Library/Fonts/Arial Unicode.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJKtc-Bold.otf",
+        "C:/Windows/Fonts/msjhbd.ttc",
+        "C:/Windows/Fonts/arialuni.ttf",
+    ],
+}
 _font_cache = {}
 
 
-def load_text_font():
-    """A font with Latin and CJK glyphs (Blender's built-in font has neither CJK nor a clear '1')."""
-    if "font" not in _font_cache:
-        _font_cache["font"] = None
-        for path in FONT_CANDIDATES:
+def load_text_font(weight="regular"):
+    """A font with Latin and CJK glyphs (Blender's built-in font has neither CJK nor a clear '1').
+    weight="bold" returns a bold face when the machine has one, otherwise the regular font."""
+    weight = "bold" if weight == "bold" else "regular"
+    if weight not in _font_cache:
+        _font_cache[weight] = None
+        for path in FONT_CANDIDATES[weight]:
             if os.path.exists(path):
                 try:
-                    _font_cache["font"] = bpy.data.fonts.load(path)
+                    _font_cache[weight] = bpy.data.fonts.load(path)
                     break
                 except Exception:
                     continue
-    return _font_cache["font"]
+        if weight == "bold" and _font_cache[weight] is None:
+            print("[shotflow] note: no bold font with Chinese glyphs was found; bold text uses the regular font.", flush=True)
+            _font_cache[weight] = load_text_font("regular")
+    return _font_cache[weight]
 
 
-def add_text(text, location=(0.0, 0.0, 2.6), size=0.5, color=(1.0, 1.0, 1.0, 1.0), emission=1.5, name="Text"):
-    """A flat text object facing the default camera (-Y). Returns the object."""
+def _text_height(font):
+    """Height of a reference line in this font at size 1 (fonts differ by up to a third at the same size)."""
+    curve = bpy.data.curves.new("ShotflowFontProbe", "FONT")
+    curve.body = "Ag0國"
+    curve.size = 1.0
+    if font is not None:
+        curve.font = font
+    probe = bpy.data.objects.new("ShotflowFontProbe", curve)
+    bpy.context.scene.collection.objects.link(probe)
+    bpy.context.view_layer.update()
+    height = probe.dimensions.y
+    bpy.data.objects.remove(probe, do_unlink=True)
+    bpy.data.curves.remove(curve)
+    return height
+
+
+def bold_size_factor():
+    """Multiply a size by this so bold text is as tall as regular text of that size."""
+    if "bold_factor" not in _font_cache:
+        regular, bold = _text_height(load_text_font("regular")), _text_height(load_text_font("bold"))
+        _font_cache["bold_factor"] = regular / bold if regular > 0 and bold > 0 else 1.0
+    return _font_cache["bold_factor"]
+
+
+def add_text(text, location=(0.0, 0.0, 2.6), size=0.5, color=(1.0, 1.0, 1.0, 1.0), emission=1.5, name="Text", weight="regular"):
+    """A flat text object facing the default camera (-Y). Returns the object.
+    For a heavy title pass weight="bold": it uses a bold font at the same height. Do not set the curve's
+    offset (or extrude and bevel) to thicken Chinese text: the strokes of dense characters merge."""
     bpy.ops.object.text_add(location=location, rotation=(math.radians(90), 0.0, 0.0))
     obj = bpy.context.active_object
     obj.name = name
     obj.data.body = str(text)
     obj.data.align_x = "CENTER"
     obj.data.align_y = "CENTER"
-    obj.data.size = size
-    font = load_text_font()
+    font = load_text_font(weight)
     if font is not None:
         obj.data.font = font
+    obj.data.size = size * (bold_size_factor() if weight == "bold" else 1.0)
     obj.data.materials.append(make_material(name + "Mat", color, roughness=0.6, emission=emission))
     return obj
+
+
+def _has_cjk(text):
+    return any(0x3040 <= ord(ch) <= 0x30FF or 0x3400 <= ord(ch) <= 0x9FFF or 0xAC00 <= ord(ch) <= 0xD7AF for ch in str(text))
+
+
+def text_warnings():
+    """Problems with the text objects in the scene that make them hard to read. Returns a list of sentences."""
+    found = []
+    for obj in bpy.data.objects:
+        if obj.type != "FONT" or not _has_cjk(obj.data.body):
+            continue
+        if obj.data.offset > 0:
+            found.append(
+                'text object "%s" has an outline offset %.3g on Chinese, Japanese or Korean text ("%s"): '
+                'dense characters fill in. Set offset to 0 and use add_text(..., weight="bold") for a heavier title.'
+                % (obj.name, obj.data.offset, obj.data.body)
+            )
+    return found
 
 
 def configure_cycles_gpu(scene, preferred_backend="METAL"):
@@ -371,6 +435,13 @@ def main():
 
     out_path = args.out or os.path.join("out", f"{args.mode}_raw.mp4")
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+
+    # Text that will be hard to read is reported before anything is rendered; ShotFlow repeats it after the render.
+    warnings = text_warnings()
+    with open(os.path.join(os.path.dirname(os.path.abspath(out_path)), f"{args.mode}_scene_warnings.json"), "w", encoding="utf-8") as f:
+        json.dump(warnings, f, ensure_ascii=False)
+    for warning in warnings:
+        print(f"[shotflow] warning: {warning}", flush=True)
 
     if args.stills:
         # A few single frames to judge the look, with this mode's settings (no video is written).
@@ -752,6 +823,17 @@ export async function renderBlenderProject(dir, opts = {}) {
   if (scale > 0) bArgs.push("--scale", String(scale));
   if (stills.length > 0) bArgs.push("--stills", stills.join(","));
   const timeoutMs = opts.timeoutMs ?? blenderTimeoutMs(JSON.parse(fs.readFileSync(timelinePath, "utf8")), mode, opts.timeoutSec);
+  // The scene script reports text that will be hard to read (see text_warnings in scene_builder.py).
+  const sceneWarningsPath = path.join(outSub, `${mode}_scene_warnings.json`);
+  fs.rmSync(sceneWarningsPath, { force: true }); // never report an earlier render's findings
+  const readSceneWarnings = () => {
+    try {
+      const list = JSON.parse(fs.readFileSync(sceneWarningsPath, "utf8"));
+      return Array.isArray(list) ? list.map(String) : [];
+    } catch {
+      return []; // a scene_builder.py from an older ShotFlow writes no report
+    }
+  };
   try {
     execFileSync(blender.path, bArgs, { cwd: absDir, env: ENV_WITH_PATH, stdio: "inherit", timeout: timeoutMs });
   } catch (err) {
@@ -764,7 +846,7 @@ export async function renderBlenderProject(dir, opts = {}) {
   if (stills.length > 0) {
     const stillsDir = path.join(outSub, "stills");
     const files = fs.existsSync(stillsDir) ? fs.readdirSync(stillsDir).filter((f) => f.startsWith(`${mode}_`) && f.endsWith(".png")).sort().map((f) => path.join(stillsDir, f)) : [];
-    return { mode, stills: files };
+    return { mode, stills: files, sceneWarnings: readSceneWarnings() };
   }
 
   // Safety fallback if Blender appended a frame-range suffix (e.g. draft_raw0001-0300.mp4)
@@ -831,5 +913,6 @@ export async function renderBlenderProject(dir, opts = {}) {
     tripletsPath: qc.tripletsPath,
     glbPath,
     qc,
+    sceneWarnings: readSceneWarnings(),
   };
 }
