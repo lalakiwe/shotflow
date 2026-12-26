@@ -296,3 +296,17 @@ test("FU-7-5: SKILL.md says how to plan a request for more than one video so the
   const step1 = skill.slice(skill.indexOf("### 1. Script, Unified Visual Bible"), skill.indexOf("### 2. Storyboard"));
   assert.match(step1, /Requests for More Than One Video/);
 });
+
+test("FU-7-4 / TR-7-6: the Mode 1D final step keeps the project's frame size and makes no unmeasured speed promises", () => {
+  const skill = fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8");
+  const section = skill.slice(skill.indexOf("- **Mode 1D (Blender 3D"), skill.indexOf("- **Mode 2 (Google Flow"));
+  const final = section.slice(section.indexOf("**Final.**"), section.indexOf("**QC.**"));
+  assert.ok(final.length > 300, "the procedure has a Final step");
+  assert.doesNotMatch(final, /several times over/, "the step no longer promises that fewer samples cut the time several times over");
+  assert.doesNotMatch(final, /720p from 1080p/, "the step no longer offers a 720p final as a routine way to save time");
+  assert.match(final, /full size/i);
+  assert.match(final, /seconds per frame/i);
+  assert.match(final, /tell the user/i, "a final that cannot be made at full size in time is raised with the user");
+  assert.match(final, /\[warn\]/, "the step says what the size warning means");
+  assert.match(final, /renderSettings|render_settings\.json/, "the step says where the settings used are recorded");
+});

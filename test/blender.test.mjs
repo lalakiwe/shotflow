@@ -332,3 +332,46 @@ test("TR-7-2: 'shotflow blender render' reports Chinese text with an outline off
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("FU-7-4 / TR-7-6: a Mode 1D final keeps render data between frames, denoises on the render device, reports its settings, and warns when it is smaller than the project", { skip: findBlenderBinary().found ? false : "Blender is not installed" }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-blender-final-"));
+  const render = (...flags) => {
+    const run = spawnSync(process.execPath, [CLI, "blender", "render", dir, ...flags], { encoding: "utf8", timeout: 400000 });
+    assert.equal(run.status, 0, (run.stderr || "").slice(-1200));
+    return { run, result: JSON.parse(run.stdout.slice(run.stdout.lastIndexOf("\n{") + 1)), warned: (run.stderr || "").split("\n").filter((line) => line.startsWith("[warn] ")) };
+  };
+  try {
+    initBlenderProject(dir, { size: "16:9", fps: 12, title: "Final", noTts: true, offline: true, beats: [{ title: "One", narration: "One.", durationSec: 2 }] });
+
+    // Full-size final stills: the settings are reported, nothing to warn about, and the scene still moves.
+    const full = render("--final", "--stills", "0.2,1.6");
+    const s = full.result.renderSettings;
+    assert.deepEqual([s.mode, s.engine, s.width, s.height, s.percentage, s.samples], ["final", "CYCLES", 1920, 1080, 100, 48], JSON.stringify(s));
+    assert.equal(s.persistentData, true, "render data is kept between frames");
+    assert.equal(s.denoiseOnGpu, s.device === "GPU", "the denoiser runs on the GPU whenever the render does");
+    assert.match(full.run.stdout, /\[shotflow\] final render settings: \{"mode": "final"/);
+    if (s.device === "CPU") assert.match(full.run.stdout, /Cycles found no GPU device/);
+    assert.deepEqual([full.warned, full.result.renderWarnings], [[], []]);
+    assert.equal(full.result.stills.length, 2);
+    const hash = (file) => execFileSync("ffmpeg", ["-v", "error", "-i", file, "-vf", "scale=96:54,format=gray", "-f", "md5", "-"], { encoding: "utf8" }).trim();
+    assert.notEqual(hash(full.result.stills[0]), hash(full.result.stills[1]), "frames at different times differ with render data kept");
+
+    // A reduced final is reported, in the stills and in the video.
+    const small = render("--final", "--stills", "0.2", "--scale", "50");
+    assert.equal(small.warned.length, 1, JSON.stringify(small.warned));
+    assert.match(small.warned[0], /^\[warn\] the final is 960x540 \(50%\), smaller than the 1920x1080 this project asks for in timeline\.json\. Render at full size; if that cannot be done in the time available, tell the user and get their agreement before delivering a smaller video\.$/);
+    assert.deepEqual(small.result.renderWarnings.length, 1);
+    const video = render("--final", "--scale", "25", "--samples", "4");
+    assert.equal(video.result.renderSettings.width, 480);
+    assert.match(video.warned.join("\n"), /the final is 480x270 \(25%\)/);
+    const size = execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", video.result.videoPath], { encoding: "utf8" }).trim();
+    assert.equal(size, "480,270", "the warning describes the file that was written");
+
+    // A draft is half size by design: no warning.
+    const draft = render("--draft", "--stills", "0.2");
+    assert.deepEqual([draft.warned, draft.result.renderWarnings], [[], []]);
+    assert.equal(draft.result.renderSettings.percentage, 50);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
