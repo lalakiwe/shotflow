@@ -357,3 +357,14 @@ test("T7L-8-1 / T7L-8-2 / T7L-8-3 / T3-8-6 / T3-8-7 / T3-8-9 / T8-8-6: the skill
   }
   assert.match(message, /Unknown music style 'nope'\. Styles: lofi, .*warm-soul\./);
 });
+
+test("T13-8-1 / T7A-8-1: the Mode 1A steps document the dissolve option, the moves, and where to keep content", () => {
+  const skill = fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8");
+  const section = skill.slice(skill.indexOf("- **Mode 1A (Local Pure FFmpeg"), skill.indexOf("- **Mode 1B (ShotFlow Native Slide Engine)"));
+  assert.match(section, /SHOTFLOW_TRANSITION=dissolve/);
+  assert.match(section, /fades? (the last frames |out )/i);
+  assert.match(section, /zoom in, zoom out, pan right, pan left/);
+  assert.match(section, /taller or wider/);
+  assert.match(section, /middle 70%/, "the safe width covers the pan moves");
+  assert.doesNotMatch(section, /middle 75% of the width/);
+});

@@ -248,7 +248,7 @@ shotflow/
 │   ├── setup.sh                 # Cross-platform dependency checker & installer (piper + voice, edge-tts)
 │   ├── segment_plates.swift     # Generic macOS Vision foreground instance segmentation (--split-instances)
 │   ├── analyze_ref_video.py     # Track C reference video frame + caption analyzer
-│   ├── render_ffmpeg.sh         # Mode 1A Ken Burns renderer (zoom/pan rotation, hard cuts, one audio master)
+│   ├── render_ffmpeg.sh         # Mode 1A Ken Burns renderer (zoom/pan rotation, hard cuts or SHOTFLOW_TRANSITION=dissolve, one audio master)
 │   ├── render_kenburns.swift    # macOS CoreGraphics zoom/pan frame generator used by render_ffmpeg.sh
 │   ├── lint.mjs                 # Dependency-free lint (npm run lint)
 │   └── render_subtitles.swift   # macOS CoreGraphics proportional subtitle & brand-highlight renderer

@@ -6,7 +6,9 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:${SHOTFLOW_VENV_DIR:-$HOME/.shotfl
 # ShotFlow Mode 1A Local Renderer (Pure FFmpeg)
 # Combines keyframe images (p01.png..pNN.png), optional per-segment audio (a01.mp3..aNN.mp3),
 # optional subtitles.srt, and optional bgm.{mp3,wav,m4a,aac} into final.mp4 with smooth
-# Ken Burns motion (zoom in, zoom out, pan right, pan left in rotation) and hard cuts between segments.
+# Ken Burns motion (zoom in, zoom out, pan right, pan left in rotation; a picture much taller or wider than
+# the frame is travelled along instead) and hard cuts between segments, or dissolves and a closing fade with
+# SHOTFLOW_TRANSITION=dissolve.
 # Images are scaled to fill the frame; anything outside the target aspect ratio is cropped or panned across.
 #
 # Usage:
@@ -135,6 +137,23 @@ audio_count=0
 AUDIO_INPUTS=()
 AUDIO_FILTERS=""
 AUDIO_LABELS=""
+# Transitions: hard cuts by default. SHOTFLOW_TRANSITION=dissolve blends each still into the next over
+# SHOTFLOW_DISSOLVE_SEC (default 0.5 s) starting at the cut, and fades the last frames to black; the video
+# keeps its length and every narration clip its place, because each still is simply rendered a little longer.
+TRANSITION="${SHOTFLOW_TRANSITION:-cut}"
+DISSOLVE_SEC="${SHOTFLOW_DISSOLVE_SEC:-0.5}"
+if [[ "$TRANSITION" != "cut" && "$TRANSITION" != "dissolve" ]]; then
+  echo "Error: SHOTFLOW_TRANSITION must be cut or dissolve (got '$TRANSITION')." >&2
+  exit 1
+fi
+DISSOLVE_FRAMES=0
+if [[ "$TRANSITION" == "dissolve" ]]; then
+  DISSOLVE_FRAMES="$(awk -v d="$DISSOLVE_SEC" -v f="$FPS" 'BEGIN { n = int(d * f + 0.5); if (n < 2) n = 2; printf "%d", n }')"
+fi
+SEG_CLIPS=()
+SEG_FRAMES=()
+IMAGE_COUNT="${#IMAGES[@]}"
+
 for img in "${IMAGES[@]}"; do
   idx=$((idx + 1))
   base="$(basename "${img%.*}")" # e.g., p01
@@ -169,20 +188,41 @@ for img in "${IMAGES[@]}"; do
     audio_count=$((audio_count + 1))
   fi
   cum_frames=$((cum_frames + frames))
+  SEG_CLIPS+=("$clip")
+  SEG_FRAMES+=("$frames")
+  # With dissolves every still but the last is rendered DISSOLVE_FRAMES longer: the extra frames are what
+  # the next still fades in over.
+  render_frames="$frames"
+  if (( DISSOLVE_FRAMES > 0 && idx < IMAGE_COUNT )); then
+    render_frames=$((frames + DISSOLVE_FRAMES))
+  fi
+  render_dur="$(awk -v n="$render_frames" -v f="$FPS" 'BEGIN { printf "%.6f", n / f }')"
 
   if [[ -n "$KB_BIN" ]]; then
     # Motion rotates through zoom in, zoom out, pan right, pan left.
-    px0="0"; px1="0"
+    px0="0"; px1="0"; py0="0"; py1="0"
     case $(( (idx - 1) % 4 )) in
       0) z0="1.0";  z1="1.18" ;;
       1) z0="1.18"; z1="1.0" ;;
       2) z0="1.12"; z1="1.16"; px0="-1"; px1="1" ;;
       3) z0="1.16"; z1="1.12"; px0="1";  px1="-1" ;;
     esac
+    # A picture much taller (or wider) than the frame would lose most of itself to the crop: travel along it
+    # instead (down or up, right or left, alternating), so the whole picture is seen during the segment.
+    sweep="$(sips -g pixelWidth -g pixelHeight "$img" 2>/dev/null | awk -v w="$WIDTH" -v h="$HEIGHT" '
+      /pixelWidth/ { iw = $2 } /pixelHeight/ { ih = $2 }
+      END { if (iw > 0 && ih > 0) { r = (iw / ih) / (w / h); if (r < 0.6) print "y"; else if (r > 1.0 / 0.6) print "x" } }')"
+    if [[ "$sweep" == "y" ]]; then
+      z0="1.02"; z1="1.06"; px0="0"; px1="0"
+      if (( idx % 2 == 1 )); then py0="-1"; py1="1"; else py0="1"; py1="-1"; fi
+    elif [[ "$sweep" == "x" ]]; then
+      z0="1.02"; z1="1.06"
+      if (( idx % 2 == 1 )); then px0="-1"; px1="1"; else px0="1"; px1="-1"; fi
+    fi
     # The helper reports heavy aspect crops on stderr (fd 3 is this script's stdout); no extra probe process needed.
-    SHOTFLOW_CROP_NOTE="$ASPECT" "$KB_BIN" "$img" "$WIDTH" "$HEIGHT" "$FPS" "$seg_dur" "$z0" "$z1" "$px0" "$px1" 2>&3 | \
+    SHOTFLOW_CROP_NOTE="$ASPECT" "$KB_BIN" "$img" "$WIDTH" "$HEIGHT" "$FPS" "$render_dur" "$z0" "$z1" "$px0" "$px1" "$py0" "$py1" 2>&3 | \
       ffmpeg -y -v error -f rawvideo -pix_fmt bgra -s "${WIDTH}x${HEIGHT}" -r "$FPS" -i - \
-        -frames:v "$frames" -vf "$COLOR_VF" "${X264_ARGS[@]}" "${TIMESCALE_ARGS[@]}" -r "$FPS" -an \
+        -frames:v "$render_frames" -vf "$COLOR_VF" "${X264_ARGS[@]}" "${TIMESCALE_ARGS[@]}" -r "$FPS" -an \
         "$clip"
   else
     # Tell the user when a still will lose a lot of picture to the aspect-fill crop.
@@ -222,7 +262,25 @@ TOTAL_SEC="$(awk -v n="$cum_frames" -v f="$FPS" 'BEGIN { printf "%.6f", n / f }'
 # (and the audio does not run measurably past the picture)
 MUX_T="$(awk -v n="$cum_frames" -v f="$FPS" 'BEGIN { printf "%.6f", n / f + 0.00002 }')"
 MERGED="$WORK_DIR/merged.mp4"
-ffmpeg -y -v error -f concat -safe 0 -i "$CONCAT_LIST" -c copy "${TIMESCALE_ARGS[@]}" "$MERGED"
+if (( DISSOLVE_FRAMES == 0 || IMAGE_COUNT < 2 )); then
+  ffmpeg -y -v error -f concat -safe 0 -i "$CONCAT_LIST" -c copy "${TIMESCALE_ARGS[@]}" "$MERGED"
+else
+  # Each dissolve starts at the original cut (the end of the earlier still's own frames) and lasts
+  # DISSOLVE_FRAMES; the closing fade takes the last DISSOLVE_FRAMES of the video.
+  XF_INPUTS=(); XF_GRAPH=""; prev="[0:v]"; acc=0
+  for i in "${!SEG_CLIPS[@]}"; do XF_INPUTS+=(-i "${SEG_CLIPS[$i]}"); done
+  d_sec="$(awk -v n="$DISSOLVE_FRAMES" -v f="$FPS" 'BEGIN { printf "%.6f", n / f }')"
+  for (( i = 1; i < IMAGE_COUNT; i++ )); do
+    acc=$((acc + SEG_FRAMES[i - 1]))
+    off="$(awk -v n="$acc" -v f="$FPS" 'BEGIN { printf "%.6f", n / f }')"
+    XF_GRAPH+="${prev}[${i}:v]xfade=transition=fade:duration=${d_sec}:offset=${off}[x${i}];"
+    prev="[x${i}]"
+  done
+  end_st="$(awk -v n="$cum_frames" -v d="$DISSOLVE_FRAMES" -v f="$FPS" 'BEGIN { printf "%.6f", (n - d) / f }')"
+  XF_GRAPH+="${prev}fade=t=out:st=${end_st}:d=${d_sec},${COLOR_VF}[vout]"
+  ffmpeg -y -v error "${XF_INPUTS[@]}" -filter_complex "$XF_GRAPH" -map "[vout]" -frames:v "$cum_frames" \
+    "${X264_ARGS[@]}" "${TIMESCALE_ARGS[@]}" -r "$FPS" -an "$MERGED"
+fi
 
 # One audio master, exactly as long as the picture
 MASTER="$WORK_DIR/audio_master.wav"

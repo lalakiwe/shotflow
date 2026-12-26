@@ -96,12 +96,16 @@ test("UX-4: Mode 1A portrait subtitles sit above the bottom 20% UI zone", { skip
 test("MP-12: Mode 1A rotates zoom and pan moves, warns about heavy crops, and no longer promises crossfades", () => {
   const dir = tmpDir("pan1a");
   try {
-    // A bright vertical bar in the middle of a wide (16:9) still: zooms keep it centered, pans move it sideways.
+    // A bright vertical bar in the middle of a 4:5 still (a little wider than the 9:16 frame): zooms keep it
+    // centered, pans move it sideways.
     for (const id of ["01", "02", "03", "04"]) {
-      ff(["-f", "lavfi", "-i", "color=c=black:s=1280x720,drawbox=x=630:y=0:w=20:h=720:c=white:t=fill", "-frames:v", "1", path.join(dir, `p${id}.png`)]);
+      ff(["-f", "lavfi", "-i", "color=c=black:s=720x900,drawbox=x=350:y=0:w=20:h=900:c=white:t=fill", "-frames:v", "1", path.join(dir, `p${id}.png`)]);
     }
+    // A fifth still that is far wider than the frame (16:9 in 9:16): the crop is reported and the move travels
+    // along the picture instead of zooming on its middle third (T13-8-1).
+    ff(["-f", "lavfi", "-i", "color=c=black:s=1280x720,drawbox=x=630:y=0:w=20:h=720:c=white:t=fill", "-frames:v", "1", path.join(dir, "p05.png")]);
     const log = execFileSync("bash", [SCRIPT, dir, "9:16", "1"], { env: { ...process.env, SHOTFLOW_RES: "360p" }, encoding: "utf8" });
-    assert.match(log, /Note: p01\.png is 1280x720; about \d+% of it falls outside the 9:16 frame/);
+    assert.match(log, /Note: p05\.png is 1280x720; about \d+% of it falls outside the 9:16 frame/);
     const file = path.join(dir, "final.mp4");
     const barX = (t) => {
       const row = execFileSync("ffmpeg", ["-v", "error", "-ss", String(t), "-i", file, "-frames:v", "1", "-vf", "scale=360:1,format=gray", "-f", "rawvideo", "-"]);
@@ -116,6 +120,7 @@ test("MP-12: Mode 1A rotates zoom and pan moves, warns about heavy crops, and no
       assert.ok(travel(1) <= 4, `segment 2 (zoom out) keeps the bar centered, moved ${travel(1)} px`);
       assert.ok(travel(2) >= 18, `segment 3 pans, bar moved ${travel(2)} px`);
       assert.ok(travel(3) >= 18, `segment 4 pans back, bar moved ${travel(3)} px`);
+      assert.ok(travel(4) >= 18, `segment 5 (a far wider still) travels along the picture, bar moved ${travel(4)} px`);
     }
     const script = fs.readFileSync(SCRIPT, "utf8");
     assert.doesNotMatch(script, /crossfade/i, "the script must not advertise crossfades it does not render");
@@ -338,6 +343,55 @@ test("FU-7-19 / T1-7-2: Mode 1A subtitles are sized for a phone, keep an author'
     const script = fs.readFileSync(path.join(ROOT, "scripts", "render_ffmpeg.sh"), "utf8");
     assert.match(script, /SHOTFLOW_SUB_FONT_SIZE/);
     assert.match(script, /SHOTFLOW_SUB_FONT\b/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("T13-8-1 / T1-8-12: Mode 1A can dissolve between stills and fade out without changing the length, and sweeps a tall picture vertically in a wide frame", { skip: process.platform !== "darwin" ? "needs the CoreGraphics Ken Burns helper" : false }, () => {
+  const dir = tmpDir("dissolve1a");
+  const rgb = (file, t) => {
+    const px = execFileSync("ffmpeg", ["-v", "error", "-ss", String(t), "-i", file, "-frames:v", "1", "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+    return [px[0], px[1], px[2]];
+  };
+  try {
+    still(path.join(dir, "p01.png"), "red", "640x360");
+    still(path.join(dir, "p02.png"), "0x00ff00", "640x360");
+    still(path.join(dir, "p03.png"), "blue", "640x360");
+    const run = (env) => {
+      execFileSync("bash", [SCRIPT, dir, "16:9", "2"], { env: { ...process.env, SHOTFLOW_RES: "360p", ...env }, stdio: "pipe" });
+      const out = path.join(dir, `final_${env.SHOTFLOW_TRANSITION || "cut"}.mp4`);
+      fs.renameSync(path.join(dir, "final.mp4"), out);
+      return out;
+    };
+    const cut = run({});
+    const soft = run({ SHOTFLOW_TRANSITION: "dissolve" });
+    const length = (f) => Number(probe(f).format.duration);
+    assert.ok(Math.abs(length(cut) - 6) < 0.05 && Math.abs(length(soft) - length(cut)) < 0.001, `cut ${length(cut)} s, dissolve ${length(soft)} s`);
+    // 0.25 s after the first cut: hard cut shows the second still; the dissolve shows both.
+    const [cr, cg] = rgb(cut, 2.25);
+    const [sr, sg] = rgb(soft, 2.25);
+    assert.ok(cr < 40 && cg > 150, `cut: ${cr},${cg}`);
+    assert.ok(sr > 50 && sg > 50, `dissolve is half way: red ${sr}, green ${sg}`);
+    // Before the cut the first still is untouched, and the video fades out at the very end.
+    const [br, bg] = rgb(soft, 1.9);
+    assert.ok(br > 150 && bg < 40, `before the cut: ${br},${bg}`);
+    const end = rgb(soft, 5.95);
+    assert.ok(end[2] < 60, `the last frames fade to black: blue ${end[2]}`);
+    assert.ok(rgb(cut, 5.95)[2] > 150, "a hard-cut render does not fade");
+
+    // A tall picture (white top, black bottom) in a 16:9 frame: the move travels down the picture.
+    const tall = tmpDir("tall1a");
+    try {
+      ff(["-f", "lavfi", "-i", "color=c=white:s=360x1280,drawbox=x=0:y=640:w=360:h=640:c=black:t=fill", "-frames:v", "1", path.join(tall, "p01.png")]);
+      execFileSync("bash", [SCRIPT, tall, "16:9", "2"], { env: { ...process.env, SHOTFLOW_RES: "360p" }, stdio: "pipe" });
+      const f = path.join(tall, "final.mp4");
+      const first = rgb(f, 0.05)[0];
+      const last = rgb(f, 1.9)[0];
+      assert.ok(Math.abs(first - last) > 150, `the frame travels from one end of the picture to the other: ${first} -> ${last}`);
+    } finally {
+      fs.rmSync(tall, { recursive: true, force: true });
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
