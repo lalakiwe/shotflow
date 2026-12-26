@@ -434,3 +434,43 @@ test("T2-8-1: Chinese narration with digits or Latin words is timed token by tok
   // "用ShotFlow做" keeps the Latin word whole.
   assert.deepEqual(estimateWordTimings("用ShotFlow做影片", 3).map((c) => c.word), ["用", "ShotFlow", "做", "影", "片"]);
 });
+
+test("T1-8-1: 'shotflow narrate' speaks the clips before the keyframe images exist and says how to get the subtitles later", () => {
+  const dir = tmpDir("narrate-early");
+  try {
+    const venv = path.join(dir, "venv");
+    const voices = path.join(dir, "voices");
+    fs.mkdirSync(path.join(venv, "bin"), { recursive: true });
+    fs.mkdirSync(voices, { recursive: true });
+    fs.writeFileSync(path.join(voices, "en_US-lessac-high.onnx"), "stand-in");
+    fs.writeFileSync(path.join(voices, "en_US-lessac-high.onnx.json"), "{}");
+    fs.writeFileSync(path.join(venv, "bin", "piper"), `#!/bin/bash
+out=""
+while [ $# -gt 0 ]; do case "$1" in --output_file) out="$2"; shift;; esac; shift; done
+ffmpeg -y -v error -f lavfi -i "sine=frequency=220:duration=2" -ar 22050 -ac 1 "$out"
+`, { mode: 0o755 });
+    const env = { ...process.env, SHOTFLOW_VENV_DIR: venv, SHOTFLOW_PIPER_DIR: voices };
+    delete env.SHOTFLOW_PIPER_MODEL;
+    const proj = path.join(dir, "proj");
+    fs.mkdirSync(proj);
+    fs.writeFileSync(path.join(proj, "a01.txt"), "The first line of the story.");
+    fs.writeFileSync(path.join(proj, "a02.txt"), "The second line of the story.");
+    const early = runCli(["narrate", proj, "--offline"], { env });
+    assert.equal(early.status, 0, early.stderr);
+    assert.ok(fs.existsSync(path.join(proj, "a01.mp3")) && fs.existsSync(path.join(proj, "a02.mp3")));
+    assert.ok(!fs.existsSync(path.join(proj, "subtitles.srt")));
+    assert.match(early.stdout + early.stderr, /subtitles\.srt is not written yet: there are no keyframe images \(p01\.png, p02\.png, \.\.\.\) in .*proj\. Add them, then run 'shotflow subtitles .*proj'/);
+    // With the images in place the same command writes the subtitles; `subtitles` alone still needs images.
+    for (const id of ["01", "02"]) fs.writeFileSync(path.join(proj, `p${id}.png`), fs.readFileSync(path.join(import.meta.dirname, "..", "examples", "story.json")).subarray(0, 0));
+    const later = runCli(["narrate", proj, "--offline"], { env });
+    assert.equal(later.status, 0, later.stderr);
+    assert.ok(fs.existsSync(path.join(proj, "subtitles.srt")));
+    const empty = path.join(dir, "empty");
+    fs.mkdirSync(empty);
+    const none = runCli(["subtitles", empty], { env });
+    assert.notEqual(none.status, 0);
+    assert.match(none.stderr, /No keyframe images/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

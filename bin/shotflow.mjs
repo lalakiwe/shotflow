@@ -260,6 +260,11 @@ async function main() {
         console.log(clip.reused ? `a${clip.num}.mp3: kept (newer than a${clip.num}.txt; --force speaks it again)` : `a${clip.num}.mp3: ${clip.engine} (${clip.voiceUsed}), ${clip.speechSec.toFixed(2)}s, timing: ${clip.timing}`);
       }
     }
+    // Narration usually comes first: the keyframes may still be on their way from an image model.
+    if (command === "narrate" && !fs.readdirSync(dir).some((f) => /^p\d+\.(png|jpe?g|webp)$/i.test(f))) {
+      console.log(`subtitles.srt is not written yet: there are no keyframe images (p01.png, p02.png, ...) in ${dir}. Add them, then run 'shotflow subtitles ${dir}'.`);
+      return;
+    }
     const res = writeMode1aSubtitles(dir, { defaultSec: Number(values["default-sec"]) || 5 });
     console.log(`${res.srtPath}: ${res.cueCount} cues over ${res.segments.length} segments (${(res.segments.at(-1).startSec + res.segments.at(-1).durationSec).toFixed(2)}s)`);
     return;
