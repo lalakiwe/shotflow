@@ -307,3 +307,38 @@ ffmpeg -y -v error -f lavfi -i "sine=frequency=220:duration=2.6" -af "volume='if
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("FU-7-19 / T1-7-2: Mode 1A subtitles are sized for a phone, keep an author's line break, and take a font and size from the environment", { skip: process.platform !== "darwin" ? "CoreGraphics subtitle renderer is macOS-only" : false }, () => {
+  const dir = tmpDir("subsize");
+  try {
+    const srt = path.join(dir, "s.srt");
+    fs.writeFileSync(srt, "1\n00:00:00,000 --> 00:00:01,000\n老屋裡的咖啡香\n\n2\n00:00:01,000 --> 00:00:02,000\n老屋裡的咖啡香\n從清晨開始\n\n3\n00:00:02,000 --> 00:00:03,000\nSafe zone probe\n");
+    const pills = (w, h, env = {}) => {
+      const out = path.join(dir, `${w}x${h}-${Object.values(env).join("-") || "default"}`);
+      const manifest = JSON.parse(execFileSync("swift", [path.join(ROOT, "scripts", "render_subtitles.swift"), srt, out, String(w), String(h)], { encoding: "utf8", env: { ...process.env, ...env } }));
+      return manifest.map((cue) => {
+        const res = spawnSync("ffmpeg", ["-hide_banner", "-i", cue.file, "-vf", "alphaextract,bbox", "-f", "null", "-"], { encoding: "utf8" });
+        const [, y1, y2] = res.stderr.match(/y1:(\d+) y2:(\d+)/).map(Number);
+        const [, x1, x2] = res.stderr.match(/x1:(\d+) x2:(\d+)/).map(Number);
+        return { height: y2 - y1 + 1, width: x2 - x1 + 1, bottomGap: (h - y2) / h };
+      });
+    };
+    // 1080x1920: the text is 5% of the frame width (54 px), so a one-line pill is about 100 px tall (it was 74).
+    const [one, two, latin] = pills(1080, 1920);
+    assert.ok(one.height >= 95 && one.height <= 125, JSON.stringify(one));
+    assert.ok(two.height >= one.height + 50, `a cue written on two lines is drawn on two lines: ${JSON.stringify({ one, two })}`);
+    assert.ok(two.width <= one.width + 4, "the two lines are not joined into one longer line");
+    assert.ok(one.bottomGap >= 0.2 && two.bottomGap >= 0.2 && latin.bottomGap >= 0.2, "still above the bottom 20% on a portrait frame");
+    // The size and the font can be chosen.
+    const [small] = pills(1080, 1920, { SHOTFLOW_SUB_FONT_SIZE: "36" });
+    assert.ok(small.height < one.height - 20, JSON.stringify({ small, one }));
+    const [, , mono] = pills(1080, 1920, { SHOTFLOW_SUB_FONT: "Menlo-Regular" });
+    assert.ok(Math.abs(mono.width - latin.width) > 20, `another font changes the line's width: ${JSON.stringify({ mono, latin })}`);
+    // render_ffmpeg.sh documents both.
+    const script = fs.readFileSync(path.join(ROOT, "scripts", "render_ffmpeg.sh"), "utf8");
+    assert.match(script, /SHOTFLOW_SUB_FONT_SIZE/);
+    assert.match(script, /SHOTFLOW_SUB_FONT\b/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -77,6 +77,8 @@ python3 scripts/analyze_ref_video.py /path/to/reference.mp4 --max-frames 30
 # ./my_video_project holds p01.png, p02.png, ... and one narration text per image: a01.txt, a02.txt, ...
 node bin/shotflow.mjs narrate ./my_video_project   # a01.mp3 ... (piper voice) + subtitles.srt timed to the cuts
 SHOTFLOW_BRAND_TERMS="YourBrand" ./scripts/render_ffmpeg.sh ./my_video_project 9:16 5
+#    burned-in subtitles are 5% of the frame's short side (54 px on 1080); to change them on macOS:
+#    SHOTFLOW_SUB_FONT_SIZE=44 SHOTFLOW_SUB_FONT="PingFangTC-Semibold" ./scripts/render_ffmpeg.sh ./my_video_project 9:16 5
 #   each image stays for its clip's length + 0.5 s; the last argument (5) is the length of an image without a clip
 #   optional: bgm.mp3 / bgm.wav in the folder is mixed under the voice
 ```

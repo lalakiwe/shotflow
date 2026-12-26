@@ -312,6 +312,8 @@ if [[ -f "$PROJECT_DIR/subtitles.srt" ]]; then
         "final.mp4"
     )
   elif [[ "$(uname -s)" == "Darwin" ]] && [[ -f "$SCRIPT_DIR/render_subtitles.swift" ]] && SUB_BIN="$(swift_cached_bin "$SCRIPT_DIR/render_subtitles.swift")" && [[ -n "$SUB_BIN" ]]; then
+    # Text is 5% of the frame's short side in PingFang TC (CJK) or Helvetica Neue. To change it:
+    #   SHOTFLOW_SUB_FONT_SIZE=<pixels>   SHOTFLOW_SUB_FONT=<font name, e.g. PingFangTC-Semibold>
     echo "Burning in proportional subtitles via CoreGraphics overlay..."
     SUB_DIR="$WORK_DIR/subs"
     MANIFEST_JSON="$("$SUB_BIN" "$PROJECT_DIR/subtitles.srt" "$SUB_DIR" "$WIDTH" "$HEIGHT")"
