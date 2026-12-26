@@ -346,7 +346,10 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
     const hudFps = Number(renderOpts.fps) > 0 ? Number(renderOpts.fps) : 30;
     const frameNum = Math.round(currentSec * hudFps);
     const totalF = Math.max(1, Math.round(durationSec * hudFps));
-    if (hudType === "frame-counter") {
+    if (hudType === "scene-counter") {
+      // Where the viewer is in the video: "2 / 5".
+      if (renderOpts.sceneNumber && renderOpts.sceneTotal) hudHtml = `<div class="sf-hud">${renderOpts.sceneNumber} / ${renderOpts.sceneTotal}</div>`;
+    } else if (hudType === "frame-counter") {
       hudHtml = `<div class="sf-hud">FRAME ${String(frameNum).padStart(4, "0")} / ${String(totalF).padStart(4, "0")}</div>`;
     } else if (hudType === "stitch-line") {
       hudHtml = `<div class="sf-hud sf-stitch"><span style="width:${progressPct}%"></span><em>${Math.round(Number(progressPct))} stitches</em></div>`;
@@ -707,7 +710,7 @@ export async function renderProject(projectDir, opts = {}) {
         const sceneNeedsFonts = waitForFonts || Boolean(scene.formula);
         const coverTargetFrame = opts.t0Cover ? 0 : Math.min(totalFrames - 1, Math.round(fps * 0.8));
 
-        const sceneOpts = { transparent, fps, captions: config.captions, googleFonts, variation: projectVariation, assetCache };
+        const sceneOpts = { transparent, fps, captions: config.captions, googleFonts, variation: projectVariation, assetCache, sceneNumber: sIdx + 1, sceneTotal: sceneTimings.length };
         // Layout fit (see LAYOUT_FIT): measured once on the scene's last frame, where everything is
         // revealed, then fixed for every frame so the type size cannot change within a scene.
         const fitPage = workers[0].page;

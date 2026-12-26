@@ -120,7 +120,7 @@ Voice pace can be set in every mode (`--pace`). A set that must match everywhere
 | `narration` | What the voice says. Its spoken length sets the scene's length. |
 | `durationSec` | Length in seconds **only when the scene has no narration** (or with `--no-tts`); ignored otherwise. |
 | `sfx` | `pop`, `chime` or `whoosh`, played at the cut into the scene. |
-| `hud` | Small progress read-out in the corner: `frame-counter`, `stitch-line`, `tape-measure` or `beat-pulse`. |
+| `hud` | Small read-out in the top corner; leave it out unless it helps. `scene-counter` prints the scene's place ("2 / 5") and suits any subject. The other four print production read-outs and belong only in a video about how videos are made: `frame-counter` ("FRAME 0123 / 0400"), `stitch-line` ("42 stitches"), `tape-measure` ("1.2s / 4.0s"), `beat-pulse` ("LIVE BEAT"). |
 | `transition` | Wipe at the end of the scene: `diagonal`, `iris`, or any other value for a left-to-right wipe. Without it the cut is hard. |
 | `visualGag` | `diagonal-tilt` tilts the stage; other values are reserved. |
 | `icon` | A [Lucide](https://lucide.dev/icons) icon name above the headline (`hero`, `cta`). |
@@ -184,7 +184,7 @@ Whenever **Mode 1A**, **Mode 1B**, **Mode 1C**, or **Track C** requires local ex
 
 - **A set of videos**: if the request asks for more than one video, write `series.md` first (see **Requests for More Than One Video**); the script and visual bible of each video start from it.
 - **Storyboard Script & Pacing Check**: Exact timestamps, **one primary action/concept per shot**, and **speech pacing guardrail** (~2.5–3 words/sec English; ~3.5–4.5 chars/sec Mandarin; 0.5–1s buffer). For viral/social shorts, enforce a **0–2s high-impact visual hook**, 3 clear mid-video visual pivots, and a crisp branded freeze-frame ending.
-- **Self-Referential Visual Thread ("One-Take" Continuity Motif)**: Design one unifying visual thread that persists or morphs across cuts (e.g., a live measuring ruler, progress HUD ticker, morphing geometric core, or continuous camera dolly) so segments feel cohesive rather than like isolated slides.
+- **Self-Referential Visual Thread ("One-Take" Continuity Motif)**: Design one unifying visual thread that persists or morphs across cuts (e.g., a recurring shape or colour that carries from scene to scene, a scene counter, a morphing geometric core, or continuous camera dolly) so segments feel cohesive rather than like isolated slides.
 - **Fact Verification & `[PENDING]` Guardrail**: Whenever on-screen copy, charts, or narration cite statistics, historical dates, scientific facts, or product benchmarks, verify them via web search (or primary source repo/PRD) first and log sources in the Beat Table. Tag any unverified product claim or price as `[PENDING]`—never guess numbers.
 - **Character Turnaround OR Brand & Design System Anchor**:
   - *Recurring characters (Track A)*: Front/back/side turnaround prompts (100–200+ words each) + **Fixed Appearance Anchor**.

@@ -10,6 +10,19 @@ const require = createRequire(import.meta.url);
 export const FONT_CACHE_DIR = process.env.SHOTFLOW_FONT_CACHE || path.join(os.homedir(), ".shotflow-cache", "fonts");
 
 /**
+ * Whether `name` is an icon ShotFlow can draw. Returns null when the icon set is not installed (then no
+ * icon can be checked, and none is drawn).
+ */
+export function lucideIconExists(name) {
+  try {
+    const pkgDir = path.dirname(require.resolve("lucide-static/package.json"));
+    return fs.existsSync(path.join(pkgDir, "icons", `${String(name).toLowerCase().replace(/[^a-z0-9-]/g, "")}.svg`));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Loads an inline SVG string from lucide-static (1,800+ icons) at runtime.
  * Returns "" gracefully if lucide-static is not installed or icon name is unknown.
  */

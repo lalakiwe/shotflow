@@ -99,7 +99,7 @@ SHOTFLOW_BRAND_TERMS="YourBrand" ./scripts/render_ffmpeg.sh ./my_video_project 9
 | `narration` | What the voice says. Its spoken length sets the scene's length. |
 | `durationSec` | Length in seconds **only when the scene has no narration** (or with `--no-tts`); ignored otherwise. |
 | `sfx` | `pop`, `chime` or `whoosh`, played at the cut into the scene. |
-| `hud` | Small progress read-out in the corner: `frame-counter`, `stitch-line`, `tape-measure` or `beat-pulse`. |
+| `hud` | Small read-out in the top corner; leave it out unless it helps. `scene-counter` prints the scene's place ("2 / 5") and suits any subject. The other four print production read-outs and belong only in a video about how videos are made: `frame-counter` ("FRAME 0123 / 0400"), `stitch-line` ("42 stitches"), `tape-measure` ("1.2s / 4.0s"), `beat-pulse` ("LIVE BEAT"). |
 | `transition` | Wipe at the end of the scene: `diagonal`, `iris`, or any other value for a left-to-right wipe. Without it the cut is hard. |
 | `visualGag` | `diagonal-tilt` tilts the stage; other values are reserved. |
 | `icon` | A [Lucide](https://lucide.dev/icons) icon name above the headline (`hero`, `cta`). |

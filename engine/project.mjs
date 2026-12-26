@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { LOOKS, SIZES } from "./presets.mjs";
+import { lucideIconExists } from "./assets.mjs";
 
 export const LAYOUTS = ["hero", "code", "bento", "feature", "cta"];
 const VIDEO_KEYS = new Set([
@@ -17,6 +18,17 @@ export const SCENE_KEYS = [
   "formula", "sketch", "windowTitle", "codeLines", "cards", "bullets", "imagePath", "ctaPill", "hud", "transition", "visualGag",
 ];
 export const SFX_NAMES = ["pop", "chime", "whoosh"];
+/**
+ * Corner read-outs. `scene-counter` tells the viewer where they are; the others print production read-outs
+ * (what each prints is in PRODUCTION_HUDS) and only make sense in a video about making videos.
+ */
+export const PRODUCTION_HUDS = {
+  "frame-counter": "FRAME 0123 / 0400",
+  "stitch-line": "42 stitches",
+  "tape-measure": "1.2s / 4.0s",
+  "beat-pulse": "LIVE BEAT",
+};
+export const HUD_NAMES = ["scene-counter", ...Object.keys(PRODUCTION_HUDS)];
 
 const SAFE_ID = /^[A-Za-z0-9_-]+$/;
 
@@ -77,6 +89,12 @@ export function sceneWarnings(scenes, projectDir = null) {
     if (scene.sfx !== undefined && scene.sfx !== null && scene.sfx !== "" && !SFX_NAMES.includes(scene.sfx)) {
       warnings.push(`${where}: unknown sfx '${scene.sfx}' (use ${SFX_NAMES.join(", ")}); a whoosh is played instead.`);
     }
+    if (scene.icon && lucideIconExists(scene.icon) === false) {
+      warnings.push(`${where}: unknown icon '${scene.icon}' (not a Lucide icon name), so no icon is shown.`);
+    }
+    if (scene.hud && !HUD_NAMES.includes(scene.hud)) {
+      warnings.push(`${where}: unknown hud '${scene.hud}' (use ${HUD_NAMES.join(", ")}); no read-out is shown.`);
+    }
     if (scene.imagePath && scene.layout !== "feature") {
       warnings.push(`${where}: imagePath is only shown by the 'feature' layout.`);
     } else if (scene.imagePath && projectDir) {
@@ -84,6 +102,11 @@ export function sceneWarnings(scenes, projectDir = null) {
       if (!fs.existsSync(abs)) warnings.push(`${where}: imagePath '${scene.imagePath}' does not exist, so no picture is shown.`);
     }
   });
+  for (const [hud, sample] of Object.entries(PRODUCTION_HUDS)) {
+    const where = scenes.map((scene, idx) => (scene.hud === hud ? idx + 1 : 0)).filter(Boolean);
+    if (where.length === 0) continue;
+    warnings.push(`Scene${where.length > 1 ? "s" : ""} ${where.join(", ")}: hud '${hud}' prints a production read-out ("${sample}") in the corner of the picture. Keep it only in a video about how videos are made; for any other subject use 'scene-counter' ("2 / 5") or leave hud out.`);
+  }
   return warnings;
 }
 

@@ -220,6 +220,32 @@ test("T7B-7-1 / FU-6-10: every scene key is documented, and unknown keys, effect
   assert.match(warnings[2], /Scene 2 \('b'\): imagePath 'assets\/missing\.png' does not exist/);
 });
 
+test("FU-8-6 / T8-8-9: a production read-out hud, an unknown hud and an unknown icon are reported, and scene-counter is the hud for any subject", async () => {
+  const { sceneWarnings, normalizeScenes, HUD_NAMES } = await import("../engine/project.mjs");
+  const { buildSceneHtml } = await import("../engine/renderer.mjs");
+  const { LOOKS, SIZES } = await import("../engine/presets.mjs");
+  assert.deepEqual(HUD_NAMES, ["scene-counter", "frame-counter", "stitch-line", "tape-measure", "beat-pulse"]);
+  const scenes = normalizeScenes([
+    { id: "a", layout: "hero", headline: "A", durationSec: 2, hud: "frame-counter", icon: "rocket" },
+    { id: "b", layout: "hero", headline: "B", durationSec: 2, hud: "frame-counter", icon: "no-such-icon-name" },
+    { id: "c", layout: "hero", headline: "C", durationSec: 2, hud: "scene-counter" },
+    { id: "d", layout: "hero", headline: "D", durationSec: 2, hud: "progress-bar" },
+  ]);
+  const warnings = sceneWarnings(scenes, ROOT);
+  assert.deepEqual(warnings, [
+    "Scene 2 ('b'): unknown icon 'no-such-icon-name' (not a Lucide icon name), so no icon is shown.",
+    "Scene 4 ('d'): unknown hud 'progress-bar' (use scene-counter, frame-counter, stitch-line, tape-measure, beat-pulse); no read-out is shown.",
+    "Scenes 1, 2: hud 'frame-counter' prints a production read-out (\"FRAME 0123 / 0400\") in the corner of the picture. Keep it only in a video about how videos are made; for any other subject use 'scene-counter' (\"2 / 5\") or leave hud out.",
+  ]);
+  const html = await buildSceneHtml(scenes[2], LOOKS.studio, SIZES["16:9"], 1.0, 2.0, [], ROOT, { fps: 24, sceneNumber: 3, sceneTotal: 4 });
+  assert.match(html, /<div class="sf-hud">3 \/ 4<\/div>/);
+  for (const doc of ["SKILL.md", "README.md"]) {
+    const text = fs.readFileSync(path.join(ROOT, doc), "utf8");
+    assert.match(text, /`scene-counter` prints the scene's place \("2 \/ 5"\) and suits any subject/, doc);
+  }
+  assert.doesNotMatch(fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8"), /progress HUD ticker/);
+});
+
 test("T6-7-1: SKILL.md has a Mode 1D procedure that matches the commands", () => {
   const skill = fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8");
   const section = skill.slice(skill.indexOf("- **Mode 1D (Blender 3D"), skill.indexOf("- **Mode 2 (Google Flow"));
