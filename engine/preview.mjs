@@ -293,6 +293,12 @@ export async function exportArtworkTrio(htmlPath, outDir, opts = {}) {
 export const MODE1C_ASPECTS = ["9:16", "4:5", "1:1", "16:9"];
 /** Fewest drawn elements a custom scene should have at the end of a beat. */
 export const MODE1C_MIN_ELEMENTS = 12;
+/**
+ * The Mode 1C caption card, in shares of the frame's short side: the spoken line is 4.6% tall (50 px on
+ * 1080, in line with the other modes' captions), lines are 6.2% apart, and the card is cardBase plus one
+ * lineStep per line. engine/mode1c/scene_api.js sizes the free area for a two-line card.
+ */
+export const MODE1C_CAPTION = { fontShare: 0.046, lineStep: 0.062, cardBase: 0.105, firstLine: 0.122 };
 
 /** The aspect for a Mode 1C page or render: 9:16 when none is given; an unknown one is an error. */
 function mode1cAspect(aspect) {
@@ -804,6 +810,7 @@ ${inlineStylesCode}
   const MORPH_SEC = 0.45;
   const ALLOWED_STYLES = ${safeJson(allowedStyles)};
   let SHOTFLOW_SCENE = null;
+  const TEXT_SWAP_SEC = 0.1; // at a beat change: old text out, then new text in, each over this time
   const SCENE_PUSH_PER_SEC = 0.01; // a custom scene is scaled up this much per second of its beat ...
   const SCENE_PUSH_MAX = 0.12; // ... up to this much (content inside s.area stays in the frame)
 
@@ -1101,7 +1108,7 @@ ${inlineStylesCode}
     }
   }
 
-  function drawBeatFrame(kit, beat, localT, dur, t, boil, withText = true) {
+  function drawBeatFrame(kit, beat, localT, dur, t, boil, withText = true, textAlpha = 1) {
     const meta = STYLE_META[kit.id] || {};
     const isDark = Boolean(meta.dark);
     const pal = isDark ? PALETTES.dark : PALETTES.light;
@@ -1172,6 +1179,8 @@ ${inlineStylesCode}
     // (by time, not by share of the beat), so it is on screen when the narration starts.
     // After the first beat the card is there from the first frame: at a beat change the picture dissolves
     // but the text cuts, like subtitles (two texts fading through each other are unreadable).
+    // textAlpha fades only the words that change with the beat (heading and caption line); the card and the
+    // video's title stay, so a beat change does not blink the whole lower third.
     const b3 = BEATS.indexOf(beat) > 0 ? 1 : easeOutExpo(clamp((localT - 0.12) / 0.38, 0, 1));
     if (withText && b3 > 0.01) {
       ctx.save();
@@ -1191,7 +1200,7 @@ ${inlineStylesCode}
 
       // Bottom narration card
       const titleFont = "700 " + Math.round(Math.min(W, H) * 0.05) + "px 'PingFang TC', 'Noto Sans TC', sans-serif";
-      const subFont = "500 " + Math.round(Math.min(W, H) * 0.032) + "px 'PingFang TC', 'Noto Sans TC', sans-serif";
+      const subFont = "600 " + Math.round(Math.min(W, H) * ${MODE1C_CAPTION.fontShare}) + "px 'PingFang TC', 'Noto Sans TC', sans-serif";
       const maxTextW = W - padX * 2.4;
       const capIdx = Array.isArray(beat.shotCaptions) && beat.shotCaptions.length > 0
         ? Math.min(beat.shotCaptions.length - 1, Math.floor(p * beat.shotCaptions.length))
@@ -1205,7 +1214,7 @@ ${inlineStylesCode}
       }
       const displaySub = timedLine !== null ? timedLine : capIdx >= 0 ? beat.shotCaptions[capIdx] : beat.subtitle;
       const subLines = wrapLines(displaySub, maxTextW, subFont).slice(0, 3);
-      const cardH = Math.round(Math.min(W, H) * (0.11 + subLines.length * 0.048));
+      const cardH = Math.round(Math.min(W, H) * (${MODE1C_CAPTION.cardBase} + subLines.length * ${MODE1C_CAPTION.lineStep}));
       const cardY = H - cardH - H * (W < H ? 0.14 : 0.09);
 
       ctx.fillStyle = pal.pillBg;
@@ -1219,12 +1228,13 @@ ${inlineStylesCode}
       ctx.fillStyle = pal.ink;
       ctx.font = titleFont;
       ctx.textAlign = "center";
+      ctx.globalAlpha = b3 * textAlpha;
       ctx.fillText(beat.title, W * 0.5, cardY + Math.round(Math.min(W, H) * 0.062));
 
       ctx.font = subFont;
-      ctx.globalAlpha = 0.85 * b3;
+      ctx.globalAlpha = 0.85 * b3 * textAlpha;
       subLines.forEach((line, idx) => {
-        ctx.fillText(line, W * 0.5, cardY + Math.round(Math.min(W, H) * (0.112 + idx * 0.046)));
+        ctx.fillText(line, W * 0.5, cardY + Math.round(Math.min(W, H) * (${MODE1C_CAPTION.firstLine} + idx * ${MODE1C_CAPTION.lineStep})));
       });
       ctx.restore();
     }
@@ -1275,8 +1285,15 @@ ${inlineStylesCode}
         ctx.drawImage(ghostCanvas, 0, 0);
         ctx.restore();
       }
+      // The text changes quickly and in turn, never both at once: the old line fades out over TEXT_SWAP_SEC,
+      // then the new one fades in over the same time (a one-frame swap of a whole caption reads as a pop).
       ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
-      drawBeatFrame(kit, state.beat, state.local, state.dur, t, boil, "only");
+      if (state.local < TEXT_SWAP_SEC) {
+        const prevBeat = BEATS[state.index - 1];
+        drawBeatFrame(kit, prevBeat, prevBeat.end - prevBeat.start, prevBeat.end - prevBeat.start, t, boil, "only", 1 - state.local / TEXT_SWAP_SEC);
+      } else {
+        drawBeatFrame(kit, state.beat, state.local, state.dur, t, boil, "only", clamp((state.local - TEXT_SWAP_SEC) / TEXT_SWAP_SEC, 0, 1));
+      }
     }
     return state;
   }

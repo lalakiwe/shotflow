@@ -600,3 +600,38 @@ test("T2-8-9: at a Mode 1C beat change the caption card shows one text, not the 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("FU-8-3 / TR-8-9: the Mode 1C caption line is as large as the other modes' captions", RENDER, async () => {
+  const { buildMode1CStyleGalleryHtml, MODE1C_CAPTION } = await import("../engine/preview.mjs");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { chromium } = await import("playwright-core");
+  assert.ok(MODE1C_CAPTION.fontShare >= 0.045, "at least 4.5% of the short side (49 px on 1080; it was 3.2%, 35 px)");
+  const dir = tmpDir("c-capsize");
+  try {
+    const scene = path.join(dir, "scene.js");
+    fs.writeFileSync(scene, "SHOTFLOW_SCENE = { camera: false, drawBeat() {} };\n");
+    const html = path.join(dir, "index.html");
+    buildMode1CStyleGalleryHtml(html, { styles: ["flat-vector"], aspect: "9:16", scenePath: scene, beats: [{ id: "01", title: "", narration: "一行中文字幕在這裡", durationSec: 4, captions: [{ text: "一行中文字幕在這裡", start: 0 }] }] });
+    const browser = await chromium.launch({ headless: true, executablePath: findChrome(), timeout: 30000 });
+    try {
+      const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+      await page.goto(`file://${html}?render=1`, { waitUntil: "load" });
+      // Height of the caption glyphs: rows of the lower part of the frame that contain dark text pixels.
+      const seen = await page.evaluate(() => {
+        window.renderAtTime(2);
+        const c = document.querySelector("canvas");
+        const y0 = Math.round(c.height * 0.6);
+        const d = c.getContext("2d").getImageData(Math.round(c.width * 0.2), y0, Math.round(c.width * 0.6), c.height - y0).data;
+        const w = Math.round(c.width * 0.6);
+        const rows = [];
+        for (let y = 0; y < (c.height - y0); y++) { let dark = 0; for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; if ((d[i] + d[i + 1] + d[i + 2]) / 3 < 90) dark++; } if (dark > 3) rows.push(y); }
+        return { glyphRows: rows.length ? rows[rows.length - 1] - rows[0] + 1 : 0, short: Math.min(c.width, c.height) };
+      });
+      assert.ok(seen.glyphRows >= 0.04 * seen.short, `caption glyphs are ${seen.glyphRows} px on a ${seen.short} px wide frame`);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

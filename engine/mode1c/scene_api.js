@@ -15,7 +15,8 @@ const sceneStats = { elements: 0, texts: [] };
 function sceneArea(isPortrait) {
   // Free space between the title heading and the tallest caption card.
   const top = H * (isPortrait ? 0.11 : 0.1) + Math.round(W * 0.09);
-  const cardH = Math.round(Math.min(W, H) * (0.11 + 3 * 0.048));
+  // The tallest card the render draws: two caption lines (see MODE1C_CAPTION in engine/preview.mjs).
+  const cardH = Math.round(Math.min(W, H) * (0.105 + 2 * 0.062));
   const bottom = H - cardH - H * (isPortrait ? 0.14 : 0.09) - Math.round(Math.min(W, H) * 0.02);
   const x = Math.round(W * 0.07);
   return { x, y: Math.round(top), w: W - x * 2, h: Math.round(bottom - top), cx: W * 0.5, cy: Math.round((top + bottom) / 2) };
