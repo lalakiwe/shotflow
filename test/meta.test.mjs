@@ -384,6 +384,29 @@ test("T7L-8-1 / T7L-8-2 / T7L-8-3 / T3-8-6 / T3-8-7 / T3-8-9 / T8-8-6: the skill
   assert.match(message, /Unknown music style 'nope'\. Styles: lofi, .*warm-soul\./);
 });
 
+test("FU-8-9 / FU-8-10: the skill documents per-picture moves for Mode 1A, and an every-mode set includes the prompt packs of the modes that cannot render here", () => {
+  const skill = fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8");
+  const section = skill.slice(skill.indexOf("- **Mode 1A (Local Pure FFmpeg"), skill.indexOf("- **Mode 1B (ShotFlow Native Slide Engine)"));
+  assert.match(section, /SHOTFLOW_MOVES=in,hold,left/);
+  assert.match(section, /`auto`, `in`, `out`, `right`, `left`, `up`, `down`, `hold`/);
+  const set = skill.slice(skill.indexOf("## Requests for More Than One Video"), skill.indexOf("## Narration Voice Policy"));
+  assert.match(set, /write the prompt pack of each of those modes as part of the set/);
+  assert.doesNotMatch(set, /deliver their prompt packs if the user wants them/);
+  assert.match(fs.readFileSync(path.join(ROOT, "scripts", "render_ffmpeg.sh"), "utf8"), /SHOTFLOW_MOVES/);
+});
+
+test("FU-8-11: README.zh-TW.md has the video.json and scenes.json reference a Chinese-reading newcomer needs to edit a project", async () => {
+  const { SCENE_KEYS, SFX_NAMES, HUD_NAMES } = await import("../engine/project.mjs");
+  const zh = fs.readFileSync(path.join(ROOT, "README.zh-TW.md"), "utf8");
+  const section = zh.slice(zh.indexOf("## Mode 1B 專案檔"), zh.indexOf("## 專案結構"));
+  assert.ok(section.length > 1500, "the section exists");
+  for (const key of SCENE_KEYS.filter((k) => k !== "targetDurationSec")) assert.ok(section.includes(`\`${key}\``), `scene key '${key}' is not explained in Chinese`);
+  for (const key of ["title", "look", "size", "fps", "voice", "pace", "captions", "bgm", "bgmVolume", "googleFonts", "triggerWord"]) assert.ok(section.includes(`\`${key}\``), `'${key}' is not explained`);
+  for (const name of [...SFX_NAMES, ...HUD_NAMES, "hero", "feature", "code", "bento", "cta", "midnight", "studio", "editorial", "blueprint", "subtle", "bold", "large"]) assert.ok(section.includes(`\`${name}\``) || section.includes(`\`"${name}"\``), `'${name}' is not listed`);
+  // The English README lists the same caption sizes.
+  assert.match(fs.readFileSync(path.join(ROOT, "README.md"), "utf8"), /`captions` \(`"subtle"` \| `"bold"` \| `"large"`/);
+});
+
 test("T13-8-1 / T7A-8-1: the Mode 1A steps document the dissolve option, the moves, and where to keep content", () => {
   const skill = fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8");
   const section = skill.slice(skill.indexOf("- **Mode 1A (Local Pure FFmpeg"), skill.indexOf("- **Mode 1B (ShotFlow Native Slide Engine)"));

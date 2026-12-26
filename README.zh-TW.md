@@ -115,6 +115,41 @@ node bin/shotflow.mjs blender render ./my-3d --final --export-glb
 - 語言：繁體中文（台灣中文旁白）
 ```
 
+## Mode 1B 專案檔（`video.json` 與 `scenes.json`）
+
+`shotflow init` 會寫出這兩個檔案；改完之後執行 `shotflow render`。
+
+**`video.json`**（一個物件）：`title`（片名）、`look`（外觀：`midnight` | `studio` | `editorial` | `blueprint`）、`size`（比例：`16:9` | `9:16` | `4:5` | `1:1`）、`fps`（預設 30）、`voice`（旁白聲音，預設依語言選 edge-tts 的神經語音；沒有指定聲音就不要改）、`pace`（語速，預設 1.0，數字越小越慢）、`captions`（燒進畫面的字幕：`"subtle"` 小、`"bold"` 中、`"large"` 大；不寫就沒有字幕）、`bgm`（背景音樂檔路徑；不寫則使用 `assets/bgm.*`）、`bgmVolume`（音樂音量，預設 0.16）、`googleFonts`（線上字型名稱）。
+
+**`scenes.json`**（場景清單，依序播放）。每個場景可用的欄位：
+
+| 欄位 | 說明 |
+|---|---|
+| `id` | 場景名稱，不可重複（英數字、`_`、`-`）；不寫則為 `scene_NN`。 |
+| `layout` | 版面：`hero`、`feature`、`code`、`bento` 或 `cta`（見下表）。 |
+| `headline` | 場景標題（所有版面都有）。 |
+| `narration` | 旁白文字。唸完需要多久，場景就多長。 |
+| `durationSec` | 場景秒數，**只在沒有旁白時**（或使用 `--no-tts`）才有作用。 |
+| `sfx` | 切入場景時的音效：`pop`、`chime` 或 `whoosh`。 |
+| `hud` | 右上角的小讀數，沒有需要就不要加。`scene-counter` 顯示目前是第幾個場景（「2 / 5」），任何主題都適用。其餘四種顯示的是製作過程的讀數，只適合「影片是怎麼做出來的」這類主題：`frame-counter`（FRAME 0123 / 0400）、`stitch-line`（42 stitches）、`tape-measure`（1.2s / 4.0s）、`beat-pulse`（LIVE BEAT）。 |
+| `transition` | 場景結尾的轉場：`diagonal`、`iris`，其他值為由左到右擦除。不寫就是直接切換。 |
+| `visualGag` | `diagonal-tilt` 讓畫面傾斜；其他值保留未用。 |
+| `icon` | 標題上方的 [Lucide](https://lucide.dev/icons) 圖示名稱（`hero`、`cta`）。 |
+| `formula` | LaTeX 公式，以 KaTeX 畫在標題下方（`hero`、`feature`）。 |
+| `sketch` | `true` 會加上 Rough.js 手繪線條。 |
+
+各版面另外可用的欄位：
+
+| 版面 | 欄位 |
+|---|---|
+| `hero` | `badge`（標題上方的小標籤）、`subheadline`（副標題）。 |
+| `feature` | `bullets`：字串清單，或 `{ "text", "icon", "triggerWord" }`；`imagePath`：條列旁邊的圖片（相對於專案資料夾的路徑，從場景第一格就顯示）。 |
+| `code` | `windowTitle`（視窗標題）；`codeLines`：`{ "text", "triggerWord" }` 清單（行首空白會保留）。 |
+| `bento` | `cards`：`{ "title", "body", "icon", "triggerWord" }` 清單（最多放得下六張）。 |
+| `cta` | `subheadline`、`ctaPill`（按鈕文字）。 |
+
+`triggerWord` 是**旁白裡會唸到的一個詞**：旁白唸到它時，該項目才出現。沒有寫的話，項目會依序平均出現。渲染時若遇到不認得的欄位、不存在的音效或圖示、找不到的圖片，或旁白沒有唸到的 `triggerWord`，會印出 `[warn]`；交付前請先修正。
+
 ## 專案結構
 
 ```text
