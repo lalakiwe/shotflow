@@ -676,7 +676,7 @@ const RUNNERS = {
       // 1. The Python API, which returns a time for every word (the command line only gives sentences).
       if (hasWordsApi) {
         try {
-          execFileSync(python, [EDGE_WORDS_HELPER, "--voice", candidate, "--rate", rateArg, "--file", textPath, "--write-media", mp3Path, "--write-words", wordsPath], {
+          execFileSync(python, [EDGE_WORDS_HELPER, ...edgeWordsArgs({ voice: candidate, rateArg, textPath, mp3Path, wordsPath })], {
             env: ENV_WITH_PATH,
             stdio: "pipe",
             timeout: ttsTimeoutMs(text),
@@ -807,6 +807,8 @@ function cjkCaptionTokens(text) {
 }
 
 /** Caption lines for CJK narration: break after sentences, then after commas, then between words. */
+const OPENS_MEASURE = /[一二三四五六七八九十百千萬兩幾每這那第0-9]\s*$/;
+
 function cjkCaptionLines(tokens) {
   const lineText = (list) => list.join("").trim();
   const visible = (list) => captionWidth(lineText(list).replace(/[，、。！？；：,.!?;:）」』》〉】”’)\]]+$/, ""));
@@ -828,7 +830,9 @@ function cjkCaptionLines(tokens) {
       for (let take = 1; take <= rest.length - (left - 1); take++) {
         const w = visible(rest.slice(0, take));
         if (w > CJK_LINE_WIDTH && take > 1) break;
-        const cost = Math.abs(w - target) - (endsClause(rest[take - 1]) ? 2 : 0);
+        // A number or a word such as 每 / 這 / 第 belongs to the measure word after it (四種, 每一張):
+        // breaking there splits a word.
+        const cost = Math.abs(w - target) - (endsClause(rest[take - 1]) ? 2 : 0) + (take < rest.length && OPENS_MEASURE.test(rest[take - 1]) ? 6 : 0);
         if (cost < bestCost) {
           bestCost = cost;
           best = take;
@@ -951,6 +955,14 @@ function tokenTimesFromCues(tokens, cues) {
     pos += piece.length;
   }
   return times;
+}
+
+/**
+ * Arguments of scripts/edge_tts_words.py. The rate is passed as `--rate=<value>`: a slower pace gives a
+ * negative rate ("-10%"), which as a separate argument would be read as an option.
+ */
+export function edgeWordsArgs({ voice, rateArg, textPath, mp3Path, wordsPath }) {
+  return ["--voice", voice, `--rate=${rateArg}`, "--file", textPath, "--write-media", mp3Path, "--write-words", wordsPath];
 }
 
 /** A caption line should be on screen at least this long; shorter lines are avoided when splitting. */

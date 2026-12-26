@@ -44,7 +44,11 @@ def main():
     parser.add_argument("--file", required=True)
     parser.add_argument("--write-media", required=True)
     parser.add_argument("--write-words", required=True)
+    parser.add_argument("--check-args", action="store_true", help="parse the arguments, print the rate and exit (used by the tests)")
     args = parser.parse_args()
+    if args.check_args:
+        print(args.rate)
+        return
     try:
         asyncio.run(run(args))
     except Exception as err:  # the caller retries and falls back; it only needs the reason

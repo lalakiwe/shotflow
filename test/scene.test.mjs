@@ -1,3 +1,4 @@
+import path from "node:path";
 // Unit tests for Mode 1B scene HTML (no browser needed).
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -234,6 +235,29 @@ test("FU-7-3: Mode 1B content is sized to fill the free area of the frame, stays
     assert.doesNotMatch(fixed, /function sfFit/);
   } finally {
     await browser.close();
+  }
+});
+
+test("T13-9-1 / T1-8-10: a slower pace (a negative edge-tts rate) still reaches the word-time helper, so captions keep word timing", async () => {
+  const { edgeWordsArgs } = await import("../engine/tts.mjs");
+  const { spawnSync } = await import("node:child_process");
+  const helper = path.join(import.meta.dirname, "..", "scripts", "edge_tts_words.py");
+  const args = edgeWordsArgs({ voice: "zh-TW-HsiaoChenNeural", rateArg: "-10%", textPath: "t.txt", mp3Path: "o.mp3", wordsPath: "o.json" });
+  const ok = spawnSync("python3", [helper, ...args, "--check-args"], { encoding: "utf8" });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout.trim(), "-10%");
+  // What went wrong before: "--rate -10%" as two arguments reads "-10%" as an option.
+  const old = spawnSync("python3", [helper, "--voice", "v", "--rate", "-10%", "--file", "t.txt", "--write-media", "o.mp3", "--write-words", "o.json", "--check-args"], { encoding: "utf8" });
+  assert.notEqual(old.status, 0);
+  assert.match(old.stderr, /argument --rate: expected one argument/);
+});
+
+test("T3-9-1: a Chinese caption line does not end on a number or a word like 每 that belongs to the measure word after it", async () => {
+  const { buildCaptionChunks } = await import("../engine/tts.mjs");
+  for (const text of ["ShotFlow 內建四種本地渲染模式。", "它用 Mode 1B 把每一張投影片變成動畫。", "這個工具會把三十張圖片接成一支影片。"]) {
+    const lines = buildCaptionChunks(text, [], 5).map((c) => c.text);
+    assert.equal(lines.join("").replace(/\s/g, ""), text.replace(/\s/g, ""), "no characters are lost");
+    for (const line of lines.slice(0, -1)) assert.doesNotMatch(line, /[一二三四五六七八九十百千萬兩幾每這那第0-9]$/, `a line ends inside a number phrase: ${JSON.stringify(lines)}`);
   }
 });
 
