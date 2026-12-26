@@ -368,3 +368,21 @@ test("T13-8-1 / T7A-8-1: the Mode 1A steps document the dissolve option, the mov
   assert.match(section, /middle 70%/, "the safe width covers the pan moves");
   assert.doesNotMatch(section, /middle 75% of the width/);
 });
+
+test("T7L-8-2 / T7L-8-4 / T12-8-1 / T1-8-6: the skill names Mode 1D among the local modes, gives the per-mode facts a set needs, and documents per-plate cameras and --default-sec", async () => {
+  const skill = fs.readFileSync(path.join(ROOT, "SKILL.md"), "utf8");
+  assert.match(skill.split("\n").slice(0, 6).join("\n"), /1A\/1B\/1C\/1D for local MP4 output/);
+  assert.doesNotMatch(skill.split("\n").slice(0, 6).join("\n"), /defaults to English/);
+  const set = skill.slice(skill.indexOf("## Requests for More Than One Video"), skill.indexOf("## Narration Voice Policy"));
+  for (const piece of ["Mode 1A", "Mode 1B", "Mode 1C", "Mode 1D", "--res 1080", "--fps 30", "always 30 fps", "#f8fafc", "#2563eb", "lofi", "sfx"]) {
+    assert.ok(set.includes(piece), `the set section does not give: ${piece}`);
+  }
+  // The hex colours quoted for the looks are the engine's.
+  const { LOOKS } = await import("../engine/presets.mjs");
+  for (const look of Object.values(LOOKS)) for (const key of ["bg", "text", "accent"]) assert.ok(set.includes(look[key]), `${look.name || "look"} ${key} ${look[key]} is not in the skill`);
+  assert.match(skill, /`"camera"` on each scene in `layers\.json`[^\n]*--rebuild/);
+  assert.match(skill, /--default-sec/);
+  const help = execFileSync(process.execPath, [CLI, "--help"], { encoding: "utf8" });
+  assert.match(help, /shotflow parallax <dir>[^\n]*\[--rebuild\]/);
+  assert.match(help, /shotflow style-gallery[^\n]*\[--res 720\|1080\][^\n]*\[--pace/);
+});
