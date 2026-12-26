@@ -470,5 +470,26 @@ test("T7B-7-8: code lines keep their indentation", async () => {
   const scene = { id: "c", layout: "code", headline: "Indented", codeLines: [{ text: "{" }, { text: '  "layout": "hero",' }, { text: "\t\"nested\": true" }, { text: "}" }], durationSec: 2 };
   const html = await buildSceneHtml(scene, LOOKS.midnight, SIZES["16:9"], 1.9, 2, [], ".", { fps: 30, variation: null });
   assert.match(html, /\.code-line \{[^}]*white-space: pre-wrap/, "leading spaces are not collapsed by the browser");
-  assert.ok(html.includes('>  &quot;layout&quot;: &quot;hero&quot;,</div>') || html.includes('>  "layout": "hero",</div>'), "the leading spaces reach the page");
+  // The leading whitespace is emitted as text in front of the line's first word (words are wrapped so a long line breaks between them).
+  assert.match(html, /<div class="code-line[^>]*>  <span class="tok">&quot;layout&quot;:<\/span> <span class="tok">&quot;hero&quot;,<\/span><\/div>/, "the leading spaces reach the page");
+  assert.match(html, /<div class="code-line[^>]*>\t<span class="tok">&quot;nested&quot;:<\/span>/, "a leading tab reaches the page");
+  // And it shows: the indented lines start two characters to the right of the braces.
+  const { chromium } = await import("playwright-core");
+  const { findChrome } = await import("../engine/env.mjs");
+  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), timeout: 30000 });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+    await page.setContent(html, { waitUntil: "load" });
+    const seen = await page.evaluate(() => {
+      const first = [...document.querySelectorAll(".code-line")].map((line) => line.querySelector(".tok").getBoundingClientRect());
+      return { starts: first.map((box) => box.left), ch: first[0].width };
+    });
+    const [open, spaces, tab, close] = seen.starts;
+    assert.ok(Math.abs(open - close) < 0.5, JSON.stringify(seen));
+    for (const indented of [spaces, tab]) {
+      assert.ok(indented - open > 1.5 * seen.ch && indented - open < 2.5 * seen.ch, `indented by about two characters: ${JSON.stringify(seen)}`);
+    }
+  } finally {
+    await browser.close();
+  }
 });

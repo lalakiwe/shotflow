@@ -10,6 +10,7 @@ import { buildAudioMaster, findBgm, loudnessFilter, measureLoudness, mixWithBgm 
 import { pickTextColor } from "./color.mjs";
 import { createFrameGrabber, openFramePipe } from "./framepipe.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
+import { safeJson } from "./html.mjs";
 import { buildCaptionChunks, buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
 import {
   generateProceduralSfx,
@@ -30,6 +31,14 @@ function esc(str = "") {
 const REVEAL_SEC = 0.42; // length of the reveal animation
 const HOLD_SEC = 1.0; // minimum time a revealed item stays at full opacity
 
+/** Code text with every word in its own no-wrap span, so a wrapped line breaks at spaces and never inside "--flag". */
+function codeTokens(text = "") {
+  return String(text)
+    .split(/(\s+)/)
+    .map((part) => (/^\s*$/.test(part) ? part : `<span class="tok">${esc(part)}</span>`))
+    .join("");
+}
+
 function resolveReveal(elTime, currentSec) {
   const dt = currentSec - elTime;
   if (dt < 0) return { opacity: 0, translateY: 28, scale: 0.96 };
@@ -44,6 +53,93 @@ function resolveReveal(elTime, currentSec) {
 
 /** Free space, in pixels, that must stay between scene content and the caption band. */
 const CAPTION_CLEARANCE_PX = 12;
+
+/**
+ * Layout fit: every content size in a Mode 1B scene is multiplied by one scale per scene, the
+ * largest between min and max (in steps) at which the scene's content, fully revealed, takes at
+ * most `fill` of the free area (the safe area above the tallest caption of the scene) and no code
+ * line wraps that would not wrap at the smallest scale (when that leaves the scale under
+ * `wrapCodeBelow`, each code line may wrap once instead). A card grid switches to another column
+ * count only when the scale grows by `columnGain`. A scene with little content gets large type;
+ * a crowded one is shrunk down to `min` and reported if it still does not fit.
+ */
+export const LAYOUT_FIT = { min: 0.7, max: 1.8, step: 0.05, fill: 0.92, wrapCodeBelow: 1.2, columnGain: 1.25 };
+const CODE_LINE_HEIGHT = 1.5;
+
+/** Runs in the page. Sets --cap, --cols and --fit on the root element and returns { scale, captionReserve, columns }. */
+function sfFitInPage(cfg) {
+  const root = document.documentElement;
+  const stage = document.querySelector(".stage");
+  if (!stage || !stage.firstElementChild) return { scale: 1, captionReserve: 0, columns: cfg.columns[0] };
+  // Space the captions take: the tallest caption line of this scene, measured with a hidden probe.
+  let reserve = 0;
+  if (cfg.captions.length > 0) {
+    const probe = document.createElement("div");
+    probe.className = "sf-caption " + cfg.captionMode;
+    probe.style.visibility = "hidden";
+    const span = document.createElement("span");
+    probe.appendChild(span);
+    document.body.appendChild(probe);
+    let top = Infinity;
+    for (const text of cfg.captions) {
+      span.textContent = text;
+      top = Math.min(top, span.getBoundingClientRect().top);
+    }
+    probe.remove();
+    root.style.setProperty("--cap", "0px");
+    reserve = Math.max(0, Math.ceil(stage.getBoundingClientRect().bottom - top + cfg.clearance * 2));
+  }
+  root.style.setProperty("--cap", reserve + "px");
+  const freeW = stage.clientWidth;
+  const freeH = stage.clientHeight - reserve;
+  const measure = (scale) => {
+    root.style.setProperty("--fit", String(scale));
+    let top = Infinity, bottom = -Infinity, left = Infinity, right = -Infinity, wraps = 0, worstLine = 0;
+    for (const el of stage.querySelectorAll("h1, h2, p, li, img, .badge, .bento-card, .terminal, .cta-pill, .formula-box, .icon-badge")) {
+      const box = el.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) continue;
+      top = Math.min(top, box.top); bottom = Math.max(bottom, box.bottom);
+      left = Math.min(left, box.left); right = Math.max(right, box.right);
+    }
+    for (const el of stage.querySelectorAll(".code-line")) {
+      const style = getComputedStyle(el);
+      const text = el.getBoundingClientRect().height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      const extraRows = Math.max(0, Math.round(text / (parseFloat(style.fontSize) * cfg.codeLineHeight)) - 1);
+      wraps += extraRows;
+      worstLine = Math.max(worstLine, extraRows);
+    }
+    return { width: right - left, height: bottom - top, wraps, worstLine };
+  };
+  const steps = Math.round((cfg.max - cfg.min) / cfg.step);
+  const codeLines = stage.querySelectorAll(".code-line").length;
+  const largestWith = (allowed) => {
+    for (let i = steps; i > 0; i--) {
+      const scale = Number((cfg.min + i * cfg.step).toFixed(2));
+      const size = measure(scale);
+      if (size.height <= cfg.fill * freeH && size.width <= freeW + 0.5 && allowed(size)) return scale;
+    }
+    return cfg.min;
+  };
+  const largest = () => {
+    // Code stays one line per line, unless that makes it small: then every line may wrap once
+    // (a line that already wraps more than that at the smallest scale may keep doing so).
+    const floor = measure(cfg.min);
+    const unwrapped = largestWith((size) => size.wraps <= floor.wraps);
+    if (codeLines === 0 || unwrapped >= cfg.wrapCodeBelow) return unwrapped;
+    return Math.max(unwrapped, largestWith((size) => size.worstLine <= Math.max(1, floor.worstLine)));
+  };
+  // A card grid uses another column count only when that makes the type clearly larger.
+  let chosen = { scale: 0, columns: cfg.columns[0] };
+  for (const columns of cfg.columns) {
+    root.style.setProperty("--cols", String(columns));
+    const scale = largest();
+    if (scale > chosen.scale * (chosen.scale > 0 ? cfg.columnGain : 1)) chosen = { scale, columns };
+  }
+  root.style.setProperty("--cols", String(chosen.columns));
+  root.style.setProperty("--fit", String(chosen.scale));
+  return { scale: chosen.scale, captionReserve: reserve, columns: chosen.columns };
+}
+const sfFitSource = sfFitInPage.toString();
 
 /** Most browser processes one render may start. */
 export const MAX_CAPTURE_WORKERS = 8;
@@ -165,7 +261,7 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
       const trig = revealTime(line, i, all.length);
       const r = resolveReveal(trig, currentSec);
       const isHighlight = currentSec >= trig && currentSec < trig + 1.8;
-      return `<div class="code-line ${isHighlight ? "active" : ""}" style="opacity:${r.opacity};transform:translateY(${r.translateY}px)">${esc(line.text)}</div>`;
+      return `<div class="code-line ${isHighlight ? "active" : ""}" style="opacity:${r.opacity};transform:translateY(${r.translateY}px)">${codeTokens(line.text)}</div>`;
     });
     bodyHtml = `
       <div class="section-wrap">
@@ -193,7 +289,7 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
     bodyHtml = `
       <div class="section-wrap">
         <h2 class="sec-title" style="opacity:${headStyle.opacity};transform:translateY(${headStyle.translateY}px)">${esc(scene.headline)}</h2>
-        <div class="bento-grid ${isVertical ? "cols-1" : "cols-2"}">${cards.join("")}</div>
+        <div class="bento-grid">${cards.join("")}</div>
       </div>
     `;
   } else if (scene.layout === "feature") {
@@ -253,12 +349,14 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
   // placed at the bottom edge of the safe area.
   const captionMode = ["bold", "subtle"].includes(renderOpts.captions) && !transparent ? renderOpts.captions : null;
   let captionHtml = "";
+  let allCaptionTexts = [];
   if (captionMode && scene.narration) {
     const chunks = buildCaptionChunks(scene.narration, cues, durationSec);
+    allCaptionTexts = chunks.map((c) => c.text);
     const active = chunks.find((c, i) => currentSec >= c.startSec - 0.05 && currentSec < (i + 1 < chunks.length ? chunks[i + 1].startSec - 0.05 : c.endSec + 0.35));
     if (active) captionHtml = `<div class="sf-caption ${captionMode}"><span>${esc(active.text)}</span></div>`;
   }
-  const captionSize = captionMode === "bold" ? stage.fontPx(0.044) : stage.fontPx(0.03);
+  const captionSize = captionMode === "bold" ? stage.fontPx(0.05) : stage.fontPx(0.038);
 
   const stageTransform = gagType === "diagonal-tilt" ? "transform: rotate(-3.5deg);" : "";
   const morphP = morphType && currentSec > durationSec - morphWindow
@@ -298,6 +396,25 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
          </script>`
       : "";
 
+  // Content sizes are multiples of --fit. Without a fixed fit the page measures itself (see LAYOUT_FIT).
+  const u = (px) => `calc(${px}px * var(--fit))`;
+  const fixedFit = renderOpts.fit && Number(renderOpts.fit.scale) > 0
+    ? { scale: Number(renderOpts.fit.scale), captionReserve: Math.max(0, Number(renderOpts.fit.captionReserve) || 0), columns: Number(renderOpts.fit.columns) || 0 }
+    : null;
+  // Card grid columns the fit may choose from, the usual one first: one column always, two or
+  // three only when they leave no orphan card (three only on frames wider than tall).
+  const cardCount = scene.layout === "bento" ? (scene.cards || []).length : 0;
+  const usualColumns = isVertical ? 1 : 2;
+  const columnChoices = [usualColumns, ...[1, 2, 3].filter((c) => c !== usualColumns && c <= cardCount && (c === 1 || cardCount % c === 0) && (c < 3 || width > height))];
+  const fitScript = fixedFit
+    ? ""
+    : `<script>
+${sfFitSource}
+window.sfFit = () => sfFitInPage(${safeJson({ ...LAYOUT_FIT, clearance: CAPTION_CLEARANCE_PX, codeLineHeight: CODE_LINE_HEIGHT, captionMode, captions: captionMode ? allCaptionTexts : [], columns: columnChoices })});
+window.sfFit();
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => window.sfFit());
+</script>`;
+
   return `<!doctype html>
 <html>
 <head>
@@ -307,6 +424,7 @@ ${fontAssets.headLinks}
   ${fontAssets.inlineCss}
   ${katexResult.css}
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root { --fit: ${fixedFit ? fixedFit.scale : 1}; --cap: ${fixedFit ? fixedFit.captionReserve : 0}px; --cols: ${fixedFit && fixedFit.columns ? fixedFit.columns : columnChoices[0]}; }
   body {
     width: ${width}px;
     height: ${height}px;
@@ -319,61 +437,64 @@ ${fontAssets.headLinks}
     justify-content: center;
     padding: ${safePadding.top}px ${safePadding.right}px ${safePadding.bottom}px ${safePadding.left}px;
   }
-  .stage { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; ${stageTransform} }
+  .stage { width: 100%; height: 100%; padding-bottom: var(--cap); display: flex; align-items: center; justify-content: center; ${stageTransform} }
   .sf-caption { position: fixed; left: ${safePadding.left}px; right: ${safePadding.right}px; bottom: ${safePadding.bottom}px; display: flex; justify-content: center; z-index: 14; pointer-events: none; }
   .sf-caption span { font-size: ${captionSize}px; line-height: 1.3; text-align: center; text-wrap: balance; padding: 0.35em 0.8em; border-radius: 0.5em; background: rgba(8, 10, 16, 0.72); color: #ffffff; }
   .sf-caption.bold span { font-weight: 800; }
   .sf-caption.subtle span { font-weight: 600; background: rgba(8, 10, 16, 0.5); }
   .sf-hud { position: fixed; top: ${Math.max(24, safePadding.top - 48)}px; right: ${Math.max(28, safePadding.right)}px; white-space: nowrap; font-family: ${look.fontMono}; font-size: 16px; color: ${look.muted}; background: ${look.surface}; border: 1px solid ${look.surfaceBorder}; padding: 6px 14px; border-radius: 999px; z-index: 15; display: flex; align-items: center; gap: 10px; }
   .sf-stitch span, .sf-tape span { display: inline-block; height: 4px; background: ${look.accent}; border-radius: 4px; min-width: 12px; max-width: 120px; }
-  .center-stack { text-align: center; max-width: 92%; display: flex; flex-direction: column; align-items: center; gap: 28px; }
-  .icon-badge { display: inline-flex; padding: 18px; border-radius: 22px; background: ${look.accent}1a; border: 1px solid ${look.accent}44; }
+  .center-stack { text-align: center; max-width: 92%; display: flex; flex-direction: column; align-items: center; gap: ${u(28)}; }
+  .icon-badge { display: inline-flex; padding: ${u(18)}; border-radius: ${u(22)}; background: ${look.accent}1a; border: 1px solid ${look.accent}44; }
+  .icon-badge svg { width: ${u(52)}; height: ${u(52)}; }
   .badge {
-    font-size: 20px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase;
+    font-size: ${u(20)}; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase;
     color: ${look.accent}; background: ${look.accent}1f; border: 1px solid ${look.accent}55;
-    padding: 10px 24px; border-radius: 999px;
+    padding: ${u(10)} ${u(24)}; border-radius: 999px;
   }
   .hero-title {
-    font-size: ${titleSize}px; font-weight: 800; line-height: 1.15; letter-spacing: -0.02em;
+    font-size: ${u(titleSize)}; font-weight: 800; line-height: 1.15; letter-spacing: -0.02em;
     text-wrap: balance; white-space: pre-line;
     background: linear-gradient(135deg, ${look.text}, ${look.accent});
     -webkit-background-clip: text; -webkit-text-fill-color: transparent;
   }
-  .subtitle { font-size: ${subSize}px; color: ${look.muted}; line-height: 1.45; max-width: 960px; text-wrap: balance; }
+  .subtitle { font-size: ${u(subSize)}; color: ${look.muted}; line-height: 1.45; max-width: ${u(960)}; text-wrap: balance; }
   .mono { font-family: ${look.fontMono}; }
-  .formula-box { padding: 24px 36px; border-radius: 18px; background: ${look.surface}; border: 1px solid ${look.surfaceBorder}; font-size: 38px; }
-  .formula-fallback { font-family: ${look.fontMono}; font-size: 30px; color: ${look.accent}; }
-  .section-wrap { width: 100%; display: flex; flex-direction: column; gap: 36px; }
-  .sec-title { font-size: ${isVertical ? 48 : 56}px; font-weight: 750; letter-spacing: -0.02em; text-wrap: balance; }
+  .formula-box { padding: ${u(24)} ${u(36)}; border-radius: ${u(18)}; background: ${look.surface}; border: 1px solid ${look.surfaceBorder}; font-size: ${u(38)}; }
+  .formula-fallback { font-family: ${look.fontMono}; font-size: ${u(30)}; color: ${look.accent}; }
+  .section-wrap { width: 100%; display: flex; flex-direction: column; gap: ${u(36)}; }
+  .sec-title { font-size: ${u(isVertical ? 48 : 56)}; font-weight: 750; line-height: 1.2; letter-spacing: -0.02em; text-wrap: balance; }
   .terminal {
     background: ${look.codeBg}; border: 1px solid ${look.surfaceBorder};
-    border-radius: 20px; overflow: hidden; box-shadow: 0 24px 70px rgba(0,0,0,0.45);
+    border-radius: ${u(20)}; overflow: hidden; box-shadow: 0 24px 70px rgba(0,0,0,0.45);
   }
-  .term-bar { display: flex; align-items: center; gap: 10px; padding: 16px 22px; background: rgba(255,255,255,0.04); border-bottom: 1px solid ${look.surfaceBorder}; }
-  .dot { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }
+  .term-bar { display: flex; align-items: center; gap: ${u(10)}; padding: ${u(16)} ${u(22)}; background: rgba(255,255,255,0.04); border-bottom: 1px solid ${look.surfaceBorder}; }
+  .dot { width: ${u(14)}; height: ${u(14)}; border-radius: 50%; display: inline-block; }
   .dot.r { background: #ff5f56; } .dot.y { background: #ffbd2e; } .dot.g { background: #27c93f; }
-  .term-title { margin-left: 12px; color: ${look.muted}; font-family: ${look.fontMono}; font-size: 18px; }
-  .term-body { padding: 34px; display: flex; flex-direction: column; gap: 22px; font-family: ${look.fontMono}; font-size: ${isVertical ? 26 : 30}px; color: #e2e8f0; }
-  .code-line { padding: 12px 18px; border-radius: 12px; border-left: 4px solid transparent; white-space: pre-wrap; tab-size: 2; }
+  .term-title { margin-left: ${u(12)}; color: ${look.muted}; font-family: ${look.fontMono}; font-size: ${u(18)}; }
+  .term-body { padding: ${u(34)}; display: flex; flex-direction: column; gap: ${u(22)}; font-family: ${look.fontMono}; font-size: ${u(isVertical ? 26 : 30)}; color: #e2e8f0; }
+  .code-line { padding: ${u(12)} ${u(18)} ${u(12)} calc(${u(18)} + 2ch); text-indent: -2ch; border-radius: ${u(12)}; border-left: ${u(4)} solid transparent; line-height: ${CODE_LINE_HEIGHT}; white-space: pre-wrap; tab-size: 2; }
+  .code-line .tok { white-space: nowrap; }
   .code-line.active { background: ${look.accent}1f; border-left-color: ${look.accent}; }
-  .bento-grid { display: grid; gap: 26px; width: 100%; }
-  .bento-grid.cols-2 { grid-template-columns: repeat(2, 1fr); }
-  .bento-grid.cols-1 { grid-template-columns: 1fr; }
+  .bento-grid { display: grid; gap: ${u(26)}; width: 100%; grid-template-columns: repeat(var(--cols), 1fr); }
   .bento-card {
-    background: ${look.surface}; border: 1px solid ${look.surfaceBorder}; border-radius: 24px;
-    padding: 36px; display: flex; flex-direction: column; gap: 14px;
+    background: ${look.surface}; border: 1px solid ${look.surfaceBorder}; border-radius: ${u(24)};
+    padding: ${u(28)} ${u(32)}; display: flex; flex-direction: column; gap: ${u(10)};
   }
-  .bento-head { display: flex; align-items: center; gap: 14px; }
+  .bento-head { display: flex; align-items: center; gap: ${u(14)}; }
   .card-icon { display: inline-flex; align-items: center; flex-shrink: 0; }
-  .bento-title { font-size: 32px; font-weight: 700; color: ${look.accent}; }
-  .bento-body { font-size: 28px; color: ${look.text}; opacity: 0.86; line-height: 1.4; }
-  .feature-row { display: flex; gap: 40px; align-items: center; }
-  .feature-row.stack { flex-direction: column; align-items: flex-start; }
-  .feature-list { list-style: none; display: flex; flex-direction: column; gap: 20px; flex: 1; font-size: 30px; line-height: 1.4; }
-  .feature-list li { display: flex; align-items: center; gap: 14px; padding: 18px 24px; background: ${look.surface}; border: 1px solid ${look.surfaceBorder}; border-radius: 16px; }
-  .feature-img { max-width: ${isVertical ? "100%" : "48%"}; border-radius: 18px; border: 1px solid ${look.surfaceBorder}; box-shadow: 0 20px 50px rgba(0,0,0,0.4); }
+  .bento-card .card-icon svg { width: ${u(30)}; height: ${u(30)}; }
+  .feature-list .card-icon svg { width: ${u(26)}; height: ${u(26)}; }
+  .bento-title { font-size: ${u(32)}; font-weight: 700; line-height: 1.2; color: ${look.accent}; }
+  .bento-body { font-size: ${u(28)}; color: ${look.text}; opacity: 0.86; line-height: 1.4; }
+  .feature-row { display: flex; gap: ${u(40)}; align-items: center; width: 100%; }
+  .feature-row.stack { flex-direction: column; align-items: stretch; }
+  .feature-list { list-style: none; display: flex; flex-direction: column; gap: ${u(20)}; flex: 1; font-size: ${u(30)}; line-height: 1.4; }
+  .feature-list li { display: flex; align-items: center; gap: ${u(14)}; padding: ${u(18)} ${u(24)}; background: ${look.surface}; border: 1px solid ${look.surfaceBorder}; border-radius: ${u(16)}; }
+  .feature-img { max-width: ${isVertical ? "100%" : "48%"}; border-radius: ${u(18)}; border: 1px solid ${look.surfaceBorder}; box-shadow: 0 20px 50px rgba(0,0,0,0.4); }
+  .feature-row.stack .feature-img { align-self: center; }
   .cta-pill {
-    margin-top: 12px; padding: 18px 42px; border-radius: 999px; font-size: 28px; font-weight: 800;
+    margin-top: ${u(12)}; padding: ${u(18)} ${u(42)}; border-radius: 999px; font-size: ${u(28)}; font-weight: 800;
     background: linear-gradient(135deg, ${look.accent}, ${look.accent2}); color: ${pickTextColor([look.accent, look.accent2])};
   }
   .progress { position: fixed; bottom: 0; left: 0; height: 6px; width: ${progressPct}%; background: linear-gradient(90deg, ${look.accent}, ${look.accent2}); display: ${transparent ? "none" : "block"}; }
@@ -385,6 +506,7 @@ ${fontAssets.headLinks}
   ${captionHtml}
   ${morphHtml}
   <div class="progress"></div>
+  ${fitScript}
   ${sketchHook}
 </body>
 </html>`;
@@ -568,16 +690,18 @@ export async function renderProject(projectDir, opts = {}) {
         const sceneNeedsFonts = waitForFonts || Boolean(scene.formula);
         const coverTargetFrame = opts.t0Cover ? 0 : Math.min(totalFrames - 1, Math.round(fps * 0.8));
 
+        const sceneOpts = { transparent, fps, captions: config.captions, googleFonts, variation: projectVariation, assetCache };
+        // Layout fit (see LAYOUT_FIT): measured once on the scene's last frame, where everything is
+        // revealed, then fixed for every frame so the type size cannot change within a scene.
+        const fitPage = workers[0].page;
+        await fitPage.setContent(await buildSceneHtml(scene, look, sizeCfg, (totalFrames - 1) / fps, durationSec, cues, projectDir, sceneOpts), { waitUntil: "load" });
+        if (sceneNeedsFonts) await fitPage.evaluate(() => document.fonts.ready.then(() => true));
+        const fit = await fitPage.evaluate(() => window.sfFit());
+        sceneTimings[sIdx].fit = fit;
+
         // One frame: build the page for time f/fps, load it, capture it as PNG.
         const captureFrame = async (worker, f) => {
-          const html = await buildSceneHtml(scene, look, sizeCfg, f / fps, durationSec, cues, projectDir, {
-            transparent,
-            fps,
-            captions: config.captions,
-            googleFonts,
-            variation: projectVariation,
-            assetCache,
-          });
+          const html = await buildSceneHtml(scene, look, sizeCfg, f / fps, durationSec, cues, projectDir, { ...sceneOpts, fit });
           await worker.page.setContent(html, { waitUntil: "load" });
           // Web fonts load after the load event; without this a frame can be captured in the fallback font.
           if (sceneNeedsFonts) await worker.page.evaluate(() => document.fonts.ready.then(() => true));
@@ -752,6 +876,7 @@ export async function renderProject(projectDir, opts = {}) {
           cueTiming: t.timing,
           ttsCached: Boolean(t.cached),
           sfx: t.scene.sfx || null,
+          layoutFit: t.fit || null,
         };
         sceneStart += t.totalFrames;
         return entry;

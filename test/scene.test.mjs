@@ -171,3 +171,68 @@ test("T3-7-2 / T3-7-3: Chinese captions break on words and punctuation, keep Lat
   const plain = buildCaptionChunks(timed, [], 6.65);
   assert.ok(plain[0].startSec < 0.3 && plain.at(-1).endSec > 6);
 });
+
+test("FU-7-3: Mode 1B content is sized to fill the free area of the frame, stays readable on a phone, and clears the captions", async () => {
+  const { chromium } = await import("playwright-core");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { LAYOUT_FIT } = await import("../engine/renderer.mjs");
+  const cards = (n) => Array.from({ length: n }, (_, i) => ({ title: `重點 ${i + 1}`, body: "畫面跟著旁白精準進場，不必手動對時間" }));
+  const scenes = {
+    bento: { id: "b", layout: "bento", headline: "核心亮點一次掌握", cards: cards(4), narration: "內建詞級音畫同步、全本地零點數渲染、自動品質檢查，並支援各大社群平台尺寸。" },
+    feature: { id: "f", layout: "feature", headline: "三個步驟完成", bullets: ["寫下每一段的旁白", "選擇版面與外觀", "一行指令輸出影片"], narration: "寫下旁白，選擇版面，然後輸出影片。" },
+    code: { id: "c", layout: "code", headline: "Quick start", codeLines: [{ text: "shotflow init ./launch --format product-launch" }, { text: "shotflow render ./launch" }], narration: "Two commands make the video." },
+    hero: { id: "h", layout: "hero", badge: "INTRODUCING", headline: "My Product", subheadline: "從想法到成片，一條流程完成。", narration: "歡迎認識我們的產品。" },
+    dense: { id: "d", layout: "bento", headline: "很多很多的重點需要一次放進同一個畫面裡", cards: cards(16), narration: "這一段放了太多東西。" },
+  };
+  const browser = await chromium.launch({ headless: true, executablePath: findChrome() });
+  try {
+    const measure = async (scene, sizeKey) => {
+      const size = SIZES[sizeKey];
+      const page = await browser.newPage({ viewport: { width: size.width, height: size.height } });
+      const dur = 6;
+      await page.setContent(await buildSceneHtml(scene, LOOKS.midnight, size, dur - 0.2, dur, [], process.cwd(), { captions: "bold", sizeKey }), { waitUntil: "load" });
+      const seen = await page.evaluate(() => {
+        const stage = document.querySelector(".stage");
+        const px = (sel) => { const el = document.querySelector(sel); return el ? parseFloat(getComputedStyle(el).fontSize) : null; };
+        const boxes = [...stage.querySelectorAll("h1, h2, p, li, .badge, .bento-card, .terminal")].map((el) => el.getBoundingClientRect());
+        const caption = document.querySelector(".sf-caption span").getBoundingClientRect();
+        const lineHeights = [...document.querySelectorAll(".code-line")].map((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).fontSize)));
+        return {
+          fit: window.sfFit ? window.sfFit().scale : null, columns: window.sfFit ? window.sfFit().columns : null,
+          body: px(".bento-body"), bullet: px(".feature-list"), code: px(".term-body"), title: px(".hero-title"),
+          top: Math.min(...boxes.map((b) => b.top)), bottom: Math.max(...boxes.map((b) => b.bottom)),
+          left: Math.min(...boxes.map((b) => b.left)), right: Math.max(...boxes.map((b) => b.right)),
+          captionTop: caption.top, bulletWidth: document.querySelector(".feature-list li")?.getBoundingClientRect().width ?? null, lineHeights,
+          safe: { top: parseFloat(getComputedStyle(document.body).paddingTop), left: parseFloat(getComputedStyle(document.body).paddingLeft), width: stage.clientWidth },
+        };
+      });
+      await page.close();
+      return { ...seen, free: seen.captionTop - seen.safe.top, used: seen.bottom - seen.top };
+    };
+    for (const sizeKey of ["16:9", "9:16", "4:5", "1:1"]) {
+      for (const name of ["bento", "feature", "code", "hero"]) {
+        const m = await measure(scenes[name], sizeKey);
+        const label = `${name} ${sizeKey}: ${JSON.stringify(m)}`;
+        assert.ok(m.fit >= 1 && m.fit <= LAYOUT_FIT.max, label);
+        assert.ok(m.top >= m.safe.top - 1 && m.left >= m.safe.left - 1 && m.right <= m.safe.left + m.safe.width + 1, `inside the safe area: ${label}`);
+        assert.ok(m.bottom <= m.captionTop - 12, `clear of the captions: ${label}`);
+        // Readable at phone size: body text is at least 3.4% of the frame's short side (37 px on 1080).
+        for (const key of ["body", "bullet"]) if (m[key] !== null) assert.ok(m[key] >= 37, `${key} text ${m[key]}px: ${label}`);
+        if (name === "hero") assert.ok(m.title >= 100, label);
+        // Code keeps one line per line on a wide frame; on a narrow one a long line may wrap once rather than shrink.
+        if (name === "code") assert.ok(m.code >= 30 && m.lineHeights.every((h) => h <= (sizeKey === "16:9" ? 2 : 4)), `code text: ${label}`);
+        if (name === "bento") assert.ok(m.used >= 0.6 * m.free, `content uses ${Math.round(m.used)} of ${Math.round(m.free)} px: ${label}`);
+        if (name === "feature") assert.ok(m.bulletWidth >= 0.9 * m.safe.width || sizeKey === "16:9", `bullets span the frame: ${label}`);
+      }
+    }
+    // Too much content is shrunk, down to a floor, instead of being enlarged.
+    const dense = await measure(scenes.dense, "9:16");
+    assert.ok(dense.fit < 1 && dense.fit >= LAYOUT_FIT.min, JSON.stringify(dense));
+    // A fixed fit can be passed in so every frame of a scene uses the same size without measuring again.
+    const fixed = await buildSceneHtml(scenes.bento, LOOKS.midnight, SIZES["16:9"], 1, 6, [], process.cwd(), { fit: { scale: 1.25, captionReserve: 90, columns: 1 } });
+    assert.match(fixed, /--fit: 1\.25; --cap: 90px; --cols: 1;/);
+    assert.doesNotMatch(fixed, /function sfFit/);
+  } finally {
+    await browser.close();
+  }
+});

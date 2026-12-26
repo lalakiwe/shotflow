@@ -497,21 +497,34 @@ test("T3-7-4: the zh-TW starter's trigger words occur in its narration, and a tr
   }
 });
 
-test("T7B-7-2 / FU-6-11: a render reports scene content that reaches the caption area", RENDER, async () => {
+test("T7B-7-2 / FU-6-11 / FU-7-3: content is fitted above the captions, and a scene that cannot fit is reported", RENDER, async () => {
   const dir = tmpDir("captionclash");
   try {
     const card = (n) => ({ title: `Card ${n}`, body: "Body text for this card" });
+    const longCard = (n) => ({ title: `Card number ${n} with a long title`, body: "Body text for this card that goes on for quite a while so that it wraps over several lines" });
+    const many = (count, make) => Array.from({ length: count }, (_, i) => make(i + 1));
     writeProject(dir, { title: "C", look: "studio", size: "9:16", captions: "bold" }, [
-      { id: "crowded", layout: "bento", headline: "Six cards and a caption", cards: [1, 2, 3, 4, 5, 6].map(card), narration: "Captions follow the narration line by line, on every scene.", durationSec: 2 },
-      { id: "roomy", layout: "bento", headline: "Two cards", cards: [1, 2].map(card), narration: "There is room under these two cards.", durationSec: 2 },
-      { id: "nocaption", layout: "bento", headline: "Six cards, no narration", cards: [1, 2, 3, 4, 5, 6].map(card), durationSec: 1 },
+      // Six cards used to run into the captions at a fixed size; the layout fit now places them above the caption area.
+      { id: "crowded", layout: "bento", headline: "Six cards and a caption", cards: many(6, card), narration: "Captions follow the narration line by line, on every scene.", durationSec: 2 },
+      { id: "roomy", layout: "bento", headline: "Two cards", cards: many(2, card), narration: "There is room under these two cards.", durationSec: 2 },
+      { id: "nocaption", layout: "bento", headline: "Six cards, no narration", cards: many(6, card), durationSec: 1 },
+      // Twenty-four long cards cannot fit even at the smallest scale: that is reported.
+      { id: "impossible", layout: "bento", headline: "Far too many cards for one frame", cards: many(24, longCard), narration: "Captions follow the narration line by line, on every scene.", durationSec: 2 },
     ]);
     const res = runCli(["render", dir, "--no-tts", "--quiet"]);
     assert.equal(res.status, 0, res.stderr);
-    const layout = JSON.parse(fs.readFileSync(path.join(dir, "out", "render.json"), "utf8")).warnings.layout;
-    assert.equal(layout.length, 1, JSON.stringify(layout));
-    assert.match(layout[0], /^crowded: content reaches the caption area \(content ends at y=\d+, captions start at y=\d+\)/);
-    assert.match(res.stderr + res.stdout, /Layout warnings \(1\)/);
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "out", "render.json"), "utf8"));
+    const fit = Object.fromEntries(manifest.scenes.map((scene) => [scene.id, scene.layoutFit]));
+    const layout = manifest.warnings.layout;
+    // Only the impossible scene is reported, and the report names the caption area and what to do.
+    assert.ok(layout.length >= 1 && layout.every((w) => w.startsWith("impossible: ")), JSON.stringify(layout));
+    assert.ok(layout.some((w) => /^impossible: content reaches the caption area \(content ends at y=\d+, captions start at y=\d+\); remove an item, shorten the text, or split the scene/.test(w)), JSON.stringify(layout));
+    assert.match(res.stderr + res.stdout, new RegExp(`Layout warnings \\(${layout.length}\\)`));
+    assert.equal(fit.impossible.scale, 0.7, "the impossible scene was shrunk to the smallest scale before being reported");
+    // The scenes with captions keep room for them; the one without narration reserves none.
+    assert.ok(fit.crowded.captionReserve > 0 && fit.crowded.scale >= 1, JSON.stringify(fit.crowded));
+    assert.ok(fit.roomy.captionReserve > 0 && fit.roomy.scale > fit.crowded.scale - 0.001, JSON.stringify(fit));
+    assert.equal(fit.nocaption.captionReserve, 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
