@@ -43,7 +43,7 @@ Usage:
   shotflow preview-look <dir> [--looks midnight,studio,editorial,blueprint] [--out <dir>]
   shotflow storyboard <dir> [--out <dir>]
   shotflow artwork <html-file> [--duration 4] [--fps 24] [--out <dir>]
-  shotflow layers <image-or-dir> --out <dir> [--from-spec <spec.json>] [--layers 5] [--size 9:16|16:9|4:5|1:1] [--depth low|medium|high] [--camera orbit-lite|dolly-in|dolly-out|pan-left|pan-right|push-pull] [--particles dust|snow|bokeh|embers|fairy_motes|stars|rain|none] [--fps 60] [--duration 4] [--mask-dir <dir>] [--split-instances]
+  shotflow layers <image-or-dir> --out <dir> [--from-spec <spec.json>] [--layers 2] [--size 9:16|16:9|4:5|1:1] [--depth low|medium|high] [--camera orbit-lite|dolly-in|dolly-out|pan-left|pan-right|push-pull] [--particles dust|snow|bokeh|embers|fairy_motes|stars|rain|none] [--fps 60] [--duration 4] [--mask-dir <dir>] [--split-instances]
   shotflow parallax <dir> [--fps 60] [--out-name parallax.mp4] [--audio <bgm.wav|mp3>]
   shotflow export-backend <dir> --backend remotion|hyperframes [--out <dir>]
   shotflow style-gallery [--out <html-or-dir>] [--style <kit-id>] [--aspect 9:16|4:5|1:1|16:9] [--from-spec <beats.json>] [--scene <scene.js>] [--styles <id,id,...>] [--new-scene <scene.js>] [--title <title>] [--duration 6] [--render] [--res 720|1080] [--voice <tts-voice>] [--music <style>] [--no-tts] [--offline] [--fps 24]
@@ -488,7 +488,7 @@ async function main() {
       options: {
         out: { type: "string", default: "./parallax_project" },
         "from-spec": { type: "string" },
-        layers: { type: "string", default: "5" },
+        layers: { type: "string", default: "2" },
         size: { type: "string", default: "9:16" },
         depth: { type: "string", default: "medium" },
         camera: { type: "string", default: "orbit-lite" },
@@ -512,7 +512,13 @@ async function main() {
           fps: Number(values.fps),
           duration: Number(values.duration),
         })
-      : await prepareLayersProject(inputPath, values.out, {
+      : await (() => {
+          // One image holds two real layers: the subject and the background filled in behind it.
+          if (Number(values.layers) > 2 && !values["mask-dir"]) {
+            console.error(`Note: --layers ${Number(values.layers)} on a single image: only the foreground and the filled background are separate layers; the others are bands cut from the background and do not read as depth. For more planes give each object its own image with --from-spec.`);
+          }
+          return prepareLayersProject;
+        })()(inputPath, values.out, {
           layers: Number(values.layers),
           size: values.size,
           depthIntensity: values.depth,

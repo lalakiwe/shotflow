@@ -470,3 +470,26 @@ test("T2-7-2: a Mode 1C scene file draws the beats, the style list can be limite
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T5-7-3: 'shotflow layers' splits one image into two real layers by default and says what extra layers are", RENDER, async () => {
+  const { execFileSync } = await import("node:child_process");
+  const dir = tmpDir("layers-default");
+  try {
+    const plate = path.join(dir, "plate.png");
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0xd8c9a8:s=540x960", "-vf", "drawbox=x=170:y=380:w=200:h=300:color=0x7a2e1f:t=fill,drawbox=x=0:y=800:w=540:h=160:color=0x6b7a4a:t=fill", "-frames:v", "1", plate]);
+    const layersOf = (out) => JSON.parse(fs.readFileSync(path.join(out, "layers.json"), "utf8")).scenes[0].layers.map((l) => l.role);
+    const def = runCli(["layers", plate, "--out", path.join(dir, "def")]);
+    assert.equal(def.status, 0, def.stderr);
+    assert.deepEqual(layersOf(path.join(dir, "def")), ["background", "foreground"], "one image gives a filled background and a foreground");
+    assert.doesNotMatch(def.stderr, /Note: --layers/);
+    const five = runCli(["layers", plate, "--out", path.join(dir, "five"), "--layers", "5"]);
+    assert.equal(five.status, 0, five.stderr);
+    assert.equal(layersOf(path.join(dir, "five")).length, 5);
+    assert.match(five.stderr, /Note: --layers 5 on a single image: only the foreground and the filled background are separate layers; the others are bands cut from the background and do not read as depth\. For more planes give each object its own image with --from-spec\./);
+    const help = runCli(["--help"]).stdout;
+    assert.match(help, /shotflow layers [^\n]*\[--layers 2\]/);
+    assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "SKILL.md"), "utf8"), /shotflow layers <image-or-dir> --out <dir> \[--from-spec <spec\.json>\] \[--layers 2\]/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

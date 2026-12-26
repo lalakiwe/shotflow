@@ -707,7 +707,7 @@ export async function prepareLayersProject(inputPath, outDir, options = {}) {
       const seg = maskMap.get(stem);
       const maskB64 = seg?.mask && fs.existsSync(seg.mask) ? fs.readFileSync(seg.mask).toString("base64") : "";
 
-      const layerCount = Math.max(2, Math.min(6, Number(options.layers || 5)));
+      const layerCount = Math.max(2, Math.min(6, Number(options.layers || 2)));
       const processed = await page.evaluate(async ({ imgDataUrl, maskDataUrl, w, h, vWeight, dilatePx, layerCount }) => {
         async function loadImg(url) {
           const im = new Image();
