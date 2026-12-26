@@ -938,7 +938,11 @@ function tokenTimesFromCues(tokens, cues) {
 export function buildCaptionChunks(text, cues = [], durationSec = 0) {
   const trimmed = (text || "").trim();
   if (!trimmed) return [];
-  const isCjk = CJK_CHAR.test(trimmed) && trimmed.split(/\s+/).length <= Math.max(1, trimmed.length / 12);
+  // Chinese, Japanese or Korean text: at least a third of its letters are CJK characters. (Counting spaces
+  // misread Chinese narration that names a few Latin words, such as commands, as Latin text.)
+  const cjkCount = (trimmed.match(new RegExp(CJK_CHAR.source, "g")) || []).length;
+  const letterCount = (trimmed.match(/[\p{L}\p{N}]/gu) || []).length;
+  const isCjk = cjkCount > 0 && cjkCount >= letterCount / 3;
   if (isCjk) {
     const cjkTokens = cjkCaptionTokens(trimmed);
     if (cjkTokens.length === 0) return [];

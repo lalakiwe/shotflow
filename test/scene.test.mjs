@@ -259,3 +259,19 @@ test("FU-7-9 / TR-7-10 / FU-6-9: English captions break after commas and never s
   const chunks = buildCaptionChunks(cases[0][0], [], 8);
   assert.ok(chunks.every((c, i) => i === 0 || c.startSec > chunks[i - 1].startSec));
 });
+
+test("T3-8-1: Chinese narration that names a few Latin words is still captioned as Chinese", async () => {
+  const { buildCaptionChunks } = await import("../engine/tts.mjs");
+  const text = "先用 init 建立專案。再用 render 逐格算出畫面。成品是一支 MP4，附上字幕檔與封面。最後用 check 檢查黑畫面、凍結畫面與響度。";
+  const chunks = buildCaptionChunks(text, [], 16);
+  const lines = chunks.map((c) => c.text);
+  const label = JSON.stringify(lines);
+  assert.ok(lines.length >= 4, `one caption per sentence at least: ${label}`);
+  assert.ok(lines.every((l) => [...l].length <= 18), `no line runs across sentences: ${label}`);
+  assert.ok(lines.every((l) => (l.match(/。/g) || []).length <= 1), `no line holds more than one sentence: ${label}`);
+  for (const word of ["init", "render", "MP4", "check"]) assert.ok(lines.some((l) => l.includes(word)), `${word} is kept whole: ${label}`);
+  assert.ok(chunks.every((c, i) => i === 0 || c.startSec > chunks[i - 1].startSec));
+  // Mostly Latin text with one Chinese name stays on the Latin rules.
+  const latin = buildCaptionChunks("Our Taipei cafe is called 老屋 and it opens at seven every morning.", [], 6).map((c) => c.text);
+  assert.equal(latin.join(" "), "Our Taipei cafe is called 老屋 and it opens at seven every morning.");
+});
