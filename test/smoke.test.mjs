@@ -338,8 +338,7 @@ test("buildMode1CStyleGalleryHtml generates self-contained 35-style Mode 1C HTML
     assert.equal(qc.tripletsPath, tripletsJpg);
     assert.ok(Array.isArray(qc.actionableIssues));
 
-    const helpOut = execFileSync("node", ["bin/shotflow.mjs", "--help"], {
-      cwd: path.resolve("."),
+    const helpOut = execFileSync(process.execPath, [path.resolve(import.meta.dirname, "../bin/shotflow.mjs"), "--help"], {
       encoding: "utf8",
     });
     assert.match(helpOut, /style-gallery/);
@@ -377,7 +376,7 @@ test("render_ffmpeg.sh handles paths with spaces/apostrophes, odd-dim clamping, 
 
     const scriptPath = path.resolve(import.meta.dirname, "../scripts/render_ffmpeg.sh");
     execFileSync("bash", [scriptPath, projDir, "9:16"], {
-      env: { ...process.env, SHOTFLOW_WIDTH: "361", SHOTFLOW_HEIGHT: "641" },
+      env: { ...process.env, SHOTFLOW_WIDTH: "361", SHOTFLOW_HEIGHT: "641", SHOTFLOW_CACHE_DIR: path.join(os.tmpdir(), "shotflow-test-cache") },
       stdio: "pipe",
     });
 
@@ -463,4 +462,52 @@ test("checkVideo handles silent video-only MP4 and catches EOF-open freeze segme
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("T7B-7-8: code lines keep their indentation", async () => {
+  const { buildSceneHtml } = await import("../engine/renderer.mjs");
+  const { LOOKS, SIZES } = await import("../engine/presets.mjs");
+  const scene = { id: "c", layout: "code", headline: "Indented", codeLines: [{ text: "{" }, { text: '  "layout": "hero",' }, { text: "\t\"nested\": true" }, { text: "}" }], durationSec: 2 };
+  const html = await buildSceneHtml(scene, LOOKS.midnight, SIZES["16:9"], 1.9, 2, [], ".", { fps: 30, variation: null });
+  assert.match(html, /\.code-line \{[^}]*white-space: pre-wrap/, "leading spaces are not collapsed by the browser");
+  // The leading whitespace is emitted as text in front of the line's first word (words are wrapped so a long line breaks between them).
+  assert.match(html, /<div class="code-line[^>]*>  <span class="tok">&quot;layout&quot;:<\/span> <span class="tok">&quot;hero&quot;,<\/span><\/div>/, "the leading spaces reach the page");
+  assert.match(html, /<div class="code-line[^>]*>\t<span class="tok">&quot;nested&quot;:<\/span>/, "a leading tab reaches the page");
+  // And it shows: the indented lines start two characters to the right of the braces.
+  const { chromium } = await import("playwright-core");
+  const { findChrome } = await import("../engine/env.mjs");
+  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), timeout: 30000 });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+    await page.setContent(html, { waitUntil: "load" });
+    const seen = await page.evaluate(() => {
+      const first = [...document.querySelectorAll(".code-line")].map((line) => line.querySelector(".tok").getBoundingClientRect());
+      return { starts: first.map((box) => box.left), ch: first[0].width };
+    });
+    const [open, spaces, tab, close] = seen.starts;
+    assert.ok(Math.abs(open - close) < 0.5, JSON.stringify(seen));
+    for (const indented of [spaces, tab]) {
+      assert.ok(indented - open > 1.5 * seen.ch && indented - open < 2.5 * seen.ch, `indented by about two characters: ${JSON.stringify(seen)}`);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("T2-8-2: s.said() finds a Chinese word that the voice service split over several timed entries", async () => {
+  const vm = await import("node:vm");
+  const source = fs.readFileSync(path.join(import.meta.dirname, "..", "engine", "mode1c", "scene_api.js"), "utf8");
+  const sandbox = { W: 1080, H: 1920, ctx: {}, clamp: (v, a, b) => Math.max(a, Math.min(b, v)), easeOutExpo: (x) => x, springOut: (x) => x, createRNG: () => () => 0.5, slicePolyline: (p) => p, drawAdaptiveStroke() {}, drawAdaptiveWash() {}, wrapLines: (t) => [t] };
+  vm.createContext(sandbox);
+  vm.runInContext(`${source}\nthis.createSceneApi = createSceneApi;`, sandbox);
+  const words = [..."春水堂把粉圓加進奶茶"].map((ch, i) => ({ text: ch, startSec: 10 + i, endSec: 11 + i }));
+  words.splice(5, 0, { text: "MP4", startSec: 14.5, endSec: 14.9 });
+  const at = (local) => sandbox.createSceneApi({ kit: {}, beat: { start: 10, words }, index: 0, local, dur: 12, t: 10 + local, boil: 0, pal: {}, dark: false });
+  // "加進" starts with the 7th entry (16 s in the video, 6 s into the beat); each = 1 s so progress is linear.
+  assert.equal(at(5.9).said("加進", 0.3, 1), 0);
+  assert.ok(Math.abs(at(6.5).said("加進", 0.3, 1) - 0.5) < 0.01);
+  assert.ok(Math.abs(at(2.5).said("堂把", 0.3, 1) - 0.5) < 0.01, "a word that spans two entries");
+  assert.ok(Math.abs(at(5.0).said("mp4", 0.3, 1) - 0.5) < 0.01, "a single entry still matches, whatever its case");
+  // A word that is never said falls back to the given time.
+  assert.ok(Math.abs(at(0.8).said("珍珠", 0.3, 1) - 0.5) < 0.01);
 });

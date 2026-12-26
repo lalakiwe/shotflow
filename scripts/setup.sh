@@ -3,11 +3,15 @@ set -euo pipefail
 REAL_HOME="${HOME:-$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || echo "")}"
 VENV_DIR="${SHOTFLOW_VENV_DIR:-$HOME/.shotflow-venv}"
 [[ ! -d "$VENV_DIR" && -d "$REAL_HOME/.shotflow-venv" ]] && VENV_DIR="$REAL_HOME/.shotflow-venv"
+# Local narration voice (used with --offline, by name, and as the fallback): the piper "high" model
+# (see engine/tts.mjs PIPER_DEFAULT_VOICES). The default voice is edge-tts, installed below as well.
+PIPER_VOICE="en_US-lessac-high"
+PIPER_DIR="${SHOTFLOW_PIPER_DIR:-$HOME/.shotflow-cache/piper}"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$VENV_DIR/bin:$REAL_HOME/.shotflow-venv/bin:$PATH"
 
 # ShotFlow Local Render & Reference-Video Setup Script
 # Installs and verifies local dependencies for:
-#   - Mode 1A / 5A (FFmpeg + Python edge-tts)
+#   - Mode 1A / 5A (FFmpeg + Python piper / edge-tts)
 #   - Mode 1B / 1C / 5B (FFmpeg + Node.js / Playwright / optional Remotion)
 #   - Track C / ref (FFmpeg + yt-dlp + Python 3 for reference video analysis)
 #
@@ -32,9 +36,9 @@ Usage:
 
 Options:
   --mode <1a|1b|1c|ref|all> Target workflow mode (default: all; 5a/5b aliases also supported)
-                              1a  = FFmpeg + Python edge-tts (Images + Ken Burns + TTS + SRT -> MP4)
+                              1a  = FFmpeg + piper TTS (Images + Ken Burns + TTS + SRT -> MP4)
                               1b  = FFmpeg + Node.js + Playwright/Remotion (Native slide engine -> MP4)
-                              1c  = FFmpeg + Python edge-tts + Node.js + Playwright (Single-file Canvas/Three.js -> MP4)
+                              1c  = FFmpeg + piper TTS + Node.js + Playwright (Single-file Canvas/Three.js -> MP4)
                               ref = FFmpeg + yt-dlp + Python 3 (Reference video analysis, Track C)
                               all = Install dependencies for 1a, 1b, 1c, and ref
   --with-remotion           Also scaffold/verify Remotion CLI support for Mode 1B
@@ -104,27 +108,44 @@ check_env() {
     missing=1
   fi
 
-  if [[ "$MODE" == "1a" || "$MODE" == "1c" || "$MODE" == "ref" || "$MODE" == "all" ]]; then
+  if [[ "$MODE" == "1a" || "$MODE" == "1b" || "$MODE" == "1c" || "$MODE" == "ref" || "$MODE" == "all" ]]; then
     if has_cmd python3; then
       print_status "python3" "true" "$(python3 --version)"
     else
-      print_status "python3" "false" "Required for Modes 1A/1C (edge-tts) & Track C (analyze_ref_video.py)"
+      print_status "python3" "false" "Required for narration (piper, edge-tts) & Track C (analyze_ref_video.py)"
       missing=1
     fi
   fi
 
-  if [[ "$MODE" == "1a" || "$MODE" == "1c" || "$MODE" == "all" ]]; then
-    if [[ -x "$VENV_DIR/bin/edge-tts" ]]; then
-      print_status "edge-tts" "true" "$VENV_DIR/bin/edge-tts"
-    elif has_cmd edge-tts; then
-      print_status "edge-tts" "true" "$(command -v edge-tts)"
+  if [[ "$MODE" == "1a" || "$MODE" == "1b" || "$MODE" == "1c" || "$MODE" == "all" ]]; then
+    # Narration: edge-tts (online) is the default voice; piper with its high-quality voice is the local one.
+    local piper_bin=""
+    if [[ -x "$VENV_DIR/bin/piper" ]]; then piper_bin="$VENV_DIR/bin/piper"; elif has_cmd piper; then piper_bin="$(command -v piper)"; fi
+    local have_tts=0
+    if [[ -n "$piper_bin" && -f "$PIPER_DIR/$PIPER_VOICE.onnx" && -f "$PIPER_DIR/$PIPER_VOICE.onnx.json" ]]; then
+      print_status "piper" "true" "$piper_bin (voice $PIPER_VOICE)"
+      have_tts=1
+    elif [[ -n "$piper_bin" ]]; then
+      print_status "piper" "false" "Voice $PIPER_VOICE missing in $PIPER_DIR (./scripts/setup.sh --mode $MODE downloads it)"
     else
+      print_status "piper" "false" "Default narration voice not installed (./scripts/setup.sh --mode $MODE)"
+    fi
+    if [[ -x "$VENV_DIR/bin/edge-tts" ]]; then
+      print_status "edge-tts" "true" "$VENV_DIR/bin/edge-tts (default narration voice, online)"
+      have_tts=1
+    elif has_cmd edge-tts; then
+      print_status "edge-tts" "true" "$(command -v edge-tts) (default narration voice, online)"
+      have_tts=1
+    else
+      print_status "edge-tts" "false" "Missing: the default narration voice (online); without it narration falls back to piper"
+    fi
+    if (( have_tts == 0 )); then
       if [[ "$OS" == "Darwin" ]] && has_cmd say; then
-        print_status "edge-tts" "false" "Not installed (macOS 'say' fallback available)"
+        echo "       Narration will fall back to the macOS 'say' voice until piper is installed."
       else
-        print_status "edge-tts" "false" "Recommended neural TTS for Modes 1A–1C"
+        echo "       No TTS engine: run ./scripts/setup.sh --mode $MODE or render with --no-tts"
+        missing=1
       fi
-      missing=1
     fi
   fi
 
@@ -132,8 +153,8 @@ check_env() {
     if has_cmd yt-dlp; then
       print_status "yt-dlp" "true" "$(yt-dlp --version)"
     else
-      print_status "yt-dlp" "false" "Required for analyzing remote video URLs (YouTube/TikTok/etc.)"
-      missing=1
+      # Optional: only reference-video URLs need it; local files work without it
+      print_status "yt-dlp" "false" "Optional: only needed to analyze remote video URLs (YouTube/TikTok/etc.)"
     fi
   fi
 
@@ -151,6 +172,26 @@ check_env() {
       print_status "npx" "false" "Required to run Playwright / Remotion CLI"
       missing=1
     fi
+
+    local repo_root
+    repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    if [[ -d "$repo_root/node_modules/playwright-core" ]]; then
+      print_status "playwright" "true" "playwright-core installed"
+    else
+      print_status "playwright" "false" "Run 'npm install' in $repo_root (or ./scripts/setup.sh --mode 1b)"
+      missing=1
+    fi
+    local chrome_found=""
+    for c in "${SHOTFLOW_CHROME:-}" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "/Applications/Chromium.app/Contents/MacOS/Chromium" \
+             "$(command -v google-chrome 2>/dev/null || true)" "$(command -v chromium 2>/dev/null || true)" "$(command -v chromium-browser 2>/dev/null || true)"; do
+      if [[ -n "$c" && -x "$c" ]]; then chrome_found="$c"; break; fi
+    done
+    if [[ -n "$chrome_found" ]]; then
+      print_status "chrome" "true" "$chrome_found"
+    else
+      print_status "chrome" "false" "Install Chrome/Chromium or set SHOTFLOW_CHROME (needed to render frames)"
+      missing=1
+    fi
   fi
 
   return "$missing"
@@ -158,10 +199,10 @@ check_env() {
 
 if [[ "$CHECK_ONLY" == "true" ]]; then
   if check_env; then
-    echo "All checked dependencies are ready."
+    echo "All required dependencies are ready (run 'node bin/shotflow.mjs doctor' for a full report)."
     exit 0
   else
-    echo "Some dependencies are missing. Run: ./scripts/setup.sh --mode $MODE"
+    echo "Required dependencies are missing. Run: ./scripts/setup.sh --mode $MODE"
     exit 1
   fi
 fi
@@ -203,18 +244,35 @@ else
   echo "-> ffmpeg already installed."
 fi
 
-# 2. Modes 1A & 1C: Python 3 + edge-tts in isolated venv (auto-upgraded to avoid NoAudioReceived)
-if [[ "$MODE" == "1a" || "$MODE" == "1c" || "$MODE" == "all" ]]; then
+# 2. Narration (Modes 1A, 1B, 1C): edge-tts (the default narration voice, online) and piper + its
+#    high-quality English voice (the local voice: --offline, by name, fallback) in an isolated venv.
+if [[ "$MODE" == "1a" || "$MODE" == "1b" || "$MODE" == "1c" || "$MODE" == "all" ]]; then
   if ! has_cmd python3; then
     echo "-> Installing python3..."
     install_pkg "python" "python3 python3-venv"
   fi
-  if [[ ! -x "$VENV_DIR/bin/edge-tts" ]] && ! has_cmd edge-tts; then
-    echo "-> Creating isolated virtualenv at $VENV_DIR and installing edge-tts..."
+  if [[ ! -x "$VENV_DIR/bin/pip" ]]; then
+    echo "-> Creating isolated virtualenv at $VENV_DIR..."
     python3 -m venv "$VENV_DIR"
     "$VENV_DIR/bin/pip" install --upgrade pip >/dev/null
-    "$VENV_DIR/bin/pip" install --upgrade edge-tts
-  elif [[ -x "$VENV_DIR/bin/pip" ]]; then
+  fi
+  if [[ ! -x "$VENV_DIR/bin/piper" ]]; then
+    echo "-> Installing piper (offline neural TTS)..."
+    "$VENV_DIR/bin/pip" install -q --upgrade piper-tts
+  else
+    echo "-> piper already installed."
+  fi
+  if [[ ! -f "$PIPER_DIR/$PIPER_VOICE.onnx" || ! -f "$PIPER_DIR/$PIPER_VOICE.onnx.json" ]]; then
+    echo "-> Downloading the piper voice $PIPER_VOICE (about 110 MB, from Hugging Face) to $PIPER_DIR..."
+    mkdir -p "$PIPER_DIR"
+    "$VENV_DIR/bin/python" -m piper.download_voices "$PIPER_VOICE" --download-dir "$PIPER_DIR"
+  else
+    echo "-> piper voice $PIPER_VOICE already installed."
+  fi
+  if [[ ! -x "$VENV_DIR/bin/edge-tts" ]] && ! has_cmd edge-tts; then
+    echo "-> Installing edge-tts (the default narration voice, online)..."
+    "$VENV_DIR/bin/pip" install -q --upgrade edge-tts
+  elif [[ -x "$VENV_DIR/bin/edge-tts" ]]; then
     echo "-> Upgrading edge-tts in $VENV_DIR to prevent NoAudioReceived..."
     "$VENV_DIR/bin/pip" install -q --upgrade edge-tts || true
   else
@@ -249,6 +307,8 @@ if [[ "$MODE" == "1b" || "$MODE" == "1c" || "$MODE" == "all" ]]; then
   if [[ -f "$REPO_ROOT/package.json" ]]; then
     echo "-> Installing ShotFlow Native Engine npm dependencies (playwright-core)..."
     (cd "$REPO_ROOT" && npm install --no-audit --no-fund)
+    echo "-> Installing Playwright's ffmpeg build (used by 'shotflow record' video capture)..."
+    (cd "$REPO_ROOT" && npx --no-install playwright-core install ffmpeg) || echo "   (skipped: 'shotflow record' will be unavailable until 'npx playwright-core install ffmpeg' succeeds)"
   fi
 
   if [[ "$WITH_REMOTION" == "true" ]]; then
@@ -260,4 +320,4 @@ fi
 echo ""
 check_env || true
 echo ""
-echo "Setup complete! Tip: add '$VENV_DIR/bin' to your PATH to call 'edge-tts' directly."
+echo "Setup complete! Narration uses the piper voice $PIPER_VOICE by default ('node bin/shotflow.mjs voices' lists voices)."

@@ -13,13 +13,14 @@ import { pathToFileURL } from "node:url";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { buildSceneHtml } from "./renderer.mjs";
 import { STYLE_KITS } from "./styles/index.mjs";
-import { synthesizeSceneAudio } from "./tts.mjs";
+import { buildCaptionChunks, estimateWordTimings, mixedVoiceNotice, synthesizeSceneAudio } from "./tts.mjs";
+import { createFrameGrabber } from "./framepipe.mjs";
 import { writeMusicWav } from "./music.mjs";
-
-const ENV_WITH_PATH = {
-  ...process.env,
-  PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.HOME}/.shotflow-venv/bin:${process.env.PATH || ""}`,
-};
+import { COLOR_VF, FASTSTART, h264Args, movieTimescaleArgs, muxDuration } from "./encode.mjs";
+import { loudnessFilter, measureLoudness, mixWithBgm } from "./audio.mjs";
+import { safeJson } from "./html.mjs";
+import { ENV_WITH_PATH, launchChrome } from "./env.mjs";
+import { toSafeId } from "./project.mjs";
 
 function esc(s = "") {
   return String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -47,7 +48,7 @@ export async function generateLookPreviews(projectDir, outDir, opts = {}) {
   if (opts.renderPng !== false) {
     try {
       const { chromium } = await import("playwright-core");
-      const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
+      const browser = await launchChrome(chromium, { headless: true, executablePath: opts.chromePath || undefined });
       try {
         const page = await browser.newPage({ viewport: { width: sizeCfg.width, height: sizeCfg.height } });
         for (const item of items) {
@@ -74,14 +75,25 @@ export async function generateStoryboardSheet(projectDir, outDir, opts = {}) {
   const sizeCfg = SIZES[video.size || "16:9"] || SIZES["16:9"];
   fs.mkdirSync(outDir, { recursive: true });
 
+  // Scene length: the render measures the narration clip; without one, this is an estimate from the text
+  // (about 2.8 English words or 4.2 Chinese characters per second, plus the pause after the clip).
+  const sceneLength = (s) => {
+    const text = String(s.narration || "").trim();
+    if (!text) return { sec: s.durationSec || 4.5, from: s.durationSec ? "durationSec" : "default" };
+    const cjk = (text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g) || []).length;
+    const words = text.replace(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g, " ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+    return { sec: Number((words / 2.8 + cjk / 4.2 + 0.9).toFixed(2)), from: "narration (estimate)" };
+  };
   let cursor = 0;
+  const warnings = [];
   const panels = scenes.map((s, idx) => {
-    const dur = s.durationSec || 4.5;
+    const { sec: dur, from } = sceneLength(s);
     const panel = {
       panel: idx + 1,
       id: s.id || `scene_${idx + 1}`,
       startSec: Number(cursor.toFixed(2)),
       endSec: Number((cursor + dur).toFixed(2)),
+      lengthFrom: from,
       layout: s.layout || "hero",
       headline: s.headline || "",
       narration: s.narration || "",
@@ -96,14 +108,19 @@ export async function generateStoryboardSheet(projectDir, outDir, opts = {}) {
   if (opts.renderThumbnails !== false) {
     try {
       const { chromium } = await import("playwright-core");
-      const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
+      const browser = await launchChrome(chromium, { headless: true, executablePath: opts.chromePath || undefined });
       try {
         const page = await browser.newPage({ viewport: { width: sizeCfg.width, height: sizeCfg.height } });
         for (let i = 0; i < scenes.length; i++) {
           const s = scenes[i];
-          const dur = s.durationSec || 4.5;
-          const html = await buildSceneHtml(s, look, sizeCfg, dur * 0.9, dur, [], projectDir, {});
+          const dur = panels[i].endSec - panels[i].startSec;
+          // The same page the render draws near the end of the scene: captions on if the project has them.
+          const html = await buildSceneHtml(s, look, sizeCfg, dur * 0.9, dur, estimateWordTimings(s.narration || "", dur), projectDir, { captions: video.captions, sizeKey: video.size || "16:9" });
           await page.setContent(html, { waitUntil: "load" });
+          const fit = await page.evaluate(() => (window.sfFit ? window.sfFit() : null));
+          if (fit && fit.minTextPx !== null && fit.minTextPx < 0.03 * Math.min(sizeCfg.width, sizeCfg.height)) {
+            warnings.push(`${panels[i].id}: the text is small (${fit.minTextPx} px on a ${sizeCfg.width}x${sizeCfg.height} frame) because the scene holds a lot; remove items, shorten the text, or split the scene`);
+          }
           const thumbName = `thumb_${String(i + 1).padStart(2, "0")}.png`;
           await page.screenshot({ path: path.join(outDir, thumbName), type: "png" });
           panels[i].thumbFile = thumbName;
@@ -117,7 +134,8 @@ export async function generateStoryboardSheet(projectDir, outDir, opts = {}) {
   }
 
   const jsonPath = path.join(outDir, "storyboard.json");
-  fs.writeFileSync(jsonPath, JSON.stringify({ title: video.title, totalSec: Number(cursor.toFixed(2)), panels }, null, 2));
+  const note = "Scene lengths are estimates from the narration text; the render measures the real clips, so the video will differ by a few seconds.";
+  fs.writeFileSync(jsonPath, JSON.stringify({ title: video.title, totalSec: Number(cursor.toFixed(2)), note, warnings, panels }, null, 2));
 
   const cardsHtml = panels
     .map(
@@ -180,7 +198,7 @@ export async function generateStoryboardSheet(projectDir, outDir, opts = {}) {
 </div>
 <div class="grid">${cardsHtml}</div>
 <script>
-const PANELS = ${JSON.stringify(panels)};
+const PANELS = ${safeJson(panels)};
 let idx = 0, playing = false, timer = null;
 const cards = [...document.querySelectorAll(".panel")];
 function show(i){
@@ -209,7 +227,7 @@ show(0);
 </body></html>`
   );
 
-  return { jsonPath, htmlPath, panelCount: panels.length, totalSec: Number(cursor.toFixed(2)) };
+  return { jsonPath, htmlPath, panelCount: panels.length, totalSec: Number(cursor.toFixed(2)), note, warnings };
 }
 
 export async function exportArtworkTrio(htmlPath, outDir, opts = {}) {
@@ -232,7 +250,7 @@ export async function exportArtworkTrio(htmlPath, outDir, opts = {}) {
 
   try {
     const { chromium } = await import("playwright-core");
-    const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
+    const browser = await launchChrome(chromium, { headless: true, executablePath: opts.chromePath || undefined });
     try {
       const page = await browser.newPage({ viewport: { width, height } });
       await page.goto(pathToFileURL(absHtml).href, { waitUntil: "load" });
@@ -262,7 +280,7 @@ export async function exportArtworkTrio(htmlPath, outDir, opts = {}) {
 
     execFileSync(
       "ffmpeg",
-      ["-y", "-v", "error", "-framerate", String(fps), "-i", path.join(framesDir, "f_%05d.png"), "-c:v", "libx264", "-pix_fmt", "yuv420p", timelapsePath],
+      ["-y", "-v", "error", "-framerate", String(fps), "-i", path.join(framesDir, "f_%05d.png"), "-vf", COLOR_VF, ...h264Args({ fps }), ...FASTSTART, timelapsePath],
       { env: ENV_WITH_PATH }
     );
   } finally {
@@ -272,10 +290,27 @@ export async function exportArtworkTrio(htmlPath, outDir, opts = {}) {
   return { stillPath, spotPath, timelapsePath, durationSec, fps };
 }
 
+export const MODE1C_ASPECTS = ["9:16", "4:5", "1:1", "16:9"];
+/** Fewest drawn elements a custom scene should have at the end of a beat. */
+export const MODE1C_MIN_ELEMENTS = 12;
+/**
+ * The Mode 1C caption card, in shares of the frame's short side: the spoken line is 4.6% tall (50 px on
+ * 1080, in line with the other modes' captions), lines are 6.2% apart, and the card is cardBase plus one
+ * lineStep per line. engine/mode1c/scene_api.js sizes the free area for a two-line card.
+ */
+export const MODE1C_CAPTION = { fontShare: 0.046, lineStep: 0.062, cardBase: 0.105, firstLine: 0.122 };
+
+/** The aspect for a Mode 1C page or render: 9:16 when none is given; an unknown one is an error. */
+function mode1cAspect(aspect) {
+  if (aspect === undefined || aspect === null || aspect === "") return "9:16";
+  if (!MODE1C_ASPECTS.includes(aspect)) throw new Error(`Unsupported --aspect '${aspect}'. Use one of: ${MODE1C_ASPECTS.join(", ")}.`);
+  return aspect;
+}
+
 /**
  * Build a self-contained Mode 1C interactive HTML with:
  * - Categorized 2-column 35-style STYLE_KITS swatch sidebar + search
- * - Aspect ratio switcher (9:16, 1:1, 16:9) + 9:16 social safe-zone overlay
+ * - Aspect ratio switcher (9:16, 4:5, 1:1, 16:9) + 9:16 social safe-zone overlay
  * - Data-driven N-beat procedural renderer (supports custom beats.json or 3-beat showcase)
  * - Deterministic ?render=1 / navigator.webdriver headless mode + window.renderAtTime(t, total)
  */
@@ -289,8 +324,20 @@ export function buildMode1CStyleGalleryHtml(outPath, opts = {}) {
     .replace(/\bexport\s+/g, "")
     .replace(/<\/script>/gi, "<\\/script>");
 
-  const defaultStyle = opts.defaultStyle || "pencil-watercolour";
-  const defaultAspect = ["9:16", "1:1", "16:9"].includes(opts.aspect) ? opts.aspect : "9:16";
+  const defaultAspect = mode1cAspect(opts.aspect);
+  // The styles the viewer may switch between (all of them when none are named).
+  const allowedStyles = Array.isArray(opts.styles) && opts.styles.length > 0 ? opts.styles.map(String) : null;
+  // Without an explicit style, a style list opens on its first entry.
+  const defaultStyle = opts.defaultStyle || (allowedStyles && allowedStyles[0]) || "pencil-watercolour";
+  for (const id of [...(allowedStyles || []), defaultStyle]) {
+    if (!STYLE_KITS[id]) throw new Error(`Unknown style '${id}'. Styles: ${Object.keys(STYLE_KITS).join(", ")}.`);
+  }
+  if (allowedStyles && !allowedStyles.includes(defaultStyle)) allowedStyles.unshift(defaultStyle);
+  // A custom scene (scene.js) draws each beat with the toolkit in engine/mode1c/scene_api.js.
+  const sceneSource = opts.scenePath ? fs.readFileSync(path.resolve(opts.scenePath), "utf8") : opts.sceneSource || "";
+  const inlineScene = sceneSource
+    ? `${fs.readFileSync(new URL("./mode1c/scene_api.js", import.meta.url), "utf8")}\n${sceneSource}`.replace(/<\/script>/gi, "<\\/script>")
+    : "";
   const title = opts.title || "ShotFlow Mode 1C — 35-Style Interactive Studio";
 
   const defaultBeats = [
@@ -337,6 +384,9 @@ export function buildMode1CStyleGalleryHtml(outPath, opts = {}) {
       subtitle: String(b.subtitle || b.narration || ""),
       motif: String(b.motif || ["network", "arch", "blade", "wave", "beacon"][i % 5]),
       shotCaptions: Array.isArray(b.shotCaptions) ? b.shotCaptions.map(String) : null,
+      // Caption lines with their times in the video, and every spoken word with its time (set by the render).
+      captions: Array.isArray(b.captions) ? b.captions : null,
+      words: Array.isArray(b.words) ? b.words : [],
       start,
       end
     };
@@ -695,6 +745,7 @@ export function buildMode1CStyleGalleryHtml(outPath, opts = {}) {
       <div class="topbar-title">${esc(title)}</div>
       <div class="topbar-actions">
         <button class="pill-btn" data-aspect="9:16">9:16</button>
+        <button class="pill-btn" data-aspect="4:5">4:5</button>
         <button class="pill-btn" data-aspect="1:1">1:1</button>
         <button class="pill-btn" data-aspect="16:9">16:9</button>
         <button class="pill-btn" id="safeZoneBtn">Safe Zone</button>
@@ -741,26 +792,43 @@ ${inlineStylesCode}
 
   const ASPECTS = {
     "9:16": { w: 720, h: 1280 },
+    "4:5": { w: 720, h: 900 },
     "1:1":  { w: 1080, h: 1080 },
     "16:9": { w: 1280, h: 720 }
   };
 
-  let activeAspect = ASPECTS[URL_PARAMS.get("aspect")] ? URL_PARAMS.get("aspect") : ${JSON.stringify(defaultAspect)};
+  // Headless export can ask for a larger backing store (?scale=1.5 renders 9:16 at 1080x1920).
+  // Everything is still drawn in the logical W x H coordinates above; only the pixel density changes.
+  const RENDER_SCALE = Math.max(1, Math.min(3, parseFloat(URL_PARAMS.get("scale")) || 1));
+
+  let activeAspect = ASPECTS[URL_PARAMS.get("aspect")] ? URL_PARAMS.get("aspect") : ${safeJson(defaultAspect)};
   let W = ASPECTS[activeAspect].w;
   let H = ASPECTS[activeAspect].h;
 
-  const BEATS = ${JSON.stringify(normalizedBeats)};
+  const BEATS = ${safeJson(normalizedBeats)};
   const TOTAL_DUR = ${Number(durationSec.toFixed(3))};
   const MORPH_SEC = 0.45;
+  const ALLOWED_STYLES = ${safeJson(allowedStyles)};
+  let SHOTFLOW_SCENE = null;
+  const TEXT_SWAP_SEC = 0.1; // at a beat change: old text out, then new text in, each over this time
+  const SCENE_PUSH_PER_SEC = 0.01; // a custom scene is scaled up this much per second of its beat ...
+  const SCENE_PUSH_MAX = 0.12; // ... up to this much (content inside s.area stays in the frame)
+
+  // Title of the video, shown as a small heading above every beat ("" when none was given).
+  const VIDEO_TITLE = ${safeJson(opts.title ? String(opts.title) : "")};
 
   const canvas = document.getElementById("stage");
-  const ctx = canvas.getContext("2d");
+  const stageCtx = canvas.getContext("2d");
+  // Drawing goes through \`ctx\`, which points at the stage or, during a beat change, at an offscreen buffer.
+  let ctx = stageCtx;
+  const ghostCanvas = document.createElement("canvas");
+  const ghostCtx = ghostCanvas.getContext("2d");
 
   function applyCanvasSize() {
     W = ASPECTS[activeAspect].w;
     H = ASPECTS[activeAspect].h;
-    canvas.width = W;
-    canvas.height = H;
+    canvas.width = Math.round(W * RENDER_SCALE);
+    canvas.height = Math.round(H * RENDER_SCALE);
     canvas.style.aspectRatio = W + " / " + H;
     document.querySelectorAll("[data-aspect]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.aspect === activeAspect);
@@ -831,7 +899,7 @@ ${inlineStylesCode}
   const requestedStyle = URL_PARAMS.get("style");
   let activeStyleId = STYLE_KITS[requestedStyle]
     ? requestedStyle
-    : (STYLE_KITS[${JSON.stringify(defaultStyle)}] ? ${JSON.stringify(defaultStyle)} : Object.keys(STYLE_KITS)[0]);
+    : (STYLE_KITS[${safeJson(defaultStyle)}] ? ${safeJson(defaultStyle)} : Object.keys(STYLE_KITS)[0]);
 
   function slicePolyline(points, progress) {
     const p = clamp(progress, 0, 1);
@@ -852,7 +920,10 @@ ${inlineStylesCode}
   function drawAdaptiveStroke(kit, pts, color, lw, boil) {
     if (pts.length < 2) return;
     ctx.save();
-    if (typeof kit.sketchLine === "function") {
+    if (typeof kit.pencilSketch === "function") {
+      // A graphite pencil line (pencil-watercolour): the kit's own colour and width, with its hand wobble.
+      kit.pencilSketch(ctx, pts, 1, boil);
+    } else if (typeof kit.sketchLine === "function") {
       ctx.strokeStyle = color;
       ctx.lineWidth = lw;
       for (let i = 0; i < pts.length - 1; i++) {
@@ -906,19 +977,34 @@ ${inlineStylesCode}
     ctx.save();
     ctx.font = font;
     const noLeadPunc = /^[。，！？、.!?,;:：；」』）)]/;
-    const chars = Array.from(text);
+    // Latin words stay whole (break on spaces); CJK characters may break anywhere.
+    const tokens = String(text).match(/[\\u3040-\\u30ff\\u3400-\\u9fff\\uac00-\\ud7af\\uff00-\\uffef\\u3000-\\u303f]|[^\\s\\u3040-\\u30ff\\u3400-\\u9fff\\uac00-\\ud7af\\uff00-\\uffef\\u3000-\\u303f]+|\\s+/g) || [];
     const lines = [];
     let cur = "";
-    for (const ch of chars) {
-      const next = cur + ch;
-      if (ctx.measureText(next).width > maxWidth && cur.length > 0 && !noLeadPunc.test(ch)) {
-        lines.push(cur);
-        cur = ch;
+    const pushLine = () => {
+      const trimmed = cur.trim();
+      if (trimmed) lines.push(trimmed);
+      cur = "";
+    };
+    for (const tok of tokens) {
+      const isSpace = /^\\s+$/.test(tok);
+      const next = cur + tok;
+      if (!isSpace && cur.trim().length > 0 && ctx.measureText(next.trim()).width > maxWidth && !noLeadPunc.test(tok)) {
+        pushLine();
+        // A single token wider than the line is split by character as a last resort.
+        if (ctx.measureText(tok).width > maxWidth) {
+          for (const ch of Array.from(tok)) {
+            if (cur.length > 0 && ctx.measureText(cur + ch).width > maxWidth) pushLine();
+            cur += ch;
+          }
+        } else {
+          cur = tok;
+        }
       } else {
-        cur = next;
+        cur = isSpace && cur.length === 0 ? "" : next;
       }
     }
-    if (cur) lines.push(cur);
+    pushLine();
     ctx.restore();
     return lines;
   }
@@ -1022,12 +1108,13 @@ ${inlineStylesCode}
     }
   }
 
-  function drawBeatFrame(kit, beat, localT, dur, t, boil) {
+  function drawBeatFrame(kit, beat, localT, dur, t, boil, withText = true, textAlpha = 1) {
     const meta = STYLE_META[kit.id] || {};
     const isDark = Boolean(meta.dark);
     const pal = isDark ? PALETTES.dark : PALETTES.light;
     const p = clamp(localT / Math.max(0.2, dur), 0, 1);
 
+    if (withText !== "only") {
     // Layer 1: Background + atmospheric horizon
     if (typeof kit.drawBackground === "function") {
       kit.drawBackground(ctx, W, H);
@@ -1040,6 +1127,21 @@ ${inlineStylesCode}
     const cx = W * 0.5;
     const cy = H * (W < H ? 0.43 : 0.46);
 
+    if (SHOTFLOW_SCENE && typeof SHOTFLOW_SCENE.drawBeat === "function") {
+      // A custom scene draws everything between the background and the caption card.
+      ctx.save();
+      // A slow push-in over the beat keeps a held picture alive (small back-and-forth motion alone reads as a
+      // frozen frame, to a viewer and to the freeze check). A scene turns it off with  camera: false.
+      if (SHOTFLOW_SCENE.camera !== false) {
+        const area = sceneArea(W < H);
+        const push = 1 + Math.min(SCENE_PUSH_MAX, SCENE_PUSH_PER_SEC * Math.max(0, localT));
+        ctx.translate(area.cx, area.cy);
+        ctx.scale(push, push);
+        ctx.translate(-area.cx, -area.cy);
+      }
+      SHOTFLOW_SCENE.drawBeat(ctx, createSceneApi({ kit, beat, index: BEATS.indexOf(beat), local: localT, dur, t, boil, pal, dark: isDark }));
+      ctx.restore();
+    } else {
     const b1 = clamp(p / 0.35, 0, 1);
     drawAdaptiveWash(kit, cx - unit * 0.35, cy - unit * 0.22, unit * 0.45 * b1, unit * 0.32 * b1, pal.primary, 0.14 * b1);
     drawAdaptiveWash(kit, cx + unit * 0.35, cy + unit * 0.24, unit * 0.42 * b1, unit * 0.28 * b1, pal.secondary, 0.14 * b1);
@@ -1070,31 +1172,49 @@ ${inlineStylesCode}
       ctx.fill();
     }
     ctx.restore();
+    }
+    }
 
-    // Layer 3: Typography & Beat Header inside safe zone
-    const b3 = easeOutExpo(clamp((p - 0.08) / 0.35, 0, 1));
-    if (b3 > 0.01) {
+    // Layer 3: Typography inside safe zone. The card fades in over the first half second of the beat
+    // (by time, not by share of the beat), so it is on screen when the narration starts.
+    // After the first beat the card is there from the first frame: at a beat change the picture dissolves
+    // but the text cuts, like subtitles (two texts fading through each other are unreadable).
+    // textAlpha fades only the words that change with the beat (heading and caption line); the card and the
+    // video's title stay, so a beat change does not blink the whole lower third.
+    const b3 = BEATS.indexOf(beat) > 0 ? 1 : easeOutExpo(clamp((localT - 0.12) / 0.38, 0, 1));
+    if (withText && b3 > 0.01) {
       ctx.save();
       ctx.globalAlpha = b3;
       const padX = W * 0.09;
       const topY = H * (W < H ? 0.11 : 0.1);
 
-      // Top style + beat badge
-      ctx.fillStyle = pal.accent;
-      ctx.font = "700 " + Math.round(W * 0.028) + "px -apple-system, BlinkMacSystemFont, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(beat.tag + " · " + kit.label, W * 0.5, topY);
+      // Top heading: the video's title (tool vocabulary such as beat numbers and style names stays out of the picture)
+      if (VIDEO_TITLE) {
+        const kickerFont = "700 " + Math.round(W * 0.034) + "px -apple-system, BlinkMacSystemFont, 'PingFang TC', sans-serif";
+        const kickerLines = wrapLines(VIDEO_TITLE, W - padX * 2, kickerFont).slice(0, 2);
+        ctx.fillStyle = pal.accent;
+        ctx.font = kickerFont;
+        ctx.textAlign = "center";
+        kickerLines.forEach((line, idx) => ctx.fillText(line, W * 0.5, topY + idx * Math.round(W * 0.045)));
+      }
 
       // Bottom narration card
       const titleFont = "700 " + Math.round(Math.min(W, H) * 0.05) + "px 'PingFang TC', 'Noto Sans TC', sans-serif";
-      const subFont = "500 " + Math.round(Math.min(W, H) * 0.032) + "px 'PingFang TC', 'Noto Sans TC', sans-serif";
+      const subFont = "600 " + Math.round(Math.min(W, H) * ${MODE1C_CAPTION.fontShare}) + "px 'PingFang TC', 'Noto Sans TC', sans-serif";
       const maxTextW = W - padX * 2.4;
       const capIdx = Array.isArray(beat.shotCaptions) && beat.shotCaptions.length > 0
         ? Math.min(beat.shotCaptions.length - 1, Math.floor(p * beat.shotCaptions.length))
         : -1;
-      const displaySub = capIdx >= 0 ? beat.shotCaptions[capIdx] : beat.subtitle;
+      // Caption lines timed to the voice when the render supplied them; the line stays until the next one.
+      let timedLine = null;
+      if (Array.isArray(beat.captions) && beat.captions.length > 0) {
+        const now = beat.start + localT;
+        timedLine = beat.captions[0].text;
+        for (const line of beat.captions) if (line.start <= now) timedLine = line.text;
+      }
+      const displaySub = timedLine !== null ? timedLine : capIdx >= 0 ? beat.shotCaptions[capIdx] : beat.subtitle;
       const subLines = wrapLines(displaySub, maxTextW, subFont).slice(0, 3);
-      const cardH = Math.round(Math.min(W, H) * (0.11 + subLines.length * 0.048));
+      const cardH = Math.round(Math.min(W, H) * (${MODE1C_CAPTION.cardBase} + subLines.length * ${MODE1C_CAPTION.lineStep}));
       const cardY = H - cardH - H * (W < H ? 0.14 : 0.09);
 
       ctx.fillStyle = pal.pillBg;
@@ -1108,16 +1228,19 @@ ${inlineStylesCode}
       ctx.fillStyle = pal.ink;
       ctx.font = titleFont;
       ctx.textAlign = "center";
+      ctx.globalAlpha = b3 * textAlpha;
       ctx.fillText(beat.title, W * 0.5, cardY + Math.round(Math.min(W, H) * 0.062));
 
       ctx.font = subFont;
-      ctx.globalAlpha = 0.85 * b3;
+      ctx.globalAlpha = 0.85 * b3 * textAlpha;
       subLines.forEach((line, idx) => {
-        ctx.fillText(line, W * 0.5, cardY + Math.round(Math.min(W, H) * (0.112 + idx * 0.046)));
+        ctx.fillText(line, W * 0.5, cardY + Math.round(Math.min(W, H) * (${MODE1C_CAPTION.firstLine} + idx * ${MODE1C_CAPTION.lineStep})));
       });
       ctx.restore();
     }
   }
+
+  ${inlineScene}
 
   function findBeatAt(t) {
     for (let i = 0; i < BEATS.length; i++) {
@@ -1132,17 +1255,44 @@ ${inlineStylesCode}
     const kit = getStyleKit(activeStyleId);
     const boil = Math.floor(t * 8) % 3;
     const state = findBeatAt(t);
+    ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    drawBeatFrame(kit, state.beat, state.local, state.dur, t, boil);
+    const dissolving = state.index > 0 && state.local < MORPH_SEC;
+    // During a dissolve the new beat's text is drawn last, on top of both pictures.
+    drawBeatFrame(kit, state.beat, state.local, state.dur, t, boil, !dissolving);
 
-    if (state.index > 0 && state.local < MORPH_SEC) {
+    // Beat change: the finished previous beat's picture (without its heading and caption card) is drawn into
+    // an offscreen buffer and dissolved out over the new one, under the new beat's text.
+    if (dissolving) {
       const alpha = 1 - clamp(state.local / MORPH_SEC, 0, 1);
-      if (alpha > 0.02) {
-        ctx.save();
-        ctx.globalAlpha = alpha * 0.35;
+      if (alpha > 0.004) {
+        if (ghostCanvas.width !== canvas.width || ghostCanvas.height !== canvas.height) {
+          ghostCanvas.width = canvas.width;
+          ghostCanvas.height = canvas.height;
+        }
         const prev = BEATS[state.index - 1];
-        drawBeatFrame(kit, prev, prev.end - prev.start, prev.end - prev.start, t, boil);
+        ctx = ghostCtx;
+        try {
+          ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
+          ctx.clearRect(0, 0, W, H);
+          drawBeatFrame(kit, prev, prev.end - prev.start, prev.end - prev.start, t, boil, false);
+        } finally {
+          ctx = stageCtx;
+        }
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(ghostCanvas, 0, 0);
         ctx.restore();
+      }
+      // The text changes quickly and in turn, never both at once: the old line fades out over TEXT_SWAP_SEC,
+      // then the new one fades in over the same time (a one-frame swap of a whole caption reads as a pop).
+      ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
+      if (state.local < TEXT_SWAP_SEC) {
+        const prevBeat = BEATS[state.index - 1];
+        drawBeatFrame(kit, prevBeat, prevBeat.end - prevBeat.start, prevBeat.end - prevBeat.start, t, boil, "only", 1 - state.local / TEXT_SWAP_SEC);
+      } else {
+        drawBeatFrame(kit, state.beat, state.local, state.dur, t, boil, "only", clamp((state.local - TEXT_SWAP_SEC) / TEXT_SWAP_SEC, 0, 1));
       }
     }
     return state;
@@ -1174,7 +1324,7 @@ ${inlineStylesCode}
 
   function renderStyleList(filterText = "") {
     const q = filterText.trim().toLowerCase();
-    const allKits = Object.values(STYLE_KITS);
+    const allKits = Object.values(STYLE_KITS).filter((k) => !ALLOWED_STYLES || ALLOWED_STYLES.includes(k.id));
     const filtered = allKits.filter((k) => {
       if (!q) return true;
       return k.id.toLowerCase().includes(q) || k.label.toLowerCase().includes(q);
@@ -1277,6 +1427,13 @@ ${inlineStylesCode}
   };
   window.STYLE_KITS = STYLE_KITS;
   window.BEATS = BEATS;
+  // For the render's checks: draws the frame at \`t\` and reports what a custom scene put on it.
+  window.sceneAudit = (t) => {
+    if (!SHOTFLOW_SCENE) return null;
+    drawScene(t);
+    const area = sceneArea(W < H);
+    return { elements: sceneStats.elements, texts: sceneStats.texts.slice(), area, width: W, height: H };
+  };
 
   function tick(ts) {
     if (!lastTs) lastTs = ts;
@@ -1311,7 +1468,7 @@ ${inlineStylesCode}
     aspect: defaultAspect,
     beatCount: normalizedBeats.length,
     durationSec: Number(durationSec.toFixed(2)),
-    styleCount: Object.keys(STYLE_KITS).length
+    styleCount: allowedStyles ? allowedStyles.length : Object.keys(STYLE_KITS).length
   };
 }
 
@@ -1337,11 +1494,11 @@ export async function exportMode1CVideo(outDir, opts = {}) {
         { id: "03", title: "本地無頭輸出", subtitle: "透過 Playwright 與 FFmpeg 產出高畫質短影音。", motif: "beacon" }
       ];
 
-  const style = opts.style || "pencil-watercolour";
-  const aspect = ["9:16", "1:1", "16:9"].includes(opts.aspect) ? opts.aspect : "9:16";
+  const style = opts.style || (Array.isArray(opts.styles) && opts.styles[0]) || "pencil-watercolour";
+  const aspect = mode1cAspect(opts.aspect);
   const fps = opts.fps || 24;
   const musicStyle = opts.musicStyle || "lofi";
-  const voice = opts.voice || "zh-TW-HsiaoChenNeural";
+  const voice = opts.voice || undefined; // undefined: chosen per beat from the narration's language
 
   // 1. TTS synthesis + audio-first timing
   const leadIn = 0.2;
@@ -1349,15 +1506,19 @@ export async function exportMode1CVideo(outDir, opts = {}) {
   let cursor = 0;
   const syncedBeats = [];
   const audioTracks = [];
+  const ttsVoices = [];
+  const ttsTiming = []; // per beat: word | sentence | pauses | none
+  const ttsNotices = new Set();
+  const spokenBy = [];
 
   for (let i = 0; i < rawBeats.length; i++) {
     const b = rawBeats[i];
-    const id = String(b.id || `b${String(i + 1).padStart(2, "0")}`);
+    const id = toSafeId(b.id, `b${String(i + 1).padStart(2, "0")}`); // used in audio file names
     const text = String(b.narration || b.subtitle || b.title || "");
     const ttsRes = synthesizeSceneAudio(
       { id, narration: text, durationSec: b.durationSec || 3.2 },
       audioDir,
-      { noTts: Boolean(opts.noTts), voice, pace: opts.pace || 1.0 }
+      { noTts: Boolean(opts.noTts), voice, pace: opts.pace || 1.0, offline: Boolean(opts.offline) }
     );
     const start = Number(cursor.toFixed(3));
     const delayMs = Math.round((cursor + leadIn) * 1000);
@@ -1368,27 +1529,47 @@ export async function exportMode1CVideo(outDir, opts = {}) {
     if (ttsRes.audioPath && fs.existsSync(ttsRes.audioPath)) {
       audioTracks.push({ path: ttsRes.audioPath, delayMs });
     }
+    ttsVoices.push(ttsRes.voiceUsed || ttsRes.engine);
+    ttsTiming.push(ttsRes.audioPath ? ttsRes.cueSource || "estimated" : "none");
+    for (const notice of ttsRes.notices || []) ttsNotices.add(notice);
+    if (ttsRes.audioPath) spokenBy.push({ id: `beat ${b.id || String(i + 1).padStart(2, "0")}`, voice: ttsRes.voiceUsed });
+    // Caption lines and spoken words, in video time: the voice starts leadIn seconds into the beat.
+    const voiceStart = start + leadIn;
+    const spoken = Boolean(ttsRes.audioPath);
+    const captions = buildCaptionChunks(text, spoken ? ttsRes.cues || [] : [], ttsRes.durationSec).map((chunk) => ({
+      text: chunk.text,
+      start: Number((voiceStart + chunk.startSec).toFixed(3)),
+      end: Number((voiceStart + chunk.endSec).toFixed(3)),
+    }));
     syncedBeats.push({
       id,
       tag: b.tag || `BEAT ${String(i + 1).padStart(2, "0")}`,
       title: String(b.title || b.headline || `Beat ${i + 1}`),
       subtitle: text,
       motif: b.motif || ["network", "arch", "blade", "wave", "beacon"][i % 5],
+      shotCaptions: Array.isArray(b.shotCaptions) ? b.shotCaptions : null,
+      captions: Array.isArray(b.shotCaptions) && b.shotCaptions.length > 0 ? null : captions,
+      words: spoken ? (ttsRes.cues || []).map((c) => ({ text: c.text || c.word, startSec: Number((voiceStart + c.startSec).toFixed(3)), endSec: Number((voiceStart + c.endSec).toFixed(3)) })) : [],
       start,
       end
     });
   }
 
   const totalSec = Number(cursor.toFixed(2));
+  // The picture is a whole number of frames; audio is padded to exactly that length so both streams end together.
+  const totalFrames = Math.max(2, Math.ceil(totalSec * fps));
+  const videoSec = totalFrames / fps;
 
   // 2. Build Mode 1C HTML with synced beats
   const htmlPath = path.join(absDir, "index.html");
   buildMode1CStyleGalleryHtml(htmlPath, {
     defaultStyle: style,
     aspect,
-    title: opts.title || "ShotFlow Mode 1C",
+    title: opts.title, // shown above each beat; no title, no heading
     beats: syncedBeats,
-    durationSec: totalSec
+    durationSec: totalSec,
+    scenePath: opts.scenePath,
+    styles: opts.styles
   });
 
   // 3. Mix narration + procedural BGM
@@ -1399,43 +1580,90 @@ export async function exportMode1CVideo(outDir, opts = {}) {
     const delays = audioTracks.map((tr, idx) => `[${idx}:a]adelay=${tr.delayMs}|${tr.delayMs}[a${idx}]`).join("; ");
     const inputs = audioTracks.map((_, idx) => `[a${idx}]`).join("");
     ffArgs.push(
-      "-filter_complex", `${delays}; ${inputs}amix=inputs=${audioTracks.length}:normalize=0,apad=whole_dur=${totalSec}[outa]`,
+      "-filter_complex", `${delays}; ${inputs}amix=inputs=${audioTracks.length}:normalize=0,apad=whole_dur=${videoSec.toFixed(6)}[outa]`,
       "-map", "[outa]", "-ar", "48000", "-ac", "2", narrationMaster
     );
     execFileSync("ffmpeg", ffArgs, { env: ENV_WITH_PATH });
   } else {
-    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", String(totalSec), narrationMaster], { env: ENV_WITH_PATH });
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", videoSec.toFixed(6), narrationMaster], { env: ENV_WITH_PATH });
   }
 
   const bgmPath = path.join(audioDir, "bgm.wav");
-  writeMusicWav(bgmPath, { style: musicStyle, durationSec: totalSec, seed: 42 });
+  // The bed is generated for the picture length (totalSec is rounded to 10 ms and can be shorter).
+  writeMusicWav(bgmPath, { style: musicStyle, durationSec: videoSec, seed: 42 });
+  // Narration + ducked music bed as one track, then measured, fixed-gain loudness like Mode 1B.
+  const mixPath = path.join(audioDir, "mix.wav");
+  mixWithBgm(narrationMaster, bgmPath, mixPath, { volume: 0.22, totalSec: videoSec });
+  const audioFilter = loudnessFilter(measureLoudness(mixPath));
 
   // 4. Playwright headless render piped to FFmpeg
-  const dims = aspect === "1:1" ? { width: 1080, height: 1080 } : aspect === "16:9" ? { width: 1280, height: 720 } : { width: 720, height: 1280 };
+  // Output size: 720p by default for 9:16 and 16:9 (fast drafts); --res 1080 renders the same layout
+  // at 1.5x pixel density. 1:1 is always 1080x1080.
+  const res = String(opts.res || "720");
+  if (!["720", "1080"].includes(res)) throw new Error(`Unsupported --res '${res}'. Use 720 or 1080.`);
+  const base = { "1:1": { width: 1080, height: 1080 }, "16:9": { width: 1280, height: 720 }, "4:5": { width: 720, height: 900 }, "9:16": { width: 720, height: 1280 } }[aspect];
+  const renderScale = res === "1080" && aspect !== "1:1" ? 1.5 : 1;
+  const dims = { width: Math.round(base.width * renderScale), height: Math.round(base.height * renderScale) };
   const coverPath = path.join(outSub, "cover.png");
   const finalMp4 = path.join(outSub, "final.mp4");
   const sheetPath = path.join(outSub, "sheet.jpg");
 
+  const warnings = [];
+  const mixedVoices = mixedVoiceNotice(spokenBy);
+  if (mixedVoices) warnings.push(mixedVoices);
   const { chromium } = await import("playwright-core");
-  const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
+  const browser = await launchChrome(chromium, { headless: true, executablePath: opts.chromePath || undefined });
   let ff = null;
   try {
     const page = await browser.newPage({ viewport: dims });
-    await page.goto(`${pathToFileURL(htmlPath).href}?render=1&style=${encodeURIComponent(style)}&aspect=${encodeURIComponent(aspect)}`, { waitUntil: "load" });
-    await page.evaluate((t) => window.renderAtTime(t), Math.min(2.0, totalSec * 0.25));
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(String(err?.message || err)));
+    await page.goto(`${pathToFileURL(htmlPath).href}?render=1&style=${encodeURIComponent(style)}&aspect=${encodeURIComponent(aspect)}&scale=${renderScale}`, { waitUntil: "load" });
+    const drawingFailed = (reason) => new Error(`The Mode 1C page failed while drawing${opts.scenePath ? ` (check ${opts.scenePath})` : ""}: ${reason}`);
+    if (pageErrors.length > 0) throw drawingFailed(pageErrors[0]); // for example a syntax error in the scene file
+    try {
+      await page.evaluate((t) => window.renderAtTime(t), Math.min(2.0, totalSec * 0.25));
+    } catch (err) {
+      throw drawingFailed(String(err?.message || err).split("\n")[0].replace(/^page\.evaluate: /, ""));
+    }
     await page.screenshot({ path: coverPath, type: "png" });
+    if (pageErrors.length > 0) throw drawingFailed(pageErrors[0]);
 
-    const totalFrames = Math.max(2, Math.ceil(totalSec * fps));
+    // A custom scene is checked at the end of every beat: enough to look at, and all text inside the free area.
+    if (opts.scenePath) {
+      for (const beat of syncedBeats) {
+        const audit = await page.evaluate((t) => window.sceneAudit(t), Math.max(beat.start, beat.end - 0.1));
+        if (!audit) continue;
+        if (audit.elements < MODE1C_MIN_ELEMENTS) {
+          warnings.push(`beat ${beat.id}: the scene draws ${audit.elements} elements; a beat needs at least ${MODE1C_MIN_ELEMENTS} (background, subject with its parts, foreground).`);
+        }
+        // The beat must not open on an empty picture (a title or caption alone until the first reveal).
+        if (beat.end - beat.start >= 2.5) {
+          const opening = await page.evaluate((t) => window.sceneAudit(t), beat.start + 1.0);
+          if (opening && opening.elements < 2) {
+            warnings.push(`beat ${beat.id}: one second in, the picture is still empty (${opening.elements} element${opening.elements === 1 ? "" : "s"}). Bring the background and the main subject in from the start of the beat (s.reveal(0, n)) and keep s.said() for the details the voice names.`);
+          }
+        }
+        const a = audit.area;
+        for (const box of audit.texts.filter((b) => b.shown)) {
+          if (box.x < a.x - 2 || box.x + box.w > a.x + a.w + 2 || box.y < a.y - 2 || box.y + box.h > a.y + a.h + 2) {
+            warnings.push(`beat ${beat.id}: the text "${box.text.slice(0, 24)}" leaves the free area (x ${box.x}..${box.x + box.w}, y ${box.y}..${box.y + box.h}; free area x ${a.x}..${a.x + a.w}, y ${a.y}..${a.y + a.h}).`);
+          }
+        }
+      }
+    }
+    const grab = await createFrameGrabber(page);
+
     ff = spawn("ffmpeg", [
       "-y", "-v", "error",
       "-f", "image2pipe", "-vcodec", "png", "-r", String(fps), "-i", "-",
-      "-i", narrationMaster,
-      "-i", bgmPath,
-      "-filter_complex", "[2:a]volume=0.22[bgm];[1:a][bgm]amix=inputs=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[aout]",
-      "-map", "0:v", "-map", "[aout]",
-      "-c:v", "libx264", "-profile:v", "main", "-pix_fmt", "yuv420p", "-g", String(fps),
+      "-i", mixPath,
+      "-map", "0:v", "-map", "1:a",
+      ...(audioFilter ? ["-af", audioFilter] : []),
+      "-vf", COLOR_VF, ...h264Args({ fps, gopSec: 1 }),
       "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
-      "-movflags", "+faststart", "-shortest", finalMp4
+      "-t", muxDuration(videoSec), ...movieTimescaleArgs(String(fps)),
+      "-movflags", "+faststart", finalMp4
     ], { env: ENV_WITH_PATH, stdio: ["pipe", "inherit", "inherit"] });
     ff.stdin.on("error", () => {});
 
@@ -1460,7 +1688,7 @@ export async function exportMode1CVideo(outDir, opts = {}) {
       }
       const t = (f / fps);
       await page.evaluate((curT) => window.renderAtTime(curT), t);
-      const buf = await page.screenshot({ type: "png" });
+      const buf = await grab();
       if (ff.exitCode !== null || ff.killed || ffClosed) {
         await ffDone;
         break;
@@ -1504,6 +1732,10 @@ export async function exportMode1CVideo(outDir, opts = {}) {
     style,
     aspect,
     totalSec,
-    beatCount: syncedBeats.length
+    beatCount: syncedBeats.length,
+    ttsVoices,
+    ttsTiming,
+    notices: [...ttsNotices],
+    warnings
   };
 }

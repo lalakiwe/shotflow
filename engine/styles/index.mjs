@@ -150,8 +150,93 @@ export const STYLE_KITS = {
       ctx.globalAlpha = 0.34 * p;
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.ellipse(cx, cy, rx * p, ry * p, 0.15, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy, rx * p, ry * p, 0.04, 0, Math.PI * 2);
       ctx.fill();
+      // Pigment gathers where the wet patch ends.
+      ctx.globalAlpha = 0.2 * p;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(1.5, Math.min(rx, ry) * 0.05);
+      ctx.stroke();
+      ctx.restore();
+    },
+    // A filled outline as a watercolour wash: thin pigment over the paper, uneven (darker pools, lighter
+    // blooms), darker where it dried at the edge, and a little off the pencil line. The pattern depends on
+    // the seed and the shape's own box only, so it travels with the shape and does not flicker.
+    washFill(ctx, points, color, alpha = 0.85, seed = 1) {
+      if (points.length < 3) return;
+      const xs = points.map((q) => q[0]);
+      const ys = points.map((q) => q[1]);
+      const x0 = Math.min(...xs), y0 = Math.min(...ys);
+      const w = Math.max(...xs) - x0, h = Math.max(...ys) - y0;
+      const size = Math.max(8, Math.min(w, h));
+      const rng = createRNG(1009 + Math.round(seed * 97) + points.length * 31);
+      // The brush does not follow the outline exactly: long edges get a slow wobble.
+      const edge = [];
+      for (let i = 0; i < points.length; i++) {
+        const [ax, ay] = points[i];
+        const [bx, by] = points[(i + 1) % points.length];
+        const len = Math.hypot(bx - ax, by - ay);
+        const parts = Math.max(1, Math.min(14, Math.round(len / (size * 0.3))));
+        for (let k = 0; k < parts; k++) {
+          const u = k / parts;
+          const push = k === 0 ? 0 : (rng() - 0.5) * size * 0.03;
+          edge.push([ax + (bx - ax) * u - ((by - ay) / (len || 1)) * push, ay + (by - ay) * u + ((bx - ax) / (len || 1)) * push]);
+        }
+      }
+      const trace = () => {
+        ctx.beginPath();
+        ctx.moveTo(edge[0][0], edge[0][1]);
+        for (let i = 1; i < edge.length; i++) {
+          const [px, py] = edge[i];
+          const [nx, ny] = edge[(i + 1) % edge.length];
+          ctx.quadraticCurveTo(px, py, (px + nx) / 2, (py + ny) / 2);
+        }
+        ctx.closePath();
+      };
+      ctx.save();
+      const base = ctx.globalAlpha * alpha;
+      ctx.translate(size * 0.018, size * 0.012);
+      trace();
+      ctx.clip();
+      // The colour with another opacity (the canvas normalises any CSS colour to #rrggbb or rgba()).
+      const tone = (css, a) => {
+        ctx.fillStyle = css;
+        const c = String(ctx.fillStyle);
+        const rgb = c[0] === "#" ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : (c.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3);
+        return "rgba(" + rgb.join(",") + "," + a + ")";
+      };
+      ctx.fillStyle = color;
+      ctx.globalAlpha = base * 0.55;
+      ctx.fillRect(x0 - 2, y0 - 2, w + 4, h + 4);
+      // Soft patches: pigment that settled thicker, and blooms where water pushed it away.
+      ctx.globalAlpha = base;
+      for (let i = 0; i < 10; i++) {
+        const cx = x0 + rng() * w;
+        const cy = y0 + rng() * h;
+        const r = size * (0.35 + rng() * 0.5);
+        const bloom = i % 3 === 2;
+        const stretch = 0.6 + rng() * 0.8;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(rng() * Math.PI);
+        ctx.scale(1, stretch);
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+        g.addColorStop(0, bloom ? "rgba(251,247,239,0.42)" : tone(color, 0.3));
+        g.addColorStop(0.55, bloom ? "rgba(251,247,239,0.2)" : tone(color, 0.16));
+        g.addColorStop(1, bloom ? "rgba(251,247,239,0)" : tone(color, 0));
+        ctx.fillStyle = g;
+        ctx.fillRect(-r, -r, r * 2, r * 2);
+        ctx.restore();
+      }
+      // The wet edge: the wash dries darkest along its outline (the clip keeps the inner half of each line).
+      ctx.strokeStyle = color;
+      ctx.lineJoin = "round";
+      for (const [share, a] of [[0.16, 0.13], [0.1, 0.16], [0.05, 0.22], [0.02, 0.32]]) {
+        ctx.globalAlpha = base * a;
+        ctx.lineWidth = Math.max(2, size * share);
+        trace();
+        ctx.stroke();
+      }
       ctx.restore();
     }
   },

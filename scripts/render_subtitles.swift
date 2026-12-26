@@ -38,7 +38,7 @@ func parseSRT(_ path: String) -> [Cue] {
         let start = parseTime(times[0])
         let end = parseTime(times[1])
         let text = lines[(timeLineIdx + 1)...]
-            .joined(separator: " ")
+            .joined(separator: "\n") // the author's line break is kept (joining with a space put a gap inside Chinese sentences)
             .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty {
@@ -66,9 +66,15 @@ func renderCuePNG(_ cue: Cue, width: Int, height: Int, fontSize: CGFloat, outPat
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = nsCtx
 
-    let font = NSFont(name: "Helvetica Neue", size: fontSize)
+    // Font: SHOTFLOW_SUB_FONT (a font name such as "PingFangTC-Semibold") if set; otherwise PingFang TC for
+    // Chinese, Japanese and Korean text and Helvetica Neue for the rest; the system font if neither is found.
+    let wanted = ProcessInfo.processInfo.environment["SHOTFLOW_SUB_FONT"].flatMap { $0.isEmpty ? nil : $0 }
+    let hasCJK = cue.text.unicodeScalars.contains { (0x3040...0x30FF).contains($0.value) || (0x3400...0x9FFF).contains($0.value) || (0xAC00...0xD7AF).contains($0.value) }
+    let font = wanted.flatMap { NSFont(name: $0, size: fontSize) }
+        ?? NSFont(name: hasCJK ? "PingFangTC-Medium" : "Helvetica Neue", size: fontSize)
         ?? NSFont.systemFont(ofSize: fontSize, weight: .medium)
-    let boldFont = NSFont(name: "Helvetica Neue Bold", size: fontSize)
+    let boldFont = wanted.flatMap { NSFont(name: $0, size: fontSize) }
+        ?? NSFont(name: hasCJK ? "PingFangTC-Semibold" : "Helvetica Neue Bold", size: fontSize)
         ?? NSFont.systemFont(ofSize: fontSize, weight: .bold)
 
     let para = NSMutableParagraphStyle()
@@ -118,7 +124,8 @@ func renderCuePNG(_ cue: Cue, width: Int, height: Int, fontSize: CGFloat, outPat
     let padY: CGFloat = fontSize * 0.45
     let boxW = ceil(bounding.width) + padX * 2
     let boxH = ceil(bounding.height) + padY * 2
-    let bottomMargin = CGFloat(height) * 0.15
+    // Portrait video: platform UI covers roughly the bottom 20%, so the pill sits above it (see engine/layout.mjs safe zones).
+    let bottomMargin = CGFloat(height) * (height > width ? 0.21 : 0.15)
 
     let boxRect = NSRect(
         x: (CGFloat(width) - boxW) / 2.0,
@@ -161,8 +168,11 @@ let srtPath = CommandLine.arguments[1]
 let outDir = CommandLine.arguments[2]
 let width = Int(CommandLine.arguments[3]) ?? 1080
 let height = Int(CommandLine.arguments[4]) ?? 1920
-let defaultFont = max(12.0, round(CGFloat(min(width, height)) * 0.036))
-let fontSize = CommandLine.arguments.count >= 6 ? (Double(CommandLine.arguments[5]).map { CGFloat($0) } ?? defaultFont) : defaultFont
+// Text size: 5% of the frame's short side (54 px on 1080), the same as Mode 1B's bold captions, so it reads on a phone.
+// Override with the fifth argument or SHOTFLOW_SUB_FONT_SIZE (pixels).
+let defaultFont = max(12.0, round(CGFloat(min(width, height)) * 0.05))
+let sizeText = CommandLine.arguments.count >= 6 ? CommandLine.arguments[5] : (ProcessInfo.processInfo.environment["SHOTFLOW_SUB_FONT_SIZE"] ?? "")
+let fontSize = Double(sizeText).flatMap { $0 >= 8 ? CGFloat($0) : nil } ?? defaultFont
 
 let cues = parseSRT(srtPath)
 try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)

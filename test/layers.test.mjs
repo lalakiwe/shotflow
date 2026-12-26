@@ -8,7 +8,8 @@ import {
   buildParallaxHtml,
   CAMERA_PRESETS,
   DEPTH_PRESETS,
-  inpaintHoleDirectional,
+  fillHoleFromSurroundings,
+  measureFillEdge,
   keyWhiteExteriorToRgba,
   verifyLayerBuffers,
 } from "../engine/layers.mjs";
@@ -16,7 +17,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 
-test("inpaintHoleDirectional fills masked region from surrounding pixels", () => {
+test("fillHoleFromSurroundings fills masked region from surrounding pixels", () => {
   const w = 16;
   const h = 16;
   const src = new Uint8ClampedArray(w * h * 4);
@@ -38,7 +39,7 @@ test("inpaintHoleDirectional fills masked region from surrounding pixels", () =>
     }
   }
 
-  const filled = inpaintHoleDirectional(src, hole, w, h, { dilatePx: 1, smoothPasses: 1 });
+  const filled = fillHoleFromSurroundings(src, hole, w, h, { growPx: 1 }).rgba;
   const centerIdx = (7 * w + 7) * 4;
   assert.equal(filled[centerIdx + 3], 255);
   assert.ok(filled[centerIdx] < 80, `Expected red channel near 40, got ${filled[centerIdx]}`);
@@ -47,6 +48,34 @@ test("inpaintHoleDirectional fills masked region from surrounding pixels", () =>
   assert.equal(filled[0], 40);
   assert.equal(filled[1], 120);
   assert.equal(filled[2], 200);
+});
+
+test("FU-8-2 / TR-7-4: measureFillEdge tells a fill that continues the background from a smooth pale one", () => {
+  const w = 200;
+  const h = 160;
+  const src = new Uint8ClampedArray(w * h * 4);
+  const hole = new Uint8Array(w * h);
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i4 = (y * w + x) * 4;
+      const v = 70 + Math.round(rnd() * 60);
+      src[i4] = v; src[i4 + 1] = v; src[i4 + 2] = v; src[i4 + 3] = 255;
+      if (x >= 70 && x < 130 && y >= 40 && y < 120) { src[i4] = 240; src[i4 + 1] = 230; src[i4 + 2] = 210; hole[y * w + x] = 1; }
+    }
+  }
+  const good = fillHoleFromSurroundings(src, hole, w, h, { growPx: 2 });
+  const goodFill = measureFillEdge(good.rgba, good.hole, w, h);
+  assert.ok(goodFill.textureRatio > 0.7 && goodFill.lumaStep < 6 && goodFill.ok, JSON.stringify(goodFill));
+  // The old kind of fill: one smooth pale colour.
+  const smear = new Uint8ClampedArray(src);
+  for (let i = 0; i < w * h; i++) if (good.hole[i]) { smear[i * 4] = 190; smear[i * 4 + 1] = 180; smear[i * 4 + 2] = 165; }
+  const bad = measureFillEdge(smear, good.hole, w, h);
+  assert.ok(bad.textureRatio < 0.3 && bad.lumaStep > 40 && !bad.ok, JSON.stringify(bad));
+  // A flat background has no texture to continue: that is not a fault.
+  const flat = new Uint8ClampedArray(w * h * 4).fill(120);
+  assert.equal(measureFillEdge(flat, good.hole, w, h).ok, true);
 });
 
 test("verifyLayerBuffers validates RGBA alpha and composite-back accuracy", () => {
@@ -142,7 +171,7 @@ test("keyWhiteExteriorToRgba removes connected white border while preserving int
 });
 
 test("CLI --help exposes layers and parallax subcommands", () => {
-  const out = execFileSync("node", ["bin/shotflow.mjs", "--help"], { cwd: ROOT, encoding: "utf8" });
+  const out = execFileSync(process.execPath, [path.join(ROOT, "bin", "shotflow.mjs"), "--help"], { encoding: "utf8" });
   assert.ok(out.includes("shotflow layers"));
   assert.ok(out.includes("--from-spec"));
   assert.ok(out.includes("shotflow parallax"));

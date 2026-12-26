@@ -88,8 +88,13 @@ export function createStarterProject(targetDir, opts = {}) {
   const lang = opts.lang || "en";
   const title = opts.title || "My Product";
   const isZh = lang.toLowerCase().startsWith("zh");
+  // The edge-tts neural voice of the project's language (online); --offline renders use the piper high voice.
   const voice = isZh ? "zh-TW-HsiaoChenNeural" : "en-US-AndrewNeural";
 
+  const existing = ["video.json", "scenes.json"].filter((f) => fs.existsSync(path.join(targetDir, f)));
+  if (existing.length > 0 && !opts.force) {
+    throw new Error(`${targetDir} already contains ${existing.join(" and ")}. Pass --force to overwrite the existing project.`);
+  }
   fs.mkdirSync(path.join(targetDir, "assets"), { recursive: true });
 
   const videoConfig = {
@@ -115,7 +120,7 @@ export function createStarterProject(targetDir, opts = {}) {
       narration: isZh
         ? `歡迎認識 ${title}。我們重新設計了整個工作流程，讓創作更直覺、更快速。`
         : `Meet ${title}. We rebuilt the entire workflow from the ground up so you can ship faster.`,
-      durationSec: 5.5,
+      durationSec: 6.5,
     },
     {
       id: "scene_02",
@@ -123,29 +128,29 @@ export function createStarterProject(targetDir, opts = {}) {
       headline: isZh ? "快速啟動專案" : "Start with a single command",
       windowTitle: "ShotFlow CLI",
       codeLines: [
-        { text: "shotflow init ./launch --format product-launch", triggerWord: "command" },
-        { text: "shotflow render ./launch", triggerWord: "render" },
-        { text: "Output: out/final.mp4 (1920x1080 @ 30fps)", triggerWord: "MP4" },
+        { text: "shotflow init ./launch --format product-launch", triggerWord: isZh ? "指令" : "command" },
+        { text: "shotflow render ./launch", triggerWord: isZh ? "渲染" : "render" },
+        { text: "Output: out/final.mp4 (1920x1080 @ 30fps)", triggerWord: isZh ? "影片" : "MP4" },
       ],
       narration: isZh
         ? "只需要一行指令就能初始化專案、自動渲染畫面，並直接輸出高畫質影片。"
         : "Run a single command to initialize your project, render every frame locally, and export a crisp MP4.",
-      durationSec: 6.5,
+      durationSec: 7.0,
     },
     {
       id: "scene_03",
       layout: "bento",
       headline: isZh ? "核心亮點一次掌握" : "Everything built in",
       cards: [
-        { title: isZh ? "詞級對齊" : "Word-Synced", body: isZh ? "畫面跟著旁白精準進場" : "Visuals animate on exact spoken words", triggerWord: "synced" },
-        { title: isZh ? "全本地執行" : "100% Local", body: isZh ? "免點數、免 API Key" : "Zero cloud video credits required", triggerWord: "local" },
-        { title: isZh ? "自動品管" : "Auto QC", body: isZh ? "黑畫面、音量與溢位自動檢查" : "Checks loudness, freezes and overflow", triggerWord: "quality" },
-        { title: isZh ? "多尺寸輸出" : "Multi-Size", body: "16:9 / 9:16 / 4:5 / 1:1", triggerWord: "platform" },
+        { title: isZh ? "詞級對齊" : "Word-Synced", body: isZh ? "畫面跟著旁白精準進場" : "Visuals animate on exact spoken words", triggerWord: isZh ? "同步" : "synced" },
+        { title: isZh ? "全本地執行" : "100% Local", body: isZh ? "免點數、免 API Key" : "Zero cloud video credits required", triggerWord: isZh ? "本地" : "local" },
+        { title: isZh ? "自動品管" : "Auto QC", body: isZh ? "黑畫面、音量與溢位自動檢查" : "Checks loudness, freezes and overflow", triggerWord: isZh ? "品質" : "quality" },
+        { title: isZh ? "多尺寸輸出" : "Multi-Size", body: "16:9 / 9:16 / 4:5 / 1:1", triggerWord: isZh ? "平台" : "platform" },
       ],
       narration: isZh
         ? "內建詞級音畫同步、全本地零點數渲染、自動品質檢查，並支援各大社群平台尺寸。"
         : "Everything is synced to your voice, runs completely local, verifies quality automatically, and exports for every platform.",
-      durationSec: 7.0,
+      durationSec: 8.5,
     },
     {
       id: "scene_04",

@@ -9,11 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-
-const ENV_WITH_PATH = {
-  ...process.env,
-  PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH || ""}`,
-};
+import { ENV_WITH_PATH } from "../engine/env.mjs";
 
 export function compareStyleImages(refPath, renderPath, outPath = "compare.png") {
   if (!fs.existsSync(refPath)) throw new Error(`Reference image not found: ${refPath}`);
