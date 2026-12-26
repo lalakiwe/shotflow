@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { CLI, POSIX_SKIP, canRender, probe, runCli, tmpDir, writeProject } from "./helpers.mjs";
+import { CLI, IS_WIN, POSIX_SKIP, canRender, probe, runCli, tmpDir, writeProject } from "./helpers.mjs";
 
 const RENDER = canRender() ? {} : { skip: "Chrome/Chromium or playwright-core not available" };
 
@@ -48,7 +48,7 @@ test("RL-5: the final file is written under a temporary name and renamed when co
   }
 });
 
-test("RL-5: an interrupted render removes its temp files and lock and leaves no partial output", RENDER, async () => {
+test("RL-5: an interrupted render removes its temp files and lock and leaves no partial output", { ...RENDER, skip: RENDER.skip || (IS_WIN ? "child.kill('SIGINT') does not trigger POSIX signal handlers on Windows" : false) }, async () => {
   const dir = tmpDir("sigint");
   try {
     // Long enough (20 s of frames) that the interrupt always lands mid-render.

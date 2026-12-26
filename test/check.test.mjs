@@ -70,7 +70,7 @@ test("OB-3: the reference-video report lists cuts, distinct frame times, and onl
     ff(["-f", "lavfi", "-i", "color=c=red:s=320x180:r=30:d=2", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=2", "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=2",
       "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0", "-c:v", "libx264", "-pix_fmt", "yuv420p", video]);
     fs.writeFileSync(path.join(dir, "ref.vtt"), "WEBVTT\n\n00:00.500 --> 00:01.000\nBefore the window\n\n00:03.000 --> 00:03.500\nInside the window\n\n00:05.500 --> 00:05.900\nAfter the window\n");
-    const out = execFileSync(findPythonBin(), [path.join(import.meta.dirname, "..", "scripts", "analyze_ref_video.py"), video, "--start", "0:01", "--end", "0:05", "--max-frames", "8", "--out-dir", path.join(dir, "out")], { encoding: "utf8" });
+    const out = execFileSync(findPythonBin(), [path.join(import.meta.dirname, "..", "scripts", "analyze_ref_video.py"), video, "--start", "0:01", "--end", "0:05", "--max-frames", "8", "--out-dir", path.join(dir, "out")], { encoding: "utf8" }).replace(/\r\n/g, "\n");
     assert.match(out, /## Cuts\n2 scene change\(s\) detected/);
     assert.match(out, /- 00:0[12]\.\d\n- 00:0[34]\.\d\n/);
     assert.match(out, /Inside the window/);

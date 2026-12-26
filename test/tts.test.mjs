@@ -222,7 +222,7 @@ printf 'WEBVTT\\n\\n00:00:00.100 --> 00:00:01.900\\nstand in\\n' > "$subs"
 });
 
 test("UR-2: the skill tells agents to narrate with the edge-tts neural voice, with piper as the local voice; setup installs both", () => {
-  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const root = path.resolve(import.meta.dirname, "..");
   const skill = fs.readFileSync(path.join(root, "SKILL.md"), "utf8");
   assert.match(skill, /## Narration Voice Policy/);
   assert.match(skill, /Narrate with the `edge-tts` neural voice of the narration's language/);

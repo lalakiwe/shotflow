@@ -8,14 +8,15 @@ const IS_WIN = process.platform === "win32";
 /** Lookup order on POSIX matches scripts/setup.sh; on Windows uses semicolon delimiter and venv\Scripts. */
 export function buildToolPath(env = process.env, platform = process.platform) {
   const isWin = platform === "win32";
+  const join = isWin ? path.win32.join : path.posix.join;
   const home = env.HOME || env.USERPROFILE || os.homedir();
-  const venv = env.SHOTFLOW_VENV_DIR || path.join(home, ".shotflow-venv");
+  const venv = env.SHOTFLOW_VENV_DIR || join(home, ".shotflow-venv");
   const current = isWin ? (env.Path || env.PATH || "") : (env.PATH || "");
   if (isWin) {
-    const parts = [path.win32.join(venv, "Scripts"), current].filter(Boolean);
+    const parts = [join(venv, "Scripts"), current].filter(Boolean);
     return parts.join(";");
   }
-  return `/opt/homebrew/bin:/usr/local/bin:${venv}/bin:${current}`;
+  return `/opt/homebrew/bin:/usr/local/bin:${join(venv, "bin")}:${current}`;
 }
 
 export const ENV_WITH_PATH = (() => {
