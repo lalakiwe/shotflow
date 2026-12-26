@@ -493,3 +493,65 @@ test("T5-7-3: 'shotflow layers' splits one image into two real layers by default
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T2-8-3: a held Mode 1C picture keeps moving (slow push-in), so a scene that follows the motion rules passes the freeze check", RENDER, async () => {
+  const { exportMode1CVideo } = await import("../engine/preview.mjs");
+  const { checkVideo } = await import("../engine/check.mjs");
+  const { findChrome } = await import("../engine/env.mjs");
+  const dir = tmpDir("c-freeze");
+  try {
+    // A title card with two small drifting dots: the "at least two things that keep moving" of the scene header.
+    const scene = path.join(dir, "scene.js");
+    fs.writeFileSync(scene, `SHOTFLOW_SCENE = { drawBeat(ctx, s) {
+  s.rect(s.area.x + s.area.w * 0.1, s.area.cy - s.unit * 0.2, s.area.w * 0.8, s.unit * 0.4, { fill: s.pal.primary });
+  s.text("How this video was made", s.area.cx, s.area.cy, { size: s.unit * 0.07 });
+  for (let i = 0; i < 12; i++) { const [dx, dy] = s.drift(i + 1, 3); s.circle(s.area.x + (s.area.w * (i + 0.5)) / 12 + dx, s.area.y + s.area.h * 0.9 + dy, 4, { fill: s.pal.secondary }); }
+} };
+`);
+    const beats = [{ id: "01", title: "", narration: "", durationSec: 6 }, { id: "02", title: "", narration: "", durationSec: 6 }];
+    const res = await exportMode1CVideo(path.join(dir, "out"), { beats, style: "flat-vector", aspect: "16:9", scenePath: scene, noTts: true, fps: 24, chromePath: findChrome() });
+    const report = checkVideo(res.finalMp4, { silentOk: true });
+    assert.ok(!report.actionableIssues.some((i) => i.code === "FREEZE_FRAMES"), JSON.stringify(report.actionableIssues.map((i) => i.code)));
+    // A scene can switch the camera move off.
+    fs.writeFileSync(scene, fs.readFileSync(scene, "utf8").replace("SHOTFLOW_SCENE = {", "SHOTFLOW_SCENE = { camera: false,"));
+    const still = await exportMode1CVideo(path.join(dir, "still"), { beats, style: "flat-vector", aspect: "16:9", scenePath: scene, noTts: true, fps: 24, chromePath: findChrome() });
+    assert.ok(checkVideo(still.finalMp4, { silentOk: true }).actionableIssues.some((i) => i.code === "FREEZE_FRAMES"), "without the move the same scene is flagged, as before");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("T2-8-4: in a custom scene the pencil-watercolour style draws graphite pencil lines, not the ink line of the other styles", RENDER, async () => {
+  const { buildMode1CStyleGalleryHtml } = await import("../engine/preview.mjs");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { chromium } = await import("playwright-core");
+  const dir = tmpDir("c-pencil");
+  try {
+    const scene = path.join(dir, "scene.js");
+    fs.writeFileSync(scene, `SHOTFLOW_SCENE = { camera: false, drawBeat(ctx, s) { s.stroke([[s.area.x + 40, s.area.cy], [s.area.x + s.area.w - 40, s.area.cy]], { width: 3 }); } };\n`);
+    const html = path.join(dir, "index.html");
+    buildMode1CStyleGalleryHtml(html, { styles: ["pencil-watercolour", "ink-line-wash"], aspect: "16:9", scenePath: scene, beats: [{ id: "01", title: "", narration: "", durationSec: 3 }] });
+    const browser = await chromium.launch({ headless: true, executablePath: findChrome(), timeout: 30000 });
+    try {
+      const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+      await page.goto(`file://${html}?render=1`, { waitUntil: "load" });
+      const darkest = async (style) => page.evaluate((id) => {
+        window.setStyleKit(id);
+        window.renderAtTime(2.5);
+        const c = document.querySelector("canvas");
+        const g = c.getContext("2d");
+        const y = Math.round(c.height * 0.5), band = g.getImageData(Math.round(c.width * 0.3), y - 60, Math.round(c.width * 0.4), 120).data;
+        let min = 255;
+        for (let i = 0; i < band.length; i += 4) min = Math.min(min, (band[i] + band[i + 1] + band[i + 2]) / 3);
+        return Math.round(min);
+      }, style);
+      const pencil = await darkest("pencil-watercolour");
+      const ink = await darkest("ink-line-wash");
+      assert.ok(pencil >= ink + 25, `the pencil line is lighter (graphite) than the ink line: pencil ${pencil}, ink ${ink}`);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

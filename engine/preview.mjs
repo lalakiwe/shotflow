@@ -787,6 +787,8 @@ ${inlineStylesCode}
   const MORPH_SEC = 0.45;
   const ALLOWED_STYLES = ${safeJson(allowedStyles)};
   let SHOTFLOW_SCENE = null;
+  const SCENE_PUSH_PER_SEC = 0.01; // a custom scene is scaled up this much per second of its beat ...
+  const SCENE_PUSH_MAX = 0.12; // ... up to this much (content inside s.area stays in the frame)
 
   // Title of the video, shown as a small heading above every beat ("" when none was given).
   const VIDEO_TITLE = ${safeJson(opts.title ? String(opts.title) : "")};
@@ -894,7 +896,10 @@ ${inlineStylesCode}
   function drawAdaptiveStroke(kit, pts, color, lw, boil) {
     if (pts.length < 2) return;
     ctx.save();
-    if (typeof kit.sketchLine === "function") {
+    if (typeof kit.pencilSketch === "function") {
+      // A graphite pencil line (pencil-watercolour): the kit's own colour and width, with its hand wobble.
+      kit.pencilSketch(ctx, pts, 1, boil);
+    } else if (typeof kit.sketchLine === "function") {
       ctx.strokeStyle = color;
       ctx.lineWidth = lw;
       for (let i = 0; i < pts.length - 1; i++) {
@@ -1100,6 +1105,15 @@ ${inlineStylesCode}
     if (SHOTFLOW_SCENE && typeof SHOTFLOW_SCENE.drawBeat === "function") {
       // A custom scene draws everything between the background and the caption card.
       ctx.save();
+      // A slow push-in over the beat keeps a held picture alive (small back-and-forth motion alone reads as a
+      // frozen frame, to a viewer and to the freeze check). A scene turns it off with  camera: false.
+      if (SHOTFLOW_SCENE.camera !== false) {
+        const area = sceneArea(W < H);
+        const push = 1 + Math.min(SCENE_PUSH_MAX, SCENE_PUSH_PER_SEC * Math.max(0, localT));
+        ctx.translate(area.cx, area.cy);
+        ctx.scale(push, push);
+        ctx.translate(-area.cx, -area.cy);
+      }
       SHOTFLOW_SCENE.drawBeat(ctx, createSceneApi({ kit, beat, index: BEATS.indexOf(beat), local: localT, dur, t, boil, pal, dark: isDark }));
       ctx.restore();
     } else {

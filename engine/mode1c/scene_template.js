@@ -11,8 +11,12 @@
 //   s.pal             colours of the active style: pal.ink, pal.primary, pal.secondary, pal.accent
 //
 //   s.reveal(i, n)    0..1 progress of element i of n: elements arrive one after another (eased)
-//   s.said("word")    0..1 progress that starts when the narration says that word
+//   s.said("word")    0..1 progress that starts when the narration says that word (a Chinese word works too)
 //   s.drift(seed, a)  [dx, dy] slow endless motion for steam, leaves, dust (secondary motion)
+//
+// The player slowly pushes in on your picture during each beat (about 1% per second), so a held picture
+// does not read as a frozen frame; small back-and-forth motion alone does not prevent that. Keep content
+// inside s.area. To turn the push-in off, add  camera: false  next to drawBeat.
 //
 //   s.stroke(points, { color, width, progress })            a line in the style's own stroke
 //   s.shape(points, { fill, stroke, progress })             an outline drawn in pencil, then washed with colour
