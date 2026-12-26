@@ -499,6 +499,42 @@ test("T5-7-3: 'shotflow layers' splits one image into two real layers by default
   }
 });
 
+test("FU-8-2 / T5-7-4 / TR-7-4: behind a cut-out subject the background continues the picture next to it, not a pale smear, and verify.json measures it", RENDER, async () => {
+  const { execFileSync } = await import("node:child_process");
+  const dir = tmpDir("layers-fill");
+  try {
+    // A grainy dark background with a pale subject. The subject's glow reaches 8 px past its mask, as the soft
+    // rim of a painted character does.
+    const W = 1080, H = 1920;
+    const plate = path.join(dir, "plate.png");
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `color=c=0x4a5562:s=${W}x${H}`, "-vf", "noise=alls=45:all_seed=7,drawbox=x=332:y=752:w=416:h=616:color=0xf2e6d0:t=fill", "-frames:v", "1", plate]);
+    fs.mkdirSync(path.join(dir, "masks"));
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `color=c=black:s=${W}x${H}`, "-vf", "drawbox=x=340:y=760:w=400:h=600:color=white:t=fill", "-frames:v", "1", path.join(dir, "masks", "plate_mask.png")]);
+    const out = path.join(dir, "out");
+    const res = runCli(["layers", plate, "--out", out, "--mask-dir", path.join(dir, "masks")]);
+    assert.equal(res.status, 0, res.stderr);
+    const bgRel = JSON.parse(fs.readFileSync(path.join(out, "layers.json"), "utf8")).scenes[0].layers.find((l) => l.role === "background").src;
+    const gray = execFileSync("ffmpeg", ["-v", "error", "-i", path.join(out, bgRel), "-f", "rawvideo", "-pix_fmt", "gray", "-"], { maxBuffer: 1 << 26 });
+    assert.equal(gray.length, W * H);
+    // Columns just outside the subject's left edge, and columns just inside it (what a camera move uncovers).
+    const stats = (x0, x1) => {
+      let sum = 0, steps = 0, n = 0;
+      for (let y = 820; y < 1300; y++) for (let x = x0; x < x1; x++) { const v = gray[y * W + x]; sum += v; steps += Math.abs(gray[y * W + x + 1] - v); n++; }
+      return { mean: sum / n, texture: steps / n };
+    };
+    const outside = stats(270, 310);
+    const inside = stats(345, 375);
+    assert.ok(outside.texture > 4, `the test picture has grain (${outside.texture.toFixed(1)})`);
+    assert.ok(inside.texture > outside.texture * 0.6, `the fill keeps the grain of the background: ${inside.texture.toFixed(1)} inside against ${outside.texture.toFixed(1)} outside`);
+    assert.ok(Math.abs(inside.mean - outside.mean) < 8, `the fill has the background's brightness, not the subject's glow: ${inside.mean.toFixed(0)} inside against ${outside.mean.toFixed(0)} outside`);
+    const report = JSON.parse(fs.readFileSync(path.join(out, "verify.json"), "utf8"))[0];
+    assert.ok(report.fill && report.fill.textureRatio > 0.6 && report.fill.lumaStep < 8, `verify.json reports the fill: ${JSON.stringify(report.fill)}`);
+    assert.equal(report.passed, true, JSON.stringify(report.warnings));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("T2-8-3: a held Mode 1C picture keeps moving (slow push-in), so a scene that follows the motion rules passes the freeze check", RENDER, async () => {
   const { exportMode1CVideo } = await import("../engine/preview.mjs");
   const { checkVideo } = await import("../engine/check.mjs");

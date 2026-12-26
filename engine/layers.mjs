@@ -46,116 +46,183 @@ export function dilateMask(mask, width, height, radius = 2) {
 }
 
 /**
- * Structure-preserving multi-directional background inpainting inside `holeMask` (0/1).
- * Generalized from ShotFlow's directional horizontal+vertical interpolation + interior softening.
+ * Fills the hole a cut-out subject leaves in its background with the picture next to the hole: every hole
+ * pixel takes the pixel mirrored across the nearest point of the hole's edge. Texture and colour therefore
+ * continue across the edge (a camera move shows only the first few dozen pixels inside the edge).
+ * The hole is grown first so the subject's soft rim and glow are not what gets copied.
+ * Returns { rgba, hole, edgeDist } (hole = the grown mask, 0/1; edgeDist = pixels from the hole's edge, 0 outside).
+ * Self-contained: prepareLayersProject runs it inside the page from its source text.
  */
-export function inpaintHoleDirectional(srcRgba, rawHoleMask, width, height, { vWeight = 0.28, dilatePx = 2, smoothPasses = 2 } = {}) {
-  const hole = dilateMask(rawHoleMask, width, height, dilatePx);
-  const out = new Uint8ClampedArray(srcRgba);
-  const total = width * height;
-  const hFill = new Float32Array(total * 3);
-
-  // Pass 1: Horizontal left/right nearest-boundary interpolation
-  const leftIdx = new Int32Array(width);
-  const rightIdx = new Int32Array(width);
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    let lastL = -1;
-    for (let x = 0; x < width; x++) {
-      if (!hole[row + x]) lastL = x;
-      leftIdx[x] = lastL;
+export function fillHoleFromSurroundings(src, rawHole, w, h, { growPx, bandPx } = {}) {
+  const total = w * h;
+  const grow = Math.max(0, Math.round(growPx ?? Math.min(w, h) * 0.012));
+  // Grow the hole by a square of `grow` pixels (two sliding-window passes).
+  const rowPass = new Uint8Array(total);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let count = 0;
+    for (let x = 0; x < Math.min(w, grow); x++) count += rawHole[row + x];
+    for (let x = 0; x < w; x++) {
+      if (x + grow < w) count += rawHole[row + x + grow];
+      if (x - grow - 1 >= 0) count -= rawHole[row + x - grow - 1];
+      rowPass[row + x] = count > 0 ? 1 : 0;
     }
-    let lastR = -1;
-    for (let x = width - 1; x >= 0; x--) {
-      if (!hole[row + x]) lastR = x;
-      rightIdx[x] = lastR;
-    }
-    for (let x = 0; x < width; x++) {
-      const idx = row + x;
-      const p3 = idx * 3;
-      if (!hole[idx]) {
-        const i4 = idx * 4;
-        hFill[p3] = srcRgba[i4];
-        hFill[p3 + 1] = srcRgba[i4 + 1];
-        hFill[p3 + 2] = srcRgba[i4 + 2];
-        continue;
-      }
-      const lx = leftIdx[x];
-      const rx = rightIdx[x];
-      if (lx >= 0 && rx >= 0) {
-        const t = (x - lx) / Math.max(1, rx - lx);
-        const l4 = (row + lx) * 4;
-        const r4 = (row + rx) * 4;
-        hFill[p3] = srcRgba[l4] * (1 - t) + srcRgba[r4] * t;
-        hFill[p3 + 1] = srcRgba[l4 + 1] * (1 - t) + srcRgba[r4 + 1] * t;
-        hFill[p3 + 2] = srcRgba[l4 + 2] * (1 - t) + srcRgba[r4 + 2] * t;
-      } else if (lx >= 0) {
-        const l4 = (row + lx) * 4;
-        hFill[p3] = srcRgba[l4];
-        hFill[p3 + 1] = srcRgba[l4 + 1];
-        hFill[p3 + 2] = srcRgba[l4 + 2];
-      } else if (rx >= 0) {
-        const r4 = (row + rx) * 4;
-        hFill[p3] = srcRgba[r4];
-        hFill[p3 + 1] = srcRgba[r4 + 1];
-        hFill[p3 + 2] = srcRgba[r4 + 2];
-      }
+  }
+  const hole = new Uint8Array(total);
+  for (let x = 0; x < w; x++) {
+    let count = 0;
+    for (let y = 0; y < Math.min(h, grow); y++) count += rowPass[y * w + x];
+    for (let y = 0; y < h; y++) {
+      if (y + grow < h) count += rowPass[(y + grow) * w + x];
+      if (y - grow - 1 >= 0) count -= rowPass[(y - grow - 1) * w + x];
+      hole[y * w + x] = count > 0 ? 1 : 0;
     }
   }
 
-  // Pass 2: Vertical top/bottom interpolation blended with horizontal pass
-  const hw = 1 - vWeight;
-  for (let x = 0; x < width; x++) {
-    let lastT = -1;
-    for (let y = 0; y < height; y++) {
-      const idx = y * width + x;
-      if (!hole[idx]) {
-        lastT = y;
-        continue;
+  // Offset from every hole pixel to its nearest pixel outside the hole (two-pass vector distance transform).
+  const FAR = 20000;
+  const ox = new Int16Array(total);
+  const oy = new Int16Array(total);
+  for (let i = 0; i < total; i++) if (hole[i]) { ox[i] = FAR; oy[i] = FAR; }
+  const take = (i, x, y, nx, ny) => {
+    if (nx < 0 || ny < 0 || nx >= w || ny >= h) return;
+    const n = ny * w + nx;
+    if (ox[n] === FAR) return;
+    const cx = ox[n] + (nx - x);
+    const cy = oy[n] + (ny - y);
+    if (ox[i] === FAR || cx * cx + cy * cy < ox[i] * ox[i] + oy[i] * oy[i]) { ox[i] = cx; oy[i] = cy; }
+  };
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!hole[i]) continue;
+      take(i, x, y, x - 1, y); take(i, x, y, x, y - 1); take(i, x, y, x - 1, y - 1); take(i, x, y, x + 1, y - 1);
+    }
+    for (let x = w - 1; x >= 0; x--) { const i = y * w + x; if (hole[i]) take(i, x, y, x + 1, y); }
+  }
+  for (let y = h - 1; y >= 0; y--) {
+    for (let x = w - 1; x >= 0; x--) {
+      const i = y * w + x;
+      if (!hole[i]) continue;
+      take(i, x, y, x + 1, y); take(i, x, y, x, y + 1); take(i, x, y, x + 1, y + 1); take(i, x, y, x - 1, y + 1);
+    }
+    for (let x = 0; x < w; x++) { const i = y * w + x; if (hole[i]) take(i, x, y, x - 1, y); }
+  }
+
+  const out = new Uint8ClampedArray(src);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!hole[i] || ox[i] === FAR) continue;
+      const bx = x + ox[i];
+      const by = y + oy[i];
+      // Mirror across the edge point; where the mirror lands outside the picture or in the hole, come closer.
+      let s = by * w + bx;
+      for (const k of [1, 0.5, 0.25]) {
+        const mx = Math.round(bx + ox[i] * k);
+        const my = Math.round(by + oy[i] * k);
+        if (mx < 0 || my < 0 || mx >= w || my >= h || hole[my * w + mx]) continue;
+        s = my * w + mx;
+        break;
       }
-      const i4 = idx * 4;
-      const p3 = idx * 3;
-      if (lastT >= 0) {
-        const t4 = (lastT * width + x) * 4;
-        out[i4] = Math.round(hFill[p3] * hw + srcRgba[t4] * vWeight);
-        out[i4 + 1] = Math.round(hFill[p3 + 1] * hw + srcRgba[t4 + 1] * vWeight);
-        out[i4 + 2] = Math.round(hFill[p3 + 2] * hw + srcRgba[t4 + 2] * vWeight);
-      } else {
-        out[i4] = Math.round(hFill[p3]);
-        out[i4 + 1] = Math.round(hFill[p3 + 1]);
-        out[i4 + 2] = Math.round(hFill[p3 + 2]);
-      }
-      out[i4 + 3] = 255;
+      out[i * 4] = src[s * 4];
+      out[i * 4 + 1] = src[s * 4 + 1];
+      out[i * 4 + 2] = src[s * 4 + 2];
+      out[i * 4 + 3] = 255;
     }
   }
 
-  // Pass 3: Soft interior 3x3 box smoothing to prevent directional streaking
-  let cur = new Uint8ClampedArray(out);
-  for (let pass = 0; pass < smoothPasses; pass++) {
-    const next = new Uint8ClampedArray(cur);
-    for (let y = 1; y < height - 1; y++) {
-      for (let x = 1; x < width - 1; x++) {
-        const idx = y * width + x;
-        if (!hole[idx]) continue;
-        let r = 0, g = 0, b = 0;
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            const n4 = ((y + dy) * width + (x + dx)) * 4;
-            r += cur[n4];
-            g += cur[n4 + 1];
-            b += cur[n4 + 2];
-          }
+  // Far from the edge the mirrored picture is a patchwork of what surrounds the hole. No camera move reaches
+  // that far, but keep it calm: fade to a wide blur of the fill from `band` to twice `band` inside the edge.
+  const band = Math.max(8, Math.round(bandPx ?? Math.min(w, h) * 0.06));
+  const radius = Math.max(2, Math.round(band * 0.5));
+  let soft = new Float32Array(total * 3);
+  for (let i = 0; i < total; i++) { soft[i * 3] = out[i * 4]; soft[i * 3 + 1] = out[i * 4 + 1]; soft[i * 3 + 2] = out[i * 4 + 2]; }
+  const boxBlur = (from, horizontal) => {
+    const to = new Float32Array(from.length);
+    const lines = horizontal ? h : w;
+    const len = horizontal ? w : h;
+    for (let line = 0; line < lines; line++) {
+      const at = (k) => (horizontal ? line * w + k : k * w + line) * 3;
+      for (let ch = 0; ch < 3; ch++) {
+        let sum = 0;
+        let n = 0;
+        for (let k = 0; k <= Math.min(len - 1, radius); k++) { sum += from[at(k) + ch]; n++; }
+        for (let k = 0; k < len; k++) {
+          to[at(k) + ch] = sum / n;
+          if (k + radius + 1 < len) { sum += from[at(k + radius + 1) + ch]; n++; }
+          if (k - radius >= 0) { sum -= from[at(k - radius) + ch]; n--; }
         }
-        const i4 = idx * 4;
-        next[i4] = Math.round(r / 9);
-        next[i4 + 1] = Math.round(g / 9);
-        next[i4 + 2] = Math.round(b / 9);
       }
     }
-    cur = next;
+    return to;
+  };
+  for (let pass = 0; pass < 2; pass++) soft = boxBlur(boxBlur(soft, true), false);
+  for (let i = 0; i < total; i++) {
+    if (!hole[i] || ox[i] === FAR) continue;
+    const dist = Math.hypot(ox[i], oy[i]);
+    const t = Math.max(0, Math.min(1, (dist - band) / band));
+    const deep = t * t * (3 - 2 * t);
+    if (deep <= 0) continue;
+    for (let ch = 0; ch < 3; ch++) out[i * 4 + ch] = Math.round(out[i * 4 + ch] * (1 - deep) + soft[i * 3 + ch] * deep);
   }
+  const edgeDist = new Uint16Array(total);
+  for (let i = 0; i < total; i++) if (hole[i] && ox[i] !== FAR) edgeDist[i] = Math.max(1, Math.round(Math.hypot(ox[i], oy[i])));
+  return { rgba: out, hole, edgeDist };
+}
 
-  return cur;
+/**
+ * Compares the filled background just inside the hole's edge with the picture just outside it: the part a
+ * camera move uncovers. `lumaStep` is the brightness difference (0-255), `textureRatio` the fine detail inside
+ * against outside (1 = the same grain, 0 = a smooth smear). `ok` is false when a move would show a halo.
+ * Self-contained, like fillHoleFromSurroundings.
+ */
+export function measureFillEdge(plate, hole, w, h, { ringPx } = {}) {
+  const total = w * h;
+  const ring = Math.max(3, Math.round(ringPx ?? Math.min(w, h) * 0.025));
+  // 1 = hole pixel within `ring` of the edge, 2 = outside pixel within `ring` of the hole.
+  const zone = new Uint8Array(total);
+  const near = (wanted, i) => {
+    const x = i % w;
+    const y = (i - x) / w;
+    for (let dy = -ring; dy <= ring; dy += ring) {
+      for (let dx = -ring; dx <= ring; dx += ring) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx >= 0 && ny >= 0 && nx < w && ny < h && hole[ny * w + nx] === wanted) return true;
+      }
+    }
+    return false;
+  };
+  for (let i = 0; i < total; i++) zone[i] = hole[i] ? (near(0, i) ? 1 : 0) : near(1, i) ? 2 : 0;
+  const luma = (i) => plate[i * 4] * 0.299 + plate[i * 4 + 1] * 0.587 + plate[i * 4 + 2] * 0.114;
+  const sum = [0, 0, 0];
+  const count = [0, 0, 0];
+  const steps = [0, 0, 0];
+  const pairs = [0, 0, 0];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      const z = zone[i];
+      if (!z) continue;
+      const v = luma(i);
+      sum[z] += v;
+      count[z]++;
+      if (x + 1 < w && zone[i + 1] === z) { steps[z] += Math.abs(luma(i + 1) - v); pairs[z]++; }
+    }
+  }
+  if (!count[1] || !count[2]) return { ringPx: ring, lumaStep: 0, textureRatio: 1, ok: true };
+  const lumaStep = Math.abs(sum[1] / count[1] - sum[2] / count[2]);
+  const outsideTexture = pairs[2] ? steps[2] / pairs[2] : 0;
+  const insideTexture = pairs[1] ? steps[1] / pairs[1] : 0;
+  // A flat background (a studio backdrop) has no grain to continue.
+  const textureRatio = outsideTexture < 1 ? 1 : Math.min(2, insideTexture / outsideTexture);
+  return {
+    ringPx: ring,
+    lumaStep: Number(lumaStep.toFixed(1)),
+    textureRatio: Number(textureRatio.toFixed(2)),
+    ok: lumaStep <= 16 && textureRatio >= 0.5,
+  };
 }
 
 /**
@@ -694,6 +761,7 @@ export async function prepareLayersProject(inputPath, outDir, options = {}) {
   const executablePath = options.chromePath || findChrome();
   const browser = await launchChrome(chromium, { headless: true, ...(executablePath ? { executablePath } : {}) });
   const page = await browser.newPage();
+  await page.addScriptTag({ content: `window.shotflowFillHole = ${fillHoleFromSurroundings.toString()};\nwindow.shotflowMeasureFill = ${measureFillEdge.toString()};` });
 
   const scenes = [];
   const verifyReports = [];
@@ -709,7 +777,7 @@ export async function prepareLayersProject(inputPath, outDir, options = {}) {
       const maskB64 = seg?.mask && fs.existsSync(seg.mask) ? fs.readFileSync(seg.mask).toString("base64") : "";
 
       const layerCount = Math.max(2, Math.min(6, Number(options.layers || 2)));
-      const processed = await page.evaluate(async ({ imgDataUrl, maskDataUrl, w, h, vWeight, dilatePx, layerCount }) => {
+      const processed = await page.evaluate(async ({ imgDataUrl, maskDataUrl, w, h, growPx, layerCount }) => {
         async function loadImg(url) {
           const im = new Image();
           im.src = url;
@@ -750,94 +818,15 @@ export async function prepareLayersProject(inputPath, outDir, options = {}) {
           rawHole[idx] = a > 0.1 ? 1 : 0;
         }
 
-        // Dilate hole mask & compute directional inpainted background plate
-        const hole = new Uint8Array(total);
-        for (let y = 0; y < h; y++) {
-          for (let x = 0; x < w; x++) {
-            if (!rawHole[y * w + x]) continue;
-            for (let dy = -dilatePx; dy <= dilatePx; dy++) {
-              const yy = y + dy;
-              if (yy < 0 || yy >= h) continue;
-              for (let dx = -dilatePx; dx <= dilatePx; dx++) {
-                const xx = x + dx;
-                if (xx >= 0 && xx < w) hole[yy * w + xx] = 1;
-              }
-            }
-          }
-        }
-
-        const bgImg = new ImageData(new Uint8ClampedArray(srcData), w, h);
+        // The background plate: the hole the subject leaves is filled with the picture next to it.
+        const filled = window.shotflowFillHole(srcData, rawHole, w, h, growPx === null ? {} : { growPx });
+        const hole = filled.hole;
+        const bgImg = new ImageData(filled.rgba, w, h);
         const bd = bgImg.data;
-        const hFill = new Float32Array(total * 3);
-        const leftIdx = new Int32Array(w);
-        const rightIdx = new Int32Array(w);
-        for (let y = 0; y < h; y++) {
-          const row = y * w;
-          let lastL = -1;
-          for (let x = 0; x < w; x++) { if (!hole[row + x]) lastL = x; leftIdx[x] = lastL; }
-          let lastR = -1;
-          for (let x = w - 1; x >= 0; x--) { if (!hole[row + x]) lastR = x; rightIdx[x] = lastR; }
-          for (let x = 0; x < w; x++) {
-            const idx = row + x, p3 = idx * 3;
-            if (!hole[idx]) {
-              const i4 = idx * 4;
-              hFill[p3] = srcData[i4]; hFill[p3 + 1] = srcData[i4 + 1]; hFill[p3 + 2] = srcData[i4 + 2];
-            } else {
-              const lx = leftIdx[x], rx = rightIdx[x];
-              if (lx >= 0 && rx >= 0) {
-                const t = (x - lx) / Math.max(1, rx - lx);
-                const l4 = (row + lx) * 4, r4 = (row + rx) * 4;
-                hFill[p3] = srcData[l4] * (1 - t) + srcData[r4] * t;
-                hFill[p3 + 1] = srcData[l4 + 1] * (1 - t) + srcData[r4 + 1] * t;
-                hFill[p3 + 2] = srcData[l4 + 2] * (1 - t) + srcData[r4 + 2] * t;
-              } else if (lx >= 0) {
-                const l4 = (row + lx) * 4;
-                hFill[p3] = srcData[l4]; hFill[p3 + 1] = srcData[l4 + 1]; hFill[p3 + 2] = srcData[l4 + 2];
-              } else if (rx >= 0) {
-                const r4 = (row + rx) * 4;
-                hFill[p3] = srcData[r4]; hFill[p3 + 1] = srcData[r4 + 1]; hFill[p3 + 2] = srcData[r4 + 2];
-              }
-            }
-          }
-        }
-        const hw = 1 - vWeight;
-        for (let x = 0; x < w; x++) {
-          let lastT = -1;
-          for (let y = 0; y < h; y++) {
-            const idx = y * w + x;
-            if (!hole[idx]) { lastT = y; continue; }
-            const i4 = idx * 4, p3 = idx * 3;
-            if (lastT >= 0) {
-              const t4 = (lastT * w + x) * 4;
-              bd[i4] = Math.round(hFill[p3] * hw + srcData[t4] * vWeight);
-              bd[i4 + 1] = Math.round(hFill[p3 + 1] * hw + srcData[t4 + 1] * vWeight);
-              bd[i4 + 2] = Math.round(hFill[p3 + 2] * hw + srcData[t4 + 2] * vWeight);
-            } else {
-              bd[i4] = Math.round(hFill[p3]); bd[i4 + 1] = Math.round(hFill[p3 + 1]); bd[i4 + 2] = Math.round(hFill[p3 + 2]);
-            }
-            bd[i4 + 3] = 255;
-          }
-        }
-
+        const fillEdge = window.shotflowMeasureFill(bd, hole, w, h);
         const bgC = document.createElement("canvas");
         bgC.width = w; bgC.height = h;
         const bgCtx = bgC.getContext("2d");
-        bgCtx.putImageData(bgImg, 0, 0);
-
-        const blurC = document.createElement("canvas");
-        blurC.width = w; blurC.height = h;
-        const blurCtx = blurC.getContext("2d");
-        blurCtx.filter = "blur(14px)";
-        blurCtx.drawImage(bgC, 0, 0);
-        const bData = blurCtx.getImageData(0, 0, w, h).data;
-        for (let idx = 0; idx < total; idx++) {
-          if (hole[idx]) {
-            const i4 = idx * 4;
-            bd[i4] = Math.round(bd[i4] * 0.2 + bData[i4] * 0.8);
-            bd[i4 + 1] = Math.round(bd[i4 + 1] * 0.2 + bData[i4 + 1] * 0.8);
-            bd[i4 + 2] = Math.round(bd[i4 + 2] * 0.2 + bData[i4 + 2] * 0.8);
-          }
-        }
         bgCtx.putImageData(bgImg, 0, 0);
 
         function smoothstep(edge0, edge1, x) {
@@ -980,6 +969,9 @@ export async function prepareLayersProject(inputPath, outDir, options = {}) {
           });
         }
         if (compositeMae > 18) warnings.push("High composite-back MAE: " + compositeMae);
+        if (maskData && !fillEdge.ok) {
+          warnings.push("The filled background next to the subject does not match the picture around it (brightness differs by " + fillEdge.lumaStep + ", detail " + Math.round(fillEdge.textureRatio * 100) + "% of the surroundings): a camera move will show a halo beside the subject. Use --depth low, or give the background as its own picture with --from-spec.");
+        }
 
         // Multi-panel checkerboard QA contact sheet: Original | L1..LN (checkerboard on L2..LN) | Re-Composited
         const ch = 420;
@@ -1026,6 +1018,7 @@ export async function prepareLayersProject(inputPath, outDir, options = {}) {
             passed: warnings.length === 0,
             compositeMae,
             maxDiff: Number(maxDiff.toFixed(2)),
+            fill: maskData ? fillEdge : null,
             layers: layerReports,
             warnings,
           },
@@ -1035,8 +1028,7 @@ export async function prepareLayersProject(inputPath, outDir, options = {}) {
         maskDataUrl: maskB64 ? `data:image/png;base64,${maskB64}` : "",
         w: targetW,
         h: targetH,
-        vWeight: Number(options.vWeight ?? 0.28),
-        dilatePx: Number(options.dilate ?? 2),
+        growPx: options.dilate === undefined ? null : Number(options.dilate),
         layerCount,
       });
 
