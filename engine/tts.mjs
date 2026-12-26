@@ -953,6 +953,9 @@ function tokenTimesFromCues(tokens, cues) {
   return times;
 }
 
+/** A caption line should be on screen at least this long; shorter lines are avoided when splitting. */
+export const MIN_CAPTION_LINE_SEC = 1.0;
+
 /**
  * Splits narration into short caption lines with start/end times inside the scene.
  * Latin text breaks on spaces (about 32 characters per line, and after sentence punctuation).
@@ -1006,7 +1009,15 @@ export function buildCaptionChunks(text, cues = [], durationSec = 0) {
   const WEAK_END = /^(a|an|the|of|to|in|on|at|for|from|with|by|as|and|or|but|nor|so|that|which|who|whose|is|are|was|were|be|its|it's|their|your|our|my|his|her|this|these|those|than|into|onto|per|every|each|no|not|if|when|while|then|about|over|under|between)$/i;
   const PHRASE_START = /^(of|to|in|on|at|for|from|with|without|by|as|and|or|but|so|that|which|who|is|are|was|were|then|when|while|if|into|onto|than|because|before|after|until|through|over|under|between)$/i;
   const NUMBER_WORD = /^(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|hundred|thousand|\d[\d.,]*)$/i;
-  const splitPhrases = (words) => {
+  // Token timings: word-grained cues if we have them, otherwise a proportional estimate.
+  const wordCues = cues.filter((c) => typeof c.startSec === "number" && typeof c.endSec === "number");
+  const timings =
+    !isCjk && wordCues.length >= tokens.length * 0.8 && wordCues.length <= tokens.length * 1.25
+      ? tokens.map((_, i) => wordCues[Math.min(wordCues.length - 1, Math.round((i * (wordCues.length - 1)) / Math.max(1, tokens.length - 1)))])
+      : estimateTokenTimings(tokens, durationSec);
+  const timed = durationSec > 0 || wordCues.length > 0;
+  // `offset` is the index of the sentence's first word among all tokens (for the timings).
+  const splitPhrases = (words, offset = 0) => {
     const total = tokLen(words);
     const fewest = Math.max(1, Math.ceil(total / maxChars));
     let chosen = null;
@@ -1026,6 +1037,12 @@ export function buildCaptionChunks(text, cues = [], durationSec = 0) {
             if (!before) continue;
             const last = line[line.length - 1];
             let cost = before.cost + ((len - ideal) * (len - ideal)) / 4;
+            // A line that is spoken in under a second flashes by ("First," for half a second): the
+            // shorter it is on screen, the more it costs.
+            if (timed && count > 1) {
+              const spokenSec = timings[offset + end - 1].endSec - timings[offset + start].startSec;
+              if (spokenSec < MIN_CAPTION_LINE_SEC) cost += (MIN_CAPTION_LINE_SEC - spokenSec) * 260;
+            }
             if (end < words.length) {
               if (/[,;:\u2014\u2013)]$/.test(last)) cost -= 70; // a clause ends here
               else if (WEAK_END.test(last) || NUMBER_WORD.test(last)) cost += 90; // the next line would start mid-phrase
@@ -1053,14 +1070,11 @@ export function buildCaptionChunks(text, cues = [], durationSec = 0) {
     return chosen ? chosen.lines : [words];
   };
   const groups = [];
-  for (const words of sentences) groups.push(...splitPhrases(words));
-
-  // Token timings: word-grained cues if we have them, otherwise a proportional estimate.
-  const wordCues = cues.filter((c) => typeof c.startSec === "number" && typeof c.endSec === "number");
-  const timings =
-    !isCjk && wordCues.length >= tokens.length * 0.8 && wordCues.length <= tokens.length * 1.25
-      ? tokens.map((_, i) => wordCues[Math.min(wordCues.length - 1, Math.round((i * (wordCues.length - 1)) / Math.max(1, tokens.length - 1)))])
-      : estimateTokenTimings(tokens, durationSec);
+  let sentenceStart = 0;
+  for (const words of sentences) {
+    groups.push(...splitPhrases(words, sentenceStart));
+    sentenceStart += words.length;
+  }
 
   const chunks = [];
   let idx = 0;

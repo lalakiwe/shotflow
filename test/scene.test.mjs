@@ -237,6 +237,36 @@ test("FU-7-3: Mode 1B content is sized to fill the free area of the frame, stays
   }
 });
 
+test("FU-8-15: an English caption line is not a fragment that flashes by (no line under three quarters of a second at a normal reading speed)", async () => {
+  const { buildCaptionChunks } = await import("../engine/tts.mjs");
+  // Narrations from the iteration 8 videos whose captions had lines such as "First," shown for half a second.
+  const texts = [
+    "There are two requests. First, you send the long address. The service stores it and hands back a short code. Later, someone opens the short link. The service looks up the code and redirects the browser to the original address.",
+    "Where does the code come from? Give every new link a number from a counter. Then rewrite that number in base 62. Take the remainder, divide by 62, and repeat. Seven characters cover about three and a half trillion links.",
+    "This video explains how it was made. It used Mode 1B: slides that animate.",
+    "It starts with a short script. A computer voice reads it aloud, and the length of each spoken line sets how long each scene lasts.",
+  ];
+  for (const text of texts) {
+    const chunks = buildCaptionChunks(text, [], text.length / 16); // about 16 characters a second
+    const label = JSON.stringify(chunks.map((c) => `${(c.endSec - c.startSec).toFixed(2)} ${c.text}`));
+    assert.equal(chunks.map((c) => c.text).join(" "), text, "no words are lost or reordered");
+    assert.ok(chunks.every((c) => c.text.length <= 32), label);
+    assert.ok(chunks.every((c) => c.endSec - c.startSec >= 0.75), `a line is on screen too briefly: ${label}`);
+  }
+  // With the voice's own word times, a quickly spoken phrase is not left alone on a line either.
+  const fast = "A computer voice reads it aloud, and the length of each spoken line sets how long each scene lasts.";
+  const words = fast.split(" ");
+  let at = 0.1;
+  const cues = words.map((w, i) => {
+    const span = i >= 6 && i <= 8 ? 0.16 : 0.34; // "and the length" spoken in under half a second
+    const cue = { text: w, startSec: Number(at.toFixed(3)), endSec: Number((at + span).toFixed(3)) };
+    at += span;
+    return cue;
+  });
+  const timed = buildCaptionChunks(fast, cues, at + 0.2);
+  assert.ok(timed.every((c) => c.endSec - c.startSec >= 0.75), JSON.stringify(timed.map((c) => `${(c.endSec - c.startSec).toFixed(2)} ${c.text}`)));
+});
+
 test("FU-7-9 / TR-7-10 / FU-6-9: English captions break after commas and never strand a word that belongs to the next line", async () => {
   const { buildCaptionChunks } = await import("../engine/tts.mjs");
   const weak = /^(a|an|the|of|to|in|on|at|for|and|or|but|that|is|are|its|every|thirty)$/i;
