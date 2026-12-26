@@ -54,13 +54,22 @@ export function parseVttCues(vttText) {
  * Estimates word-level timestamps proportionally when only full duration is known
  * (e.g., --no-tts dry render or macOS `say` fallback).
  */
+/**
+ * Chinese, Japanese or Korean text: at least a third of its letters are CJK characters. (Counting spaces
+ * misread Chinese narration that names a few Latin words or numbers as Latin text.)
+ */
+export function isCjkText(text = "") {
+  const cjkCount = (String(text).match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g) || []).length;
+  const letterCount = (String(text).match(/[\p{L}\p{N}]/gu) || []).length;
+  return cjkCount > 0 && cjkCount >= letterCount / 3;
+}
+
 export function estimateWordTimings(text, durationSec) {
   const trimmed = (text || "").trim();
   if (!trimmed) return [];
-  let tokens = trimmed.split(/\s+/).filter(Boolean);
-  if (tokens.length <= 1 && /[\u4e00-\u9fff\u3040-\u30ff]/.test(trimmed)) {
-    tokens = Array.from(trimmed).filter((ch) => !/\s/.test(ch));
-  }
+  // Chinese, Japanese and Korean text: one token per character, with a run of Latin letters or digits (a
+  // command name, a number) kept whole, whether or not the text has spaces. Other text: one token per word.
+  const tokens = isCjkText(trimmed) ? trimmed.match(/[A-Za-z0-9][A-Za-z0-9.%°'’_-]*|\S/gu) || [] : trimmed.split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return [];
   const totalChars = tokens.reduce((acc, t) => acc + t.length, 0) || 1;
   let cursor = 0.15;
@@ -236,15 +245,6 @@ export function findTriggerTime(triggerWord, cues, narration, durationSec, fallb
   return Number((durationSec * fallbackRatio).toFixed(3));
 }
 
-/** Second voice to try when the first fails. Never crosses languages: a wrong-language voice garbles or drops the text. */
-function fallbackVoiceFor(voice) {
-  const v = String(voice || "");
-  const lang = v.slice(0, 2).toLowerCase();
-  if (lang === "zh") return v === "zh-TW-HsiaoYuNeural" ? "zh-TW-HsiaoChenNeural" : "zh-TW-HsiaoYuNeural";
-  if (lang === "en") return v === "en-US-GuyNeural" ? "en-US-AndrewNeural" : "en-US-GuyNeural";
-  return null;
-}
-
 /** Language of a narration string, from its script: "ja", "ko", "zh", or "en" for everything else. */
 export function detectLang(text = "") {
   if (/[\u3040-\u30ff]/.test(text)) return "ja";
@@ -328,6 +328,20 @@ export function ttsAvailability() {
  * Later entries are fallbacks so a render does not stop when an engine is missing or fails; `notices`
  * says, once, why the first choice was not available.
  */
+/**
+ * One sentence when the clips of a video were not all spoken by the same voice, or null.
+ * `spoken` is [{ id, voice }] for the clips that have narration.
+ */
+export function mixedVoiceNotice(spoken) {
+  const voiced = spoken.filter((s) => s.voice);
+  if (new Set(voiced.map((s) => s.voice)).size <= 1) return null;
+  return `the narration was spoken by more than one voice (${voiced.map((s) => `${s.id}: ${s.voice}`).join(", ")}). Render again with --no-tts-cache, or with --offline to keep one local voice.`;
+}
+
+/** Calls to edge-tts per clip before the next engine is used, and the base pause between them. */
+const EDGE_TRIES = 4;
+const EDGE_RETRY_MS = Number(process.env.SHOTFLOW_TTS_RETRY_MS) >= 0 && process.env.SHOTFLOW_TTS_RETRY_MS !== undefined ? Number(process.env.SHOTFLOW_TTS_RETRY_MS) : 1500;
+
 /** Printed once per run when narration goes to edge-tts. */
 export const ONLINE_NOTICE =
   "narration is spoken by edge-tts, an online service: the narration text is sent to it. Use --offline (or a piper voice such as en_US-lessac-high) to keep it on this machine.";
@@ -533,7 +547,7 @@ function synthesizeFresh(scene, outDir, opts = {}) {
         ...done,
         audioPath: mp3Path,
         engine: attempt.engine === "say" ? (failures.length ? "macos-say-fallback" : "macos-say") : attempt.engine,
-        notices: [...plan.notices, ...failures.map((f) => `${f.engine} failed (${f.message}); used the next engine.`)],
+        notices: [...plan.notices, ...(done.notices || []), ...failures.map((f) => `${f.engine} failed (${f.message}); used the next engine.`)],
       };
     } catch (err) {
       for (const leftover of [mp3Path, vttPath, textPath]) fs.rmSync(leftover, { force: true });
@@ -651,40 +665,50 @@ const RUNNERS = {
       return { durationSec, cues: timed.cues, cueSource: source || timed.source, voiceUsed: candidate };
     };
     let lastError = "edge-tts produced empty or truncated audio";
-    for (const candidate of [attempt.voice, fallbackVoiceFor(attempt.voice)].filter(Boolean)) {
-      for (let tryNo = 0; tryNo < 2; tryNo++) {
-        // 1. The Python API, which returns a time for every word (the command line only gives sentences).
-        if (python && fs.existsSync(EDGE_WORDS_HELPER)) {
-          try {
-            execFileSync(python, [EDGE_WORDS_HELPER, "--voice", candidate, "--rate", rateArg, "--file", textPath, "--write-media", mp3Path, "--write-words", wordsPath], {
-              env: ENV_WITH_PATH,
-              stdio: "pipe",
-              timeout: ttsTimeoutMs(text),
-            });
-            if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 512) {
-              const words = JSON.parse(fs.readFileSync(wordsPath, "utf8"));
-              if (Array.isArray(words) && words.length > 0) return finish(candidate, words, "word");
-            }
-          } catch (err) {
-            lastError = err?.stderr?.toString()?.trim() || err?.message || String(err);
-            for (const leftover of [mp3Path, wordsPath]) fs.rmSync(leftover, { force: true });
-          }
-        }
-        // 2. The command line.
+    // One narrator per video: a failed call is tried again with the same voice (the service drops calls
+    // when several renders use it at once). Another voice is never substituted here; if every try fails,
+    // the next engine of the plan speaks and the caller prints a Note.
+    const candidate = attempt.voice;
+    const hasWordsApi = Boolean(python && fs.existsSync(EDGE_WORDS_HELPER));
+    for (let tryNo = 0; tryNo < EDGE_TRIES; tryNo++) {
+      if (tryNo > 0) spawnSync("sleep", [String((EDGE_RETRY_MS * tryNo) / 1000)]);
+      // 1. The Python API, which returns a time for every word (the command line only gives sentences).
+      if (hasWordsApi) {
         try {
-          execFileSync(
-            edgeTts,
-            ["--voice", candidate, `--rate=${rateArg}`, "--file", textPath, "--write-media", mp3Path, "--write-subtitles", vttPath],
-            { env: ENV_WITH_PATH, stdio: "pipe", timeout: ttsTimeoutMs(text) }
-          );
+          execFileSync(python, [EDGE_WORDS_HELPER, "--voice", candidate, "--rate", rateArg, "--file", textPath, "--write-media", mp3Path, "--write-words", wordsPath], {
+            env: ENV_WITH_PATH,
+            stdio: "pipe",
+            timeout: ttsTimeoutMs(text),
+          });
           if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 512) {
-            return finish(candidate, fs.existsSync(vttPath) ? parseVttCues(fs.readFileSync(vttPath, "utf8")) : [], null);
+            const words = JSON.parse(fs.readFileSync(wordsPath, "utf8"));
+            if (Array.isArray(words) && words.length > 0) return finish(candidate, words, "word");
           }
         } catch (err) {
           lastError = err?.stderr?.toString()?.trim() || err?.message || String(err);
-          fs.rmSync(mp3Path, { force: true });
-          fs.rmSync(vttPath, { force: true });
+          for (const leftover of [mp3Path, wordsPath]) fs.rmSync(leftover, { force: true });
         }
+        // Word times are worth another try before settling for the command line's sentence times.
+        if (tryNo < EDGE_TRIES - 1) continue;
+      }
+      // 2. The command line.
+      try {
+        execFileSync(
+          edgeTts,
+          ["--voice", candidate, `--rate=${rateArg}`, "--file", textPath, "--write-media", mp3Path, "--write-subtitles", vttPath],
+          { env: ENV_WITH_PATH, stdio: "pipe", timeout: ttsTimeoutMs(text) }
+        );
+        if (fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 512) {
+          const done = finish(candidate, fs.existsSync(vttPath) ? parseVttCues(fs.readFileSync(vttPath, "utf8")) : [], null);
+          if (hasWordsApi && done.cueSource !== "word") {
+            done.notices = [`edge-tts returned no word times for one or more clips (${lastError.split(/\r?\n/).pop().slice(0, 120)}); their captions and reveals follow sentence times. Render again with --no-tts-cache to retry.`];
+          }
+          return done;
+        }
+      } catch (err) {
+        lastError = err?.stderr?.toString()?.trim() || err?.message || String(err);
+        fs.rmSync(mp3Path, { force: true });
+        fs.rmSync(vttPath, { force: true });
       }
     }
     throw new Error(lastError);
@@ -938,11 +962,7 @@ function tokenTimesFromCues(tokens, cues) {
 export function buildCaptionChunks(text, cues = [], durationSec = 0) {
   const trimmed = (text || "").trim();
   if (!trimmed) return [];
-  // Chinese, Japanese or Korean text: at least a third of its letters are CJK characters. (Counting spaces
-  // misread Chinese narration that names a few Latin words, such as commands, as Latin text.)
-  const cjkCount = (trimmed.match(new RegExp(CJK_CHAR.source, "g")) || []).length;
-  const letterCount = (trimmed.match(/[\p{L}\p{N}]/gu) || []).length;
-  const isCjk = cjkCount > 0 && cjkCount >= letterCount / 3;
+  const isCjk = isCjkText(trimmed);
   if (isCjk) {
     const cjkTokens = cjkCaptionTokens(trimmed);
     if (cjkTokens.length === 0) return [];

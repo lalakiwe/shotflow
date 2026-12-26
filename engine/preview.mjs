@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 import { LOOKS, SIZES } from "./presets.mjs";
 import { buildSceneHtml } from "./renderer.mjs";
 import { STYLE_KITS } from "./styles/index.mjs";
-import { buildCaptionChunks, synthesizeSceneAudio } from "./tts.mjs";
+import { buildCaptionChunks, mixedVoiceNotice, synthesizeSceneAudio } from "./tts.mjs";
 import { createFrameGrabber } from "./framepipe.mjs";
 import { writeMusicWav } from "./music.mjs";
 import { COLOR_VF, FASTSTART, h264Args, movieTimescaleArgs, muxDuration } from "./encode.mjs";
@@ -1451,6 +1451,9 @@ export async function exportMode1CVideo(outDir, opts = {}) {
   const syncedBeats = [];
   const audioTracks = [];
   const ttsVoices = [];
+  const ttsTiming = []; // per beat: word | sentence | pauses | none
+  const ttsNotices = new Set();
+  const spokenBy = [];
 
   for (let i = 0; i < rawBeats.length; i++) {
     const b = rawBeats[i];
@@ -1471,6 +1474,9 @@ export async function exportMode1CVideo(outDir, opts = {}) {
       audioTracks.push({ path: ttsRes.audioPath, delayMs });
     }
     ttsVoices.push(ttsRes.voiceUsed || ttsRes.engine);
+    ttsTiming.push(ttsRes.audioPath ? ttsRes.cueSource || "estimated" : "none");
+    for (const notice of ttsRes.notices || []) ttsNotices.add(notice);
+    if (ttsRes.audioPath) spokenBy.push({ id: `beat ${b.id || String(i + 1).padStart(2, "0")}`, voice: ttsRes.voiceUsed });
     // Caption lines and spoken words, in video time: the voice starts leadIn seconds into the beat.
     const voiceStart = start + leadIn;
     const spoken = Boolean(ttsRes.audioPath);
@@ -1547,6 +1553,8 @@ export async function exportMode1CVideo(outDir, opts = {}) {
   const sheetPath = path.join(outSub, "sheet.jpg");
 
   const warnings = [];
+  const mixedVoices = mixedVoiceNotice(spokenBy);
+  if (mixedVoices) warnings.push(mixedVoices);
   const { chromium } = await import("playwright-core");
   const browser = await chromium.launch({ headless: true, executablePath: opts.chromePath || undefined });
   let ff = null;
@@ -1663,6 +1671,8 @@ export async function exportMode1CVideo(outDir, opts = {}) {
     totalSec,
     beatCount: syncedBeats.length,
     ttsVoices,
+    ttsTiming,
+    notices: [...ttsNotices],
     warnings
   };
 }

@@ -346,3 +346,91 @@ JSON
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("T9-8-1 / T9-8-4: a failing edge-tts call is retried with the same voice, never swapped for another narrator silently; mixed voices and the online note are reported", () => {
+  const dir = tmpDir("onevoice");
+  try {
+    const venv = path.join(dir, "venv");
+    const voices = path.join(dir, "voices");
+    const log = path.join(dir, "calls.log");
+    fs.mkdirSync(path.join(venv, "bin"), { recursive: true });
+    fs.mkdirSync(voices, { recursive: true });
+    fs.writeFileSync(path.join(voices, "en_US-lessac-high.onnx"), "stand-in");
+    fs.writeFileSync(path.join(voices, "en_US-lessac-high.onnx.json"), "{}");
+    fs.writeFileSync(path.join(venv, "bin", "piper"), `#!/bin/bash
+out=""
+while [ $# -gt 0 ]; do case "$1" in --output_file) out="$2"; shift;; esac; shift; done
+echo "piper" >> "${log}"
+ffmpeg -y -v error -f lavfi -i "sine=frequency=220:duration=2" -ar 22050 -ac 1 "$out"
+`, { mode: 0o755 });
+    // edge-tts stand-in: text containing FLAKY fails twice then works; text containing DOWN always fails.
+    fs.writeFileSync(path.join(venv, "bin", "edge-tts"), `#!/bin/bash
+media=""; subs=""; voice=""; file=""
+while [ $# -gt 0 ]; do case "$1" in --write-media) media="$2"; shift;; --write-subtitles) subs="$2"; shift;; --voice) voice="$2"; shift;; --file) file="$2"; shift;; esac; shift; done
+echo "edge-tts $voice" >> "${log}"
+if grep -q DOWN "$file"; then echo "service unavailable" >&2; exit 1; fi
+if grep -q FLAKY "$file"; then n=$(cat "${dir}/flaky.count" 2>/dev/null || echo 0); echo $((n+1)) > "${dir}/flaky.count"; if [ "$n" -lt 2 ]; then echo "NoAudioReceived" >&2; exit 1; fi; fi
+ffmpeg -y -v error -f lavfi -i "sine=frequency=330:duration=2" -c:a libmp3lame "$media"
+printf 'WEBVTT\\n\\n00:00:00.100 --> 00:00:01.900\\nstand in\\n' > "$subs"
+`, { mode: 0o755 });
+    const env = { ...process.env, SHOTFLOW_VENV_DIR: venv, SHOTFLOW_PIPER_DIR: voices, SHOTFLOW_TTS_RETRY_MS: "20" };
+    delete env.SHOTFLOW_PIPER_MODEL;
+    const calls = () => fs.readFileSync(log, "utf8").trim().split("\n");
+
+    // Two failures in a row: the same voice is tried again and speaks; no other narrator is called.
+    const flaky = runCli(["tts", "This FLAKY line is spoken after two failed calls.", "--out", path.join(dir, "flaky.mp3")], { env });
+    assert.equal(flaky.status, 0, flaky.stderr);
+    assert.match(flaky.stdout, /edge-tts \(en-US-AndrewNeural\)/);
+    assert.deepEqual(calls(), ["edge-tts en-US-AndrewNeural", "edge-tts en-US-AndrewNeural", "edge-tts en-US-AndrewNeural"]);
+
+    // The service stays down: the local voice speaks and the Note says so. No second online voice is tried.
+    fs.rmSync(log);
+    const down = runCli(["tts", "The service is DOWN for this line.", "--out", path.join(dir, "down.mp3")], { env });
+    assert.equal(down.status, 0, down.stderr);
+    assert.match(down.stdout, /piper \(en_US-lessac-high\)/);
+    assert.match(down.stderr, /Note: edge-tts failed \(.*service unavailable.*\); used the next engine\./);
+    assert.ok(calls().every((c) => c === "edge-tts en-US-AndrewNeural" || c === "piper"), calls().join(" | "));
+    assert.ok(!calls().some((c) => /GuyNeural/.test(c)));
+
+    if (canRender()) {
+      // Mode 1B: one scene on the neural voice and one on the fallback is reported as mixed narration.
+      const proj = path.join(dir, "proj");
+      writeProject(proj, { title: "V", look: "studio", size: "1:1" }, [
+        { id: "a", layout: "hero", headline: "One", narration: "This line is spoken by the default voice." },
+        { id: "b", layout: "hero", headline: "Two", narration: "The service is DOWN for this line." },
+      ]);
+      const render = runCli(["render", proj, "--no-tts-cache"], { env });
+      assert.equal(render.status, 0, render.stderr);
+      assert.match(render.stderr + render.stdout, /the narration was spoken by more than one voice \(a: en-US-AndrewNeural, b: en_US-lessac-high\)/);
+      // Mode 1C: the render prints the online Note, says how each beat was timed, and reports mixed voices too.
+      const spec = path.join(dir, "beats.json");
+      fs.writeFileSync(spec, JSON.stringify({ title: "T", beats: [{ title: "One", narration: "This line is spoken by the default voice." }, { title: "Two", narration: "The service is DOWN for this line." }] }));
+      const c = runCli(["style-gallery", "--render", "--from-spec", spec, "--style", "riso", "--aspect", "1:1", "--fps", "12", "--out", path.join(dir, "c")], { env });
+      assert.equal(c.status, 0, c.stderr);
+      assert.match(c.stderr, /Note: narration is spoken by edge-tts, an online service/);
+      assert.match(c.stderr, /\[warn\] the narration was spoken by more than one voice/);
+      const result = JSON.parse(c.stdout.slice(c.stdout.lastIndexOf("\n{") + 1));
+      assert.deepEqual(result.ttsVoices, ["en-US-AndrewNeural", "en_US-lessac-high"]);
+      assert.equal(result.ttsTiming.length, 2);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("T2-8-1: Chinese narration with digits or Latin words is timed token by token, not in space-separated chunks", async () => {
+  const { estimateWordTimings, alignWordTimings } = await import("../engine/tts.mjs");
+  const text = "同一包咖啡豆，水溫只差幾度。為什麼 92 度沖出來特別甘甜？";
+  const words = estimateWordTimings(text, 10).map((c) => c.word);
+  assert.ok(words.length >= 20, `one token per character or Latin run: ${JSON.stringify(words)}`);
+  assert.ok(words.includes("92"), "the number is one token");
+  assert.ok(!words.some((w) => [...w].length > 3 && /[\u4e00-\u9fff]/.test(w)), `no multi-character Chinese chunk: ${JSON.stringify(words)}`);
+  assert.equal(words.join(""), text.replace(/\s+/g, ""), "nothing is lost");
+  const aligned = alignWordTimings(text, [{ startSec: 0.3, endSec: 4.0 }, { startSec: 4.6, endSec: 9.4 }], 10);
+  assert.equal(aligned.length, words.length);
+  assert.ok(aligned.every((c, i) => i === 0 || c.startSec >= aligned[i - 1].startSec));
+  // English is unchanged: one token per word.
+  assert.deepEqual(estimateWordTimings("Water at 92 degrees.", 3).map((c) => c.word), ["Water", "at", "92", "degrees."]);
+  // "用ShotFlow做" keeps the Latin word whole.
+  assert.deepEqual(estimateWordTimings("用ShotFlow做影片", 3).map((c) => c.word), ["用", "ShotFlow", "做", "影", "片"]);
+});

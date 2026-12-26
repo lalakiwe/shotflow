@@ -649,6 +649,7 @@ async function main() {
         chromePath: findChrome(),
         ...sceneOpts,
       });
+      for (const notice of res.notices || []) console.error(`Note: ${notice}`);
       for (const warning of res.warnings || []) console.error(`[warn] ${warning}`);
       console.log(JSON.stringify(res, null, 2));
       return;

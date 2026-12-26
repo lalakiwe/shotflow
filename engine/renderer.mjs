@@ -11,7 +11,7 @@ import { pickTextColor } from "./color.mjs";
 import { createFrameGrabber, openFramePipe } from "./framepipe.mjs";
 import { createAdaptiveStage } from "./layout.mjs";
 import { safeJson } from "./html.mjs";
-import { buildCaptionChunks, buildSrt, enforceCharacterBudget, findTriggerTime, synthesizeSceneAudio } from "./tts.mjs";
+import { buildCaptionChunks, buildSrt, enforceCharacterBudget, findTriggerTime, mixedVoiceNotice, synthesizeSceneAudio } from "./tts.mjs";
 import {
   generateProceduralSfx,
   loadCachedFontCss,
@@ -616,6 +616,8 @@ export async function renderProject(projectDir, opts = {}) {
       for (const notice of tts.notices || []) ttsNotices.add(notice);
       return { scene, ...tts, durationSec: snappedDurationSec, totalFrames, timing };
     });
+    const mixed = mixedVoiceNotice(sceneTimings.filter((t) => t.engine !== "silent").map((t) => ({ id: t.scene.id, voice: t.voiceUsed })));
+    if (mixed) ttsNotices.add(mixed);
     // Why the requested or default voice was not used: always shown, also with --quiet.
     for (const notice of ttsNotices) process.stderr.write(`Note: ${notice}\n`);
 
