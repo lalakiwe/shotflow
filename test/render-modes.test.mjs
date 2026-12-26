@@ -503,11 +503,11 @@ test("FU-8-2 / T5-7-4 / TR-7-4: behind a cut-out subject the background continue
   const { execFileSync } = await import("node:child_process");
   const dir = tmpDir("layers-fill");
   try {
-    // A grainy dark background with a pale subject. The subject's glow reaches 8 px past its mask, as the soft
-    // rim of a painted character does.
+    // A grainy dark background with a pale subject. The subject's glow reaches 16 px past its mask, as the
+    // fur and outline of a painted character do past an automatic mask (T5-9-1).
     const W = 1080, H = 1920;
     const plate = path.join(dir, "plate.png");
-    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `color=c=0x4a5562:s=${W}x${H}`, "-vf", "noise=alls=45:all_seed=7,drawbox=x=332:y=752:w=416:h=616:color=0xf2e6d0:t=fill", "-frames:v", "1", plate]);
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `color=c=0x4a5562:s=${W}x${H}`, "-vf", "noise=alls=45:all_seed=7,drawbox=x=324:y=744:w=432:h=632:color=0xf2e6d0:t=fill", "-frames:v", "1", plate]);
     fs.mkdirSync(path.join(dir, "masks"));
     execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `color=c=black:s=${W}x${H}`, "-vf", "drawbox=x=340:y=760:w=400:h=600:color=white:t=fill", "-frames:v", "1", path.join(dir, "masks", "plate_mask.png")]);
     const out = path.join(dir, "out");
@@ -527,6 +527,10 @@ test("FU-8-2 / T5-7-4 / TR-7-4: behind a cut-out subject the background continue
     assert.ok(outside.texture > 4, `the test picture has grain (${outside.texture.toFixed(1)})`);
     assert.ok(inside.texture > outside.texture * 0.6, `the fill keeps the grain of the background: ${inside.texture.toFixed(1)} inside against ${outside.texture.toFixed(1)} outside`);
     assert.ok(Math.abs(inside.mean - outside.mean) < 8, `the fill has the background's brightness, not the subject's glow: ${inside.mean.toFixed(0)} inside against ${outside.mean.toFixed(0)} outside`);
+    // The glow itself (the 16 columns between the mask and the end of the glow) is not left behind in the
+    // background, where it would stay as a ghost outline when the subject moves away.
+    const glow = stats(324, 339);
+    assert.ok(Math.abs(glow.mean - outside.mean) < 8, `the subject's glow is not left in the background: ${glow.mean.toFixed(0)} against ${outside.mean.toFixed(0)}`);
     const report = JSON.parse(fs.readFileSync(path.join(out, "verify.json"), "utf8"))[0];
     assert.ok(report.fill && report.fill.textureRatio > 0.6 && report.fill.lumaStep < 8, `verify.json reports the fill: ${JSON.stringify(report.fill)}`);
     assert.equal(report.passed, true, JSON.stringify(report.warnings));

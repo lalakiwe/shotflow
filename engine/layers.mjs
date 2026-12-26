@@ -55,7 +55,7 @@ export function dilateMask(mask, width, height, radius = 2) {
  */
 export function fillHoleFromSurroundings(src, rawHole, w, h, { growPx, bandPx } = {}) {
   const total = w * h;
-  const grow = Math.max(0, Math.round(growPx ?? Math.min(w, h) * 0.012));
+  const grow = Math.max(0, Math.round(growPx ?? Math.min(w, h) * 0.02));
   // Grow the hole by a square of `grow` pixels (two sliding-window passes).
   const rowPass = new Uint8Array(total);
   for (let y = 0; y < h; y++) {
