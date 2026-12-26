@@ -99,7 +99,13 @@ function createSceneApi(env) {
     sceneStats.elements++;
     const closed = points.concat([points[0]]);
     const fillP = clamp((progress - 0.4) / 0.6, 0, 1);
-    if (opts.fill && fillP > 0) {
+    if (opts.fill && fillP > 0 && typeof kit.washFill === "function") {
+      // The style paints its own fill (pencil-watercolour: a wash, not flat colour).
+      ctx.save();
+      ctx.globalAlpha *= fillP;
+      kit.washFill(ctx, points, opts.fill, opts.alpha === undefined ? 0.85 : opts.alpha, opts.seed || 1);
+      ctx.restore();
+    } else if (opts.fill && fillP > 0) {
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(points[0][0], points[0][1]);

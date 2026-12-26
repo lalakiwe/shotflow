@@ -662,6 +662,67 @@ test("T2-8-4: in a custom scene the pencil-watercolour style draws graphite penc
   }
 });
 
+test("TR-8-4 / FU-8-7 / REG-8-1: in a custom scene a pencil-watercolour fill is a watercolour wash (uneven pigment, darker wet edge), and flat-vector stays flat", RENDER, async () => {
+  const { buildMode1CStyleGalleryHtml } = await import("../engine/preview.mjs");
+  const { findChrome } = await import("../engine/env.mjs");
+  const { chromium } = await import("playwright-core");
+  const dir = tmpDir("c-wash");
+  try {
+    const scene = path.join(dir, "scene.js");
+    fs.writeFileSync(scene, `SHOTFLOW_SCENE = { camera: false, drawBeat(ctx, s) {
+  const r = { x: s.area.cx - s.area.w * 0.25, y: s.area.cy - s.area.h * 0.3, w: s.area.w * 0.5, h: s.area.h * 0.6 };
+  window.__rect = { ...r, W: s.W };
+  s.rect(r.x, r.y, r.w, r.h, { fill: "#3b82f6" });
+} };
+`);
+    const html = path.join(dir, "index.html");
+    buildMode1CStyleGalleryHtml(html, { styles: ["pencil-watercolour", "flat-vector"], aspect: "16:9", scenePath: scene, beats: [{ id: "01", title: "", narration: "", durationSec: 3 }] });
+    const browser = await chromium.launch({ headless: true, executablePath: findChrome(), timeout: 30000 });
+    try {
+      const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+      await page.goto(`file://${html}?render=1`, { waitUntil: "load" });
+      // Inside the filled rectangle: how uneven the colour is, and how much darker a band along its
+      // edges is than its middle.
+      const look = async (style) => page.evaluate((id) => {
+        window.setStyleKit(id);
+        window.renderAtTime(2.5);
+        const c = document.querySelector("canvas");
+        const k = c.width / window.__rect.W;
+        const r = { x: window.__rect.x * k, y: window.__rect.y * k, w: window.__rect.w * k, h: window.__rect.h * k };
+        const g = c.getContext("2d");
+        const lumas = (x, y, w, h) => {
+          const d = g.getImageData(Math.round(x), Math.round(y), Math.round(w), Math.round(h)).data;
+          const out = [];
+          for (let i = 0; i < d.length; i += 4) out.push(d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114);
+          return out;
+        };
+        const mean = (a) => a.reduce((n, v) => n + v, 0) / a.length;
+        const inner = lumas(r.x + r.w * 0.15, r.y + r.h * 0.15, r.w * 0.7, r.h * 0.7);
+        const m = mean(inner);
+        const sd = Math.sqrt(mean(inner.map((v) => (v - m) ** 2)));
+        // A thin band just inside each of the four sides (corners left out).
+        const d0 = r.h * 0.03, d = r.h * 0.04;
+        const edge = mean([
+          ...lumas(r.x + d0, r.y + r.h * 0.2, d, r.h * 0.6),
+          ...lumas(r.x + r.w - d0 - d, r.y + r.h * 0.2, d, r.h * 0.6),
+          ...lumas(r.x + r.w * 0.2, r.y + d0, r.w * 0.6, d),
+          ...lumas(r.x + r.w * 0.2, r.y + r.h - d0 - d, r.w * 0.6, d),
+        ]);
+        return { sd: Number(sd.toFixed(1)), edgeDarker: Number((m - edge).toFixed(1)) };
+      }, style);
+      const water = await look("pencil-watercolour");
+      const flat = await look("flat-vector");
+      assert.ok(water.sd >= 6, `the wash is uneven like pigment on paper (luma spread ${water.sd}; flat colour is under 3)`);
+      assert.ok(water.edgeDarker >= 5, `pigment pools at the edge of the wash (edge ${water.edgeDarker} darker than the middle)`);
+      assert.ok(flat.sd < 4 && Math.abs(flat.edgeDarker) < 4, `flat-vector keeps flat colour: ${JSON.stringify(flat)}`);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("T2-8-9: at a Mode 1C beat change the caption card shows one text, not the old and the new on top of each other", RENDER, async () => {
   const { buildMode1CStyleGalleryHtml } = await import("../engine/preview.mjs");
   const { findChrome } = await import("../engine/env.mjs");
