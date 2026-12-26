@@ -303,3 +303,21 @@ test("T10-8-1: captions can be asked for large, and every mode's burned-in capti
   const skill = fs.readFileSync(path.join(import.meta.dirname, "..", "SKILL.md"), "utf8");
   assert.match(skill, /"large"[^\n]*6\.6%/);
 });
+
+test("TR-8-7 / FU-8-13: the first item of a Mode 1B scene appears within a second, so a scene does not open on a headline alone", async () => {
+  const cues = [{ word: "alpha", startSec: 4.0, endSec: 4.4 }, { word: "beta", startSec: 8.0, endSec: 8.4 }, { word: "gamma", startSec: 12.0, endSec: 12.4 }];
+  const scenes = [
+    { id: "f", layout: "feature", headline: "Three points", bullets: [{ text: "One", triggerWord: "alpha" }, { text: "Two", triggerWord: "beta" }, { text: "Three", triggerWord: "gamma" }], narration: "Then alpha, later beta, at last gamma." },
+    { id: "b", layout: "bento", headline: "Cards", cards: [{ title: "A", body: "a", triggerWord: "alpha" }, { title: "B", body: "b", triggerWord: "beta" }], narration: "Then alpha, later beta." },
+    { id: "c", layout: "code", headline: "Code", codeLines: [{ text: "one()", triggerWord: "alpha" }, { text: "two()", triggerWord: "beta" }], narration: "Then alpha, later beta." },
+  ];
+  const cls = { f: "<li", b: "bento-card", c: "code-line" };
+  for (const scene of scenes) {
+    const at = async (t) => [...(await html(scene, t, 14, cues)).matchAll(new RegExp(`${cls[scene.id] === "<li" ? "<li" : `class="${cls[scene.id]}[^"]*"`} style="opacity:([\\d.]+)`, "g"))].map((m) => Number(m[1]));
+    const early = await at(1.2);
+    assert.equal(early[0], 1, `${scene.id}: the first item is on screen at 1.2 s (opacities ${early})`);
+    assert.equal(early[1], 0, `${scene.id}: the second still waits for its word`);
+    const later = await at(8.6);
+    assert.equal(later[1], 1, `${scene.id}: the second arrives with its word`);
+  }
+});

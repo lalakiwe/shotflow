@@ -31,6 +31,7 @@ function esc(str = "") {
 
 const REVEAL_SEC = 0.42; // length of the reveal animation
 const HOLD_SEC = 1.0; // minimum time a revealed item stays at full opacity
+const FIRST_REVEAL_SEC = 0.6; // the first card, bullet or code line of a scene starts to appear by this time
 
 /** Code text with every word in its own no-wrap span, so a wrapped line breaks at spaces and never inside "--flag". */
 function codeTokens(text = "") {
@@ -249,8 +250,12 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
   const morphWindow = 0.45;
   const lastReveal = Math.max(0, durationSec - (REVEAL_SEC + HOLD_SEC + (morphType ? morphWindow : 0)));
   const spread = (i, n) => 0.1 + (n > 1 ? (0.6 * i) / (n - 1) : 0);
-  const revealTime = (item, i, n) =>
-    Math.min(findTriggerTime(item?.triggerWord, cues, scene.narration, durationSec, spread(i, n)), lastReveal);
+  // The first item arrives within FIRST_REVEAL_SEC whatever its trigger word, so a scene never opens on a
+  // headline over an empty frame; the others wait for their words.
+  const revealTime = (item, i, n) => {
+    const timed = Math.min(findTriggerTime(item?.triggerWord, cues, scene.narration, durationSec, spread(i, n)), lastReveal);
+    return i === 0 ? Math.min(timed, FIRST_REVEAL_SEC) : timed;
+  };
 
   let bodyHtml = "";
 
