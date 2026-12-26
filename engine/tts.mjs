@@ -965,38 +965,59 @@ export function buildCaptionChunks(text, cues = [], durationSec = 0) {
       sentences.splice(i, 1);
     }
   }
-  // Greedy split of one sentence into `n` lines of similar length.
-  const splitEven = (words, n) => {
-    const lines = [];
-    let rest = words.slice();
-    for (let line = n; line >= 1; line--) {
-      if (line === 1) {
-        lines.push(rest);
-        break;
+  // Lines of one sentence: as few as fit, broken after commas and clause punctuation where possible, never
+  // right after a word that belongs to what follows ("a", "the", "of", "and" ...), and of similar length.
+  const WEAK_END = /^(a|an|the|of|to|in|on|at|for|from|with|by|as|and|or|but|nor|so|that|which|who|whose|is|are|was|were|be|its|it's|their|your|our|my|his|her|this|these|those|than|into|onto|per|every|each|no|not|if|when|while|then|about|over|under|between)$/i;
+  const PHRASE_START = /^(of|to|in|on|at|for|from|with|without|by|as|and|or|but|so|that|which|who|is|are|was|were|then|when|while|if|into|onto|than|because|before|after|until|through|over|under|between)$/i;
+  const NUMBER_WORD = /^(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|hundred|thousand|\d[\d.,]*)$/i;
+  const splitPhrases = (words) => {
+    const total = tokLen(words);
+    const fewest = Math.max(1, Math.ceil(total / maxChars));
+    let chosen = null;
+    // Try the fewest lines that could fit and up to two more; each extra line has to pay for itself.
+    for (let count = fewest; count <= Math.min(words.length, fewest + 2); count++) {
+      const ideal = total / count;
+      // best[used][end]: cheapest way to put the first `end` words on `used` lines.
+      const best = Array.from({ length: count + 1 }, () => new Array(words.length + 1).fill(null));
+      best[0][0] = { cost: 0, from: -1 };
+      for (let used = 1; used <= count; used++) {
+        for (let end = used; end <= words.length; end++) {
+          for (let start = end - 1; start >= used - 1; start--) {
+            const before = best[used - 1][start];
+            const line = words.slice(start, end);
+            const len = tokLen(line);
+            if (len > maxChars && line.length > 1) break;
+            if (!before) continue;
+            const last = line[line.length - 1];
+            let cost = before.cost + ((len - ideal) * (len - ideal)) / 4;
+            if (end < words.length) {
+              if (/[,;:\u2014\u2013)]$/.test(last)) cost -= 70; // a clause ends here
+              else if (WEAK_END.test(last) || NUMBER_WORD.test(last)) cost += 90; // the next line would start mid-phrase
+              if (PHRASE_START.test(words[end])) cost -= 35; // the next line opens a phrase ("with ...", "and ...", "is ...")
+              // A clause that ends inside the line, with the start of the next clause left dangling after it.
+              if (!/[,;:\u2014\u2013)]$/.test(last) && line.slice(0, -1).some((w) => /[,;:\u2014\u2013]$/.test(w))) cost += 40;
+            }
+            if (!best[used][end] || cost < best[used][end].cost) best[used][end] = { cost, from: start };
+          }
+        }
       }
-      const target = tokLen(rest) / line;
-      let take = 1;
-      while (take < rest.length - (line - 1)) {
-        const withNext = tokLen(rest.slice(0, take + 1));
-        if (Math.abs(withNext - target) > Math.abs(tokLen(rest.slice(0, take)) - target)) break;
-        take++;
+      const done = best[count][words.length];
+      if (!done) continue;
+      const cost = done.cost + 100 * count;
+      if (!chosen || cost < chosen.cost) {
+        const lines = [];
+        for (let used = count, end = words.length; used > 0; used--) {
+          const from = best[used][end].from;
+          lines.unshift(words.slice(from, end));
+          end = from;
+        }
+        chosen = { cost, lines };
       }
-      lines.push(rest.slice(0, take));
-      rest = rest.slice(take);
     }
-    return lines;
+    return chosen ? chosen.lines : [words];
   };
   const groups = [];
-  for (const words of sentences) {
-    // Start with the fewest lines that could fit; add a line whenever word boundaries push one past the limit.
-    let n = Math.max(1, Math.ceil(tokLen(words) / maxChars));
-    let lines = splitEven(words, n);
-    while (lines.some((l) => tokLen(l) > maxChars) && n < words.length) {
-      n++;
-      lines = splitEven(words, n);
-    }
-    groups.push(...lines);
-  }
+  for (const words of sentences) groups.push(...splitPhrases(words));
 
   // Token timings: word-grained cues if we have them, otherwise a proportional estimate.
   const wordCues = cues.filter((c) => typeof c.startSec === "number" && typeof c.endSec === "number");

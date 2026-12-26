@@ -236,3 +236,26 @@ test("FU-7-3: Mode 1B content is sized to fill the free area of the frame, stays
     await browser.close();
   }
 });
+
+test("FU-7-9 / TR-7-10 / FU-6-9: English captions break after commas and never strand a word that belongs to the next line", async () => {
+  const { buildCaptionChunks } = await import("../engine/tts.mjs");
+  const weak = /^(a|an|the|of|to|in|on|at|for|and|or|but|that|is|are|its|every|thirty)$/i;
+  const cases = [
+    ["For every scene, it names a layout, the words to show on screen, and the sentence to read aloud.", 2],
+    ["A hidden web browser takes a screenshot of that page, thirty times for every second of video.", 1],
+    ["The counter in the top corner is numbering those pictures right now.", 0],
+    ["ShotFlow reads your project, speaks every line with a local voice, and renders the frames one by one.", 2],
+  ];
+  for (const [text, commaLines] of cases) {
+    const lines = buildCaptionChunks(text, [], 8).map((c) => c.text);
+    const label = JSON.stringify(lines);
+    assert.equal(lines.join(" "), text, "no words are lost or reordered");
+    assert.ok(lines.every((l) => l.length <= 32), label);
+    for (const line of lines.slice(0, -1)) assert.ok(!weak.test(line.split(" ").pop()), `a line ends with a word that belongs to the next one: ${label}`);
+    assert.ok(lines.slice(0, -1).filter((l) => /,$/.test(l)).length >= commaLines, `lines end at the commas: ${label}`);
+    assert.ok(lines.every((l) => l.split(" ").length > 1 || l.length > 4), `no lone short word: ${label}`);
+  }
+  // Start times still rise line by line.
+  const chunks = buildCaptionChunks(cases[0][0], [], 8);
+  assert.ok(chunks.every((c, i) => i === 0 || c.startSec > chunks[i - 1].startSec));
+});
