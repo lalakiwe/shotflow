@@ -80,15 +80,25 @@ test("RL-5: an interrupted render removes its temp files and lock and leaves no 
   }
 });
 
-test("GN-5: narration is synthesized once and reused from the project cache until the text, voice or pace changes", { ...RENDER, skip: RENDER.skip || (process.platform !== "darwin" ? "needs macOS say as the local voice" : false) }, () => {
+test("GN-5: narration is synthesized once and reused from the project cache until the text, voice or pace changes", RENDER, () => {
   const dir = tmpDir("ttscache");
   try {
-    // A `say` wrapper earlier on PATH counts real synthesis calls (those that write an audio file).
+    // Fast stand-in piper engine that counts real synthesis calls (cross-platform, zero network/say latency).
     const venv = path.join(dir, "venv");
-    const counter = path.join(dir, "say-calls");
+    const voices = path.join(dir, "voices");
+    const counter = path.join(dir, "piper-calls");
     fs.mkdirSync(path.join(venv, "bin"), { recursive: true });
-    fs.writeFileSync(path.join(venv, "bin", "say"), `#!/bin/bash\nfor a in "$@"; do if [ "$a" = "-o" ]; then echo x >> "${counter}"; fi; done\nexec /usr/bin/say "$@"\n`, { mode: 0o755 });
-    const env = { ...process.env, SHOTFLOW_VENV_DIR: venv };
+    fs.mkdirSync(voices, { recursive: true });
+    fs.writeFileSync(path.join(voices, "en_US-lessac-high.onnx"), "stand-in");
+    fs.writeFileSync(path.join(voices, "en_US-lessac-high.onnx.json"), "{}");
+    fs.writeFileSync(path.join(venv, "bin", "piper"), `#!/bin/bash
+out=""
+while [ $# -gt 0 ]; do case "$1" in --output_file) out="$2"; shift;; esac; shift; done
+echo x >> "${counter}"
+ffmpeg -y -v error -f lavfi -i "sine=frequency=220:duration=1.2" -ar 22050 -ac 1 "$out"
+`, { mode: 0o755 });
+    const env = { ...process.env, SHOTFLOW_VENV_DIR: venv, SHOTFLOW_PIPER_DIR: voices };
+    delete env.SHOTFLOW_PIPER_MODEL;
     const calls = () => (fs.existsSync(counter) ? fs.readFileSync(counter, "utf8").trim().split("\n").length : 0);
     const proj = path.join(dir, "proj");
     const scenes = [
@@ -109,7 +119,7 @@ test("GN-5: narration is synthesized once and reused from the project cache unti
     const second = render();
     assert.equal(calls(), 2, "second render must not synthesize again");
     assert.deepEqual(second.manifest.scenes.map((s) => s.ttsCached), [true, true]);
-    assert.match(second.stderr, /\[tts\] a: macos-say \(\w+\), cached/);
+    assert.match(second.stderr, /\[tts\] a: piper \([^)]+\), cached/);
     assert.deepEqual(second.manifest.scenes.map((s) => [s.frames, s.voice]), first.manifest.scenes.map((s) => [s.frames, s.voice]), "cached narration gives the same timing and voice");
 
     scenes[1].narration = "The second line changed.";

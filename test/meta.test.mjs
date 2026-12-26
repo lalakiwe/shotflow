@@ -7,13 +7,22 @@ import { execFileSync } from "node:child_process";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const CLI = path.join(ROOT, "bin", "shotflow.mjs");
 
-test("DX-1: lint script exists, passes, and CI runs lint + tests", () => {
+test("DX-1: lint script exists, passes, and CI runs lint + split tests covering every file", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   assert.ok(pkg.scripts?.lint, "package.json must define a lint script");
+  assert.ok(pkg.scripts?.test, "package.json must define a test script");
+  assert.ok(pkg.scripts?.["test:fast"], "package.json must define a test:fast script");
+  assert.ok(pkg.scripts?.["test:e2e"], "package.json must define a test:e2e script");
   execFileSync(process.execPath, [path.join(ROOT, "scripts", "lint.mjs")], { cwd: ROOT, stdio: "pipe" });
   const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
   assert.match(ci, /npm run lint/);
-  assert.match(ci, /npm test/);
+  assert.match(ci, /npm run test:fast/);
+  assert.match(ci, /npm run test:e2e/);
+  assert.match(ci, /concurrency:/);
+  assert.match(ci, /timeout-minutes:/);
+  const all = fs.readdirSync(path.join(ROOT, "test")).filter((f) => f.endsWith(".test.mjs")).sort();
+  const covered = [...`${pkg.scripts["test:fast"]} ${pkg.scripts["test:e2e"]}`.matchAll(/test\/([\w.-]+\.test\.mjs)/g)].map((m) => m[1]).sort();
+  assert.deepEqual([...new Set(covered)], all, "test:fast + test:e2e must cover every test file");
 });
 test("DX-5: temp and review directories are git-ignored", () => {
   const ignore = fs.readFileSync(path.join(ROOT, ".gitignore"), "utf8").split(/\r?\n/);
