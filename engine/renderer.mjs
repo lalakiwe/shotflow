@@ -378,14 +378,17 @@ export async function buildSceneHtml(scene, look, sizeCfg, currentSec, durationS
   const morphP = morphType && currentSec > durationSec - morphWindow
     ? Math.min(1, Math.max(0, (currentSec - (durationSec - morphWindow)) / morphWindow))
     : 0;
+  // The wipe panel has the background's colour (the next scene starts on it), so on its own it is hard to
+  // see: an accent-coloured edge runs a little ahead of it. The edge is drawn under the panel.
+  const morphClip = (p) =>
+    morphType === "circle-iris" || morphType === "iris"
+      ? `circle(${(p * 110).toFixed(1)}% at 50% 50%)`
+      : morphType === "diagonal" || morphType === "diagonal-slice"
+        ? `polygon(0 0, ${(p * 200).toFixed(1)}% 0, 0 ${(p * 200).toFixed(1)}%)`
+        : `inset(0 ${(100 - p * 100).toFixed(1)}% 0 0)`;
   const morphHtml = morphP > 0
-    ? `<div class="sf-morph" data-morph="${esc(morphType)}" style="position:fixed;inset:0;pointer-events:none;z-index:20;background:${look.bg};opacity:${morphP.toFixed(3)};clip-path:${
-        morphType === "circle-iris" || morphType === "iris"
-          ? `circle(${(morphP * 110).toFixed(1)}% at 50% 50%)`
-          : morphType === "diagonal" || morphType === "diagonal-slice"
-            ? `polygon(0 0, ${(morphP * 200).toFixed(1)}% 0, 0 ${(morphP * 200).toFixed(1)}%)`
-            : `inset(0 ${(100 - morphP * 100).toFixed(1)}% 0 0)`
-      };"></div>`
+    ? `<div class="sf-morph-edge" style="position:fixed;inset:0;pointer-events:none;z-index:20;background:${look.accent};opacity:${Math.min(1, morphP * 4).toFixed(3)};clip-path:${morphClip(morphP + 0.025)};"></div>` +
+      `<div class="sf-morph" data-morph="${esc(morphType)}" style="position:fixed;inset:0;pointer-events:none;z-index:20;background:${look.bg};opacity:${morphP.toFixed(3)};clip-path:${morphClip(morphP)};"></div>`
     : "";
   const gx1 = (20 + Math.sin(currentSec * 0.9) * 9).toFixed(2);
   const gy1 = (20 + Math.cos(currentSec * 0.7) * 7).toFixed(2);

@@ -94,6 +94,26 @@ test("MP-1: Mode 1B audio stays locked to the picture across cuts", RENDER, asyn
   }
 });
 
+test("TR-8-20: the Mode 1B wipe has a leading edge in the look's accent colour, so the transition is visible on its own background", async () => {
+  const { buildSceneHtml } = await import("../engine/renderer.mjs");
+  const { LOOKS, SIZES } = await import("../engine/presets.mjs");
+  const look = LOOKS.studio;
+  const at = (transition, sec) => buildSceneHtml({ id: "w", layout: "hero", headline: "Wipe", transition }, look, SIZES["16:9"], sec, 4.0, [], process.cwd(), { fps: 30 });
+  for (const [transition, shape] of [["wipe", /inset\(0 ([\d.]+)% 0 0\)/g], ["diagonal", /polygon\(0 0, ([\d.]+)% 0/g], ["iris", /circle\(([\d.]+)% at/g]]) {
+    // Find a moment inside the wipe (it occupies the end of the scene).
+    let html = "";
+    for (let sec = 3.95; sec > 3.0 && !/sf-morph/.test(html); sec -= 0.05) html = await at(transition, sec);
+    const edge = new RegExp(`<div class="sf-morph-edge"[^>]*background:${look.accent}`);
+    assert.match(html, edge, `${transition}: an accent-coloured edge is drawn`);
+    assert.ok(html.indexOf("sf-morph-edge") < html.indexOf('class="sf-morph"'), "the edge sits under the panel, so only its leading band shows");
+    const sizes = [...html.matchAll(shape)].map((m) => Number(m[1]));
+    assert.equal(sizes.length, 2, `${transition}: ${JSON.stringify(sizes)}`);
+    // The edge reaches further than the panel (for the inset wipe a smaller inset means further).
+    assert.ok(transition === "wipe" ? sizes[0] < sizes[1] : sizes[0] > sizes[1], `${transition}: edge ${sizes[0]}, panel ${sizes[1]}`);
+  }
+  assert.doesNotMatch(await at("wipe", 1.0), /sf-morph/);
+});
+
 test("MP-8: fps comes from the CLI, then video.json; NTSC rates are exact; invalid values are rejected", RENDER, async () => {
   const { parseFps, resolveFps } = await import("../engine/project.mjs");
   const { buildSceneHtml } = await import("../engine/renderer.mjs");
