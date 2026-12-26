@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { ROOT, assertDeliveryProfile, audioOnsets, frameTimes, pixelYuv, probe, tmpDir } from "./helpers.mjs";
+import { POSIX_SKIP, ROOT, assertDeliveryProfile, audioOnsets, frameTimes, pixelYuv, probe, tmpDir } from "./helpers.mjs";
 
 const SCRIPT = path.join(ROOT, "scripts", "render_ffmpeg.sh");
 const ff = (args) => execFileSync("ffmpeg", ["-y", "-v", "error", ...args]);
@@ -15,7 +15,7 @@ function render1a(projDir, defaultSec = "1", env = {}) {
   return path.join(projDir, "final.mp4");
 }
 
-test("MP-1 / MP-10: Mode 1A audio stays locked to the picture across cuts", () => {
+test("MP-1 / MP-10: Mode 1A audio stays locked to the picture across cuts", { skip: POSIX_SKIP }, () => {
   const dir = tmpDir("sync1a");
   try {
     const n = 8;
@@ -48,7 +48,7 @@ test("MP-1 / MP-10: Mode 1A audio stays locked to the picture across cuts", () =
   }
 });
 
-test("MP-2 / MP-4: Mode 1A stores limited-range BT.709 levels with and without subtitles", () => {
+test("MP-2 / MP-4: Mode 1A stores limited-range BT.709 levels with and without subtitles", { skip: POSIX_SKIP }, () => {
   const dir = tmpDir("levels1a");
   try {
     for (const variant of ["plain", "subs"]) {
@@ -93,7 +93,7 @@ test("UX-4: Mode 1A portrait subtitles sit above the bottom 20% UI zone", { skip
   }
 });
 
-test("MP-12: Mode 1A rotates zoom and pan moves, warns about heavy crops, and no longer promises crossfades", () => {
+test("MP-12: Mode 1A rotates zoom and pan moves, warns about heavy crops, and no longer promises crossfades", { skip: POSIX_SKIP }, () => {
   const dir = tmpDir("pan1a");
   try {
     // A bright vertical bar in the middle of a 4:5 still (a little wider than the 9:16 frame): zooms keep it
@@ -130,7 +130,7 @@ test("MP-12: Mode 1A rotates zoom and pan moves, warns about heavy crops, and no
   }
 });
 
-test("NF-5: Mode 1A keeps an exact frame rate when the total length is not a round number", () => {
+test("NF-5: Mode 1A keeps an exact frame rate when the total length is not a round number", { skip: POSIX_SKIP }, () => {
   const dir = tmpDir("exact1a");
   try {
     still(path.join(dir, "p01.png"), "navy");
@@ -208,7 +208,7 @@ test("PF-4: burned-in subtitles use one overlay stream, so many cues work under 
   }
 });
 
-test("FU-6-1 / TR-6-1: Mode 1A audio is continuous and full length when the mix has a wide loudness range", () => {
+test("FU-6-1 / TR-6-1: Mode 1A audio is continuous and full length when the mix has a wide loudness range", { skip: POSIX_SKIP }, () => {
   const dir = tmpDir("gap1a");
   try {
     still(path.join(dir, "p01.png"), "teal");
@@ -231,7 +231,7 @@ test("FU-6-1 / TR-6-1: Mode 1A audio is continuous and full length when the mix 
   }
 });
 
-test("FU-6-7 / TR-6-3: a Mode 1A music bed longer than the video fades out; a shorter one does not restart at the end", () => {
+test("FU-6-7 / TR-6-3: a Mode 1A music bed longer than the video fades out; a shorter one does not restart at the end", { skip: POSIX_SKIP }, () => {
   const dir = tmpDir("bed1a");
   const level = (file, from, to) => {
     const res = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-ss", String(from), "-t", String(to - from), "-i", file, "-vn", "-af", "astats=metadata=0:measure_overall=RMS_level:measure_perchannel=none", "-f", "null", "-"], { encoding: "utf8" });
@@ -257,7 +257,7 @@ test("FU-6-7 / TR-6-3: a Mode 1A music bed longer than the video fades out; a sh
   }
 });
 
-test("T7A-7-3: 'shotflow narrate' speaks a Mode 1A folder and writes subtitles that land on the script's cuts", () => {
+test("T7A-7-3: 'shotflow narrate' speaks a Mode 1A folder and writes subtitles that land on the script's cuts", { skip: POSIX_SKIP }, () => {
   const dir = tmpDir("narrate1a");
   const { CLI } = { CLI: path.join(ROOT, "bin", "shotflow.mjs") };
   try {

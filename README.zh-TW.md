@@ -24,6 +24,8 @@
 
 ## 快速開始（本地 Modes 1A、1B、1C、1D 與 Track C）
 
+> **Windows 支援**：**Mode 1B、1C、1D**、視差（搭配 `--mask-dir`）與核心 CLI 指令皆可在原生 Windows 執行（安裝 Node 20+、FFmpeg 與 Chrome/Edge 後執行 `npm install` 與 `npx playwright-core install ffmpeg`）。**Mode 1A**（`scripts/render_ffmpeg.sh`）、`scripts/setup.sh` 與 `scripts/install_agents.sh` 需使用 **WSL2** 或 **Git Bash**。
+
 ```bash
 # 1. 檢查並安裝本地相依套件（ffmpeg、piper 與 en_US-lessac-high 語音、edge-tts、yt-dlp、node、playwright-core）
 git clone https://github.com/lalakiwe/shotflow.git

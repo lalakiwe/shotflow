@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { POSIX_SKIP } from "./helpers.mjs";
 import { FORMATS, LOOKS, SIZES, createStarterProject } from "../engine/presets.mjs";
 import { buildSrt, estimateWordTimings, findTriggerTime, parseVttCues, enforceCharacterBudget } from "../engine/tts.mjs";
 import { createAdaptiveStage } from "../engine/layout.mjs";
@@ -349,7 +350,7 @@ test("buildMode1CStyleGalleryHtml generates self-contained 35-style Mode 1C HTML
   }
 });
 
-test("render_ffmpeg.sh handles paths with spaces/apostrophes, odd-dim clamping, and temp cleanup", () => {
+test("render_ffmpeg.sh handles paths with spaces/apostrophes, odd-dim clamping, and temp cleanup", { skip: POSIX_SKIP }, () => {
   const rootTmp = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-render-"));
   try {
     const projDir = path.join(rootTmp, "Vince's test");

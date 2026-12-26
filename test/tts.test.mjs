@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { defaultVoiceFor, detectLang, listSayVoices, pickSayVoice, synthesizeSceneAudio } from "../engine/tts.mjs";
-import { canRender, runCli, tmpDir, writeProject } from "./helpers.mjs";
+import { POSIX_SKIP, canRender, runCli, tmpDir, writeProject } from "./helpers.mjs";
 
 const HAS_SAY = process.platform === "darwin" && listSayVoices().some((v) => v.locale.startsWith("en_"));
 const SAY = HAS_SAY ? {} : { skip: "macOS say with an English voice is not available" };
@@ -140,7 +140,7 @@ test("UR-2: narration defaults to the edge-tts neural voice; piper is the local 
   assert.deepEqual(engines(planNarration({ text: EN, ttsEngine: "say", available: all })), ["say:en-US-AndrewNeural"]);
 });
 
-test("UR-2: the CLI speaks with edge-tts by default, says it is online, and with piper offline or by name", () => {
+test("UR-2: the CLI speaks with edge-tts by default, says it is online, and with piper offline or by name", { skip: POSIX_SKIP }, () => {
   const dir = tmpDir("piperdefault");
   try {
     // Stand-in engines that record how they were called and write two seconds of tone.
@@ -222,7 +222,7 @@ printf 'WEBVTT\\n\\n00:00:00.100 --> 00:00:01.900\\nstand in\\n' > "$subs"
 });
 
 test("UR-2: the skill tells agents to narrate with the edge-tts neural voice, with piper as the local voice; setup installs both", () => {
-  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const root = path.resolve(import.meta.dirname, "..");
   const skill = fs.readFileSync(path.join(root, "SKILL.md"), "utf8");
   assert.match(skill, /## Narration Voice Policy/);
   assert.match(skill, /Narrate with the `edge-tts` neural voice of the narration's language/);
@@ -284,7 +284,7 @@ test("FU-6-5: estimated word timings follow the pauses in the recording instead 
   }
 });
 
-test("T3-7-1: edge-tts narration gets real word times, and the timing label says what was actually delivered", async () => {
+test("T3-7-1: edge-tts narration gets real word times, and the timing label says what was actually delivered", { skip: POSIX_SKIP }, async () => {
   const { cueGrain, findTriggerTime } = await import("../engine/tts.mjs");
   const ZH = "模式有四種。外觀可以換。";
   const words = [
@@ -347,7 +347,7 @@ JSON
   }
 });
 
-test("T9-8-1 / T9-8-4: a failing edge-tts call is retried with the same voice, never swapped for another narrator silently; mixed voices and the online note are reported", () => {
+test("T9-8-1 / T9-8-4: a failing edge-tts call is retried with the same voice, never swapped for another narrator silently; mixed voices and the online note are reported", { skip: POSIX_SKIP }, () => {
   const dir = tmpDir("onevoice");
   try {
     const venv = path.join(dir, "venv");
@@ -435,7 +435,7 @@ test("T2-8-1: Chinese narration with digits or Latin words is timed token by tok
   assert.deepEqual(estimateWordTimings("用ShotFlow做影片", 3).map((c) => c.word), ["用", "ShotFlow", "做", "影", "片"]);
 });
 
-test("T1-8-1: 'shotflow narrate' speaks the clips before the keyframe images exist and says how to get the subtitles later", () => {
+test("T1-8-1: 'shotflow narrate' speaks the clips before the keyframe images exist and says how to get the subtitles later", { skip: POSIX_SKIP }, () => {
   const dir = tmpDir("narrate-early");
   try {
     const venv = path.join(dir, "venv");
@@ -475,7 +475,7 @@ ffmpeg -y -v error -f lavfi -i "sine=frequency=220:duration=2" -ar 22050 -ac 1 "
   }
 });
 
-test("T7B-8-1: --no-tts-cache speaks again and replaces the cached clip, so the next render does not bring the old one back", { skip: canRender() ? false : "Chrome/Chromium or playwright-core not available" }, async () => {
+test("T7B-8-1: --no-tts-cache speaks again and replaces the cached clip, so the next render does not bring the old one back", { skip: POSIX_SKIP || (canRender() ? false : "Chrome/Chromium or playwright-core not available") }, async () => {
   const { createHash } = await import("node:crypto");
   const dir = tmpDir("cache-refresh");
   try {

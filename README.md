@@ -24,6 +24,8 @@ An AI short-video script, storyboard prompt, reference-video analyzer, and **sta
 
 ## Quick Start (Local Modes 1A, 1B, 1C, 1D & Track C)
 
+> **Windows**: Modes **1B, 1C, 1D**, parallax (with `--mask-dir`), and core CLI commands run natively on Windows (install Node 20+, FFmpeg, and Chrome/Edge, then run `npm install` and `npx playwright-core install ffmpeg`). **Mode 1A** (`scripts/render_ffmpeg.sh`), `scripts/setup.sh`, and `scripts/install_agents.sh` require **WSL2** or **Git Bash**.
+
 ```bash
 # 1. Check and install local dependencies (ffmpeg, piper + its en_US-lessac-high voice, edge-tts, yt-dlp, node, playwright-core)
 chmod +x scripts/setup.sh scripts/render_ffmpeg.sh scripts/analyze_ref_video.py bin/shotflow.mjs

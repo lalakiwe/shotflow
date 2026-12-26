@@ -155,6 +155,7 @@ FONT_CANDIDATES = {
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJKtc-Bold.otf",
         "C:/Windows/Fonts/msjhbd.ttc",
+        "C:/Windows/Fonts/msyhbd.ttc",
     ],
     "regular": [
         "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
@@ -163,6 +164,9 @@ FONT_CANDIDATES = {
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJKtc-Bold.otf",
         "C:/Windows/Fonts/msjhbd.ttc",
+        "C:/Windows/Fonts/msyhbd.ttc",
+        "C:/Windows/Fonts/msjh.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
         "C:/Windows/Fonts/arialuni.ttf",
     ],
 }

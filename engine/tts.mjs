@@ -578,8 +578,10 @@ function edgePython(edgeTtsPath) {
     // keep the first directory
   }
   for (const dir of dirs) {
-    const python = path.join(dir, "python");
-    if (fs.existsSync(python)) return python;
+    for (const name of process.platform === "win32" ? ["python.exe", "python"] : ["python", "python3"]) {
+      const python = path.join(dir, name);
+      if (fs.existsSync(python)) return python;
+    }
   }
   return null;
 }
@@ -1166,9 +1168,13 @@ export function installPiperVoice(name) {
   }
   const piper = findPiperBinary();
   if (!piper) throw new Error("piper is not installed: run './scripts/setup.sh --mode 1b' first.");
-  const python = path.join(path.dirname(fs.realpathSync(piper)), "python");
-  const venvPython = fs.existsSync(python) ? python : path.join(path.dirname(piper), "python");
-  if (!fs.existsSync(venvPython)) {
+  const pyNames = process.platform === "win32" ? ["python.exe", "python"] : ["python", "python3"];
+  const realDir = path.dirname(fs.realpathSync(piper));
+  const rawDir = path.dirname(piper);
+  const venvPython = [realDir, rawDir]
+    .flatMap((d) => pyNames.map((n) => path.join(d, n)))
+    .find((p) => fs.existsSync(p));
+  if (!venvPython) {
     throw new Error(`Cannot find the Python that runs piper next to ${piper}. Download ${name}.onnx and ${name}.onnx.json into ${piperVoiceDir()} by hand.`);
   }
   fs.mkdirSync(piperVoiceDir(), { recursive: true });

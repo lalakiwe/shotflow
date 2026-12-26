@@ -6,6 +6,7 @@ import { buildSceneHtml } from "../engine/renderer.mjs";
 import { LOOKS, SIZES } from "../engine/presets.mjs";
 import { estimateWordTimings } from "../engine/tts.mjs";
 import { contrastRatio } from "../engine/color.mjs";
+import { findPythonBin } from "./helpers.mjs";
 
 const html = (scene, t, dur, cues = [], opts = {}) => buildSceneHtml(scene, LOOKS.midnight, SIZES["16:9"], t, dur, cues, process.cwd(), opts);
 const opacities = (page, cls) => [...page.matchAll(new RegExp(`class="${cls}[^"]*" style="opacity:([\\d.]+)`, "g"))].map((m) => Number(m[1]));
@@ -245,7 +246,7 @@ test("T13-9-1 / T1-8-10: a slower pace (a negative edge-tts rate) still reaches 
   const args = edgeWordsArgs({ voice: "zh-TW-HsiaoChenNeural", rateArg: "-10%", textPath: "t.txt", mp3Path: "o.mp3", wordsPath: "o.json" });
   // Always use --rate=-10% (single token) so older Python argparse versions (e.g. 3.9) never treat "-10%" as a flag.
   assert.ok(args.includes("--rate=-10%"), `expected --rate=-10% in ${JSON.stringify(args)}`);
-  const ok = spawnSync("python3", [helper, ...args, "--check-args"], { encoding: "utf8" });
+  const ok = spawnSync(findPythonBin(), [helper, ...args, "--check-args"], { encoding: "utf8" });
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(ok.stdout.trim(), "-10%");
 });

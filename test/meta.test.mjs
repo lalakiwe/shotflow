@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { IS_WIN, POSIX_SKIP } from "./helpers.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const CLI = path.join(ROOT, "bin", "shotflow.mjs");
@@ -83,7 +84,7 @@ test("DX-2: doctor probes for real, separates required from optional, and setup 
   assert.equal(json.ok, doctorExitCode(checks) === 0);
 
   // setup.sh --check must not fail only because optional tools (edge-tts with a say fallback, yt-dlp) are missing.
-  if (json.ok && (by.say.ok || by["edge-tts"].ok)) {
+  if (!IS_WIN && json.ok && (by.say.ok || by["edge-tts"].ok)) {
     execFileSync("bash", [path.join(ROOT, "scripts", "setup.sh"), "--check"], { cwd: ROOT, stdio: "pipe" });
   }
 });
@@ -130,7 +131,7 @@ test("DX-3: README Quick Start only uses commands and files that exist; spec inp
   }
 });
 
-test("DX-4: the copied agent skill contains a working CLI", async () => {
+test("DX-4: the copied agent skill contains a working CLI", { skip: POSIX_SKIP }, async () => {
   const os = await import("node:os");
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "shotflow-home-"));
   try {
@@ -148,8 +149,10 @@ test("DX-4: the copied agent skill contains a working CLI", async () => {
 
 test("CQ-2: one tool PATH definition that honors SHOTFLOW_VENV_DIR", async () => {
   const { buildToolPath } = await import("../engine/env.mjs");
-  assert.match(buildToolPath({ HOME: "/home/u", PATH: "/bin" }), /:\/home\/u\/\.shotflow-venv\/bin:\/bin$/);
-  assert.match(buildToolPath({ HOME: "/home/u", PATH: "/bin", SHOTFLOW_VENV_DIR: "/opt/venv" }), /:\/opt\/venv\/bin:\/bin$/);
+  assert.match(buildToolPath({ HOME: "/home/u", PATH: "/bin" }, "linux"), /:\/home\/u\/\.shotflow-venv\/bin:\/bin$/);
+  assert.match(buildToolPath({ HOME: "/home/u", PATH: "/bin", SHOTFLOW_VENV_DIR: "/opt/venv" }, "linux"), /:\/opt\/venv\/bin:\/bin$/);
+  assert.equal(buildToolPath({ USERPROFILE: "C:\\Users\\u", Path: "C:\\Windows" }, "win32"), "C:\\Users\\u\\.shotflow-venv\\Scripts;C:\\Windows");
+  assert.equal(buildToolPath({ USERPROFILE: "C:\\Users\\u", PATH: "C:\\Windows", SHOTFLOW_VENV_DIR: "D:\\venv" }, "win32"), "D:\\venv\\Scripts;C:\\Windows");
   const sources = [...fs.readdirSync(path.join(ROOT, "engine")).map((f) => path.join("engine", f)), ...fs.readdirSync(path.join(ROOT, "scripts")).map((f) => path.join("scripts", f))].filter((f) => f.endsWith(".mjs"));
   const definers = sources.filter((f) => /const ENV_WITH_PATH\s*=/.test(fs.readFileSync(path.join(ROOT, f), "utf8")));
   assert.deepEqual(definers, [path.join("engine", "env.mjs")]);

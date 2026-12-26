@@ -1,34 +1,107 @@
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { execFileSync } from "node:child_process";
 
-/** Same lookup order as scripts/setup.sh: Homebrew, /usr/local, then the ShotFlow virtualenv (SHOTFLOW_VENV_DIR or ~/.shotflow-venv). */
-export function buildToolPath(env = process.env) {
-  const venv = env.SHOTFLOW_VENV_DIR || `${env.HOME}/.shotflow-venv`;
-  return `/opt/homebrew/bin:/usr/local/bin:${venv}/bin:${env.PATH || ""}`;
+const IS_WIN = process.platform === "win32";
+
+/** Lookup order on POSIX matches scripts/setup.sh; on Windows uses semicolon delimiter and venv\Scripts. */
+export function buildToolPath(env = process.env, platform = process.platform) {
+  const isWin = platform === "win32";
+  const join = isWin ? path.win32.join : path.posix.join;
+  const home = env.HOME || env.USERPROFILE || os.homedir();
+  const venv = env.SHOTFLOW_VENV_DIR || join(home, ".shotflow-venv");
+  const current = isWin ? (env.Path || env.PATH || "") : (env.PATH || "");
+  if (isWin) {
+    const parts = [join(venv, "Scripts"), current].filter(Boolean);
+    return parts.join(";");
+  }
+  return `/opt/homebrew/bin:/usr/local/bin:${join(venv, "bin")}:${current}`;
 }
 
-export const ENV_WITH_PATH = {
-  ...process.env,
-  PATH: buildToolPath(),
-};
+export const ENV_WITH_PATH = (() => {
+  const toolPath = buildToolPath();
+  return IS_WIN
+    ? { ...process.env, PATH: toolPath, Path: toolPath }
+    : { ...process.env, PATH: toolPath };
+})();
 
-export function which(cmd) {
-  try {
-    return execFileSync("which", [cmd], { encoding: "utf8", env: ENV_WITH_PATH }).trim() || null;
-  } catch {
+/** Pure-JS PATH + PATHEXT resolver (no subprocess `which`, works natively on Windows, macOS, and Linux). */
+export function which(cmd, env = ENV_WITH_PATH, platform = process.platform) {
+  if (!cmd) return null;
+  const isWin = platform === "win32";
+  const sep = isWin ? ";" : ":";
+  const pathVal = isWin ? (env.Path || env.PATH || "") : (env.PATH || "");
+  const exts = isWin
+    ? (path.extname(cmd) ? [""] : (env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean))
+    : [""];
+
+  const checkCandidate = (candidate) => {
+    try {
+      const stat = fs.statSync(candidate);
+      if (!stat.isFile()) return false;
+      if (!isWin) fs.accessSync(candidate, fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (cmd.includes("/") || (isWin && cmd.includes("\\"))) {
+    for (const ext of exts) {
+      const cand = cmd + ext;
+      if (checkCandidate(cand)) return cand;
+    }
     return null;
   }
+
+  for (const dir of pathVal.split(sep)) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      const cand = path.join(dir, cmd + ext);
+      if (checkCandidate(cand)) return cand;
+    }
+  }
+  return null;
+}
+
+/** Resolves a working Python 3 interpreter across POSIX (`python3`) and Windows (`python`). */
+export function findPython(env = ENV_WITH_PATH) {
+  for (const name of IS_WIN ? ["python", "python3"] : ["python3", "python"]) {
+    const bin = which(name, env);
+    if (!bin) continue;
+    try {
+      // Avoid the Windows Store redirect stub in WindowsApps by confirming --version exits 0.
+      execFileSync(bin, ["--version"], { stdio: "ignore", env, timeout: 5000 });
+      return bin;
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 
 export function findChrome() {
   const candidates = [
     process.env.SHOTFLOW_CHROME,
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    ...(IS_WIN
+      ? [
+          process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, "Google", "Chrome", "Application", "chrome.exe"),
+          process.env["PROGRAMFILES(X86)"] && path.join(process.env["PROGRAMFILES(X86)"], "Google", "Chrome", "Application", "chrome.exe"),
+          process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe"),
+          process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, "Microsoft", "Edge", "Application", "msedge.exe"),
+          process.env["PROGRAMFILES(X86)"] && path.join(process.env["PROGRAMFILES(X86)"], "Microsoft", "Edge", "Application", "msedge.exe"),
+          process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+        ]
+      : [
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+          "/Applications/Chromium.app/Contents/MacOS/Chromium",
+          "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        ]),
     which("google-chrome"),
     which("chromium"),
     which("chromium-browser"),
+    which("chrome"),
   ].filter(Boolean);
   return candidates.find((p) => fs.existsSync(p)) || null;
 }
